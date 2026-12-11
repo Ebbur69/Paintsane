@@ -547,26 +547,45 @@ fn filter_title(k: FilterKind) -> &'static str {
 
 /// Пиксели слоя после фильтра (с учётом выделения); `color` — основной цвет (для «Удаления пыли»).
 fn filter_result(f: &FilterDialog, w: u32, h: u32, color: Color32) -> paint_core::tile::ColorMap {
-    use paint_core::filters::{gaussian_blur, map_pixels};
+    use paint_core::filters::{gaussian_blur, map_pixels, map_pixels_plain};
     let sel = &*f.sel;
     let amount = |x: i32, y: i32| sel.amount(x, y);
+    // Выделения нет — обычный путь: без вызова выделения на пиксель
+    // (OPT-08, аудит 11.12.2026). Битово то же, что amount == ONE везде.
+    let plain = sel.is_empty();
     match f.kind {
         FilterKind::HueSaturation => {
             let hs = f.hs;
-            map_pixels(&f.original, &amount, &|p| hs.apply(p))
+            if plain {
+                map_pixels_plain(&f.original, |p| hs.apply(p))
+            } else {
+                map_pixels(&f.original, amount, |p| hs.apply(p))
+            }
         }
         FilterKind::BrightnessContrast => {
             let bc = f.bc;
-            map_pixels(&f.original, &amount, &|p| bc.apply(p))
+            if plain {
+                map_pixels_plain(&f.original, |p| bc.apply(p))
+            } else {
+                map_pixels(&f.original, amount, |p| bc.apply(p))
+            }
         }
         FilterKind::GaussianBlur => gaussian_blur(&f.original, w, h, f.radius, &amount),
         FilterKind::Levels => {
             let l = f.levels;
-            map_pixels(&f.original, &amount, &|p| l.apply(p))
+            if plain {
+                map_pixels_plain(&f.original, |p| l.apply(p))
+            } else {
+                map_pixels(&f.original, amount, |p| l.apply(p))
+            }
         }
         FilterKind::Curves => {
             let c = f.curve;
-            map_pixels(&f.original, &amount, &|p| paint_core::filters::curves(&c, p))
+            if plain {
+                map_pixels_plain(&f.original, |p| paint_core::filters::curves(&c, p))
+            } else {
+                map_pixels(&f.original, amount, |p| paint_core::filters::curves(&c, p))
+            }
         }
         FilterKind::Median => paint_core::filters::median(&f.original, w, h, f.median_r, &amount),
         FilterKind::ColorLookup => match &f.lut {
