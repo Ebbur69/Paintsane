@@ -55,7 +55,7 @@ const MODIFIED: bool = true;
 
 use i18n::{tr, trf};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
-use paint_core::tile::{Key, TILE};
+use paint_core::tile::{Key, TILE, TILE_LEN};
 use paint_core::mix::MixParams;
 use paint_core::selection::Combine;
 use paint_brush::{TexChoice, ToolKind};
@@ -1683,6 +1683,9 @@ struct PaintApp {
     disp_fallback: Option<(u32, DisplayMap)>,
     /// Экранные плитки, выброшенные ради памяти (далеко от вида): пересчитать, когда станут видны.
     disp_evicted: HashSet<(i32, i32)>,
+    /// Пиксельный буфер пачки показа (OPT-03, аудит 11.12.2026): переиспользуется между
+    /// пачками вместо выделения своего Vec на каждую плитку; только растёт (пачка — единицы МБ).
+    tile_pixels: Vec<Color32>,
     /// Заголовок окна, отправленный системе последним.
     last_title: String,
     queue: VecDeque<Key>,
@@ -2104,6 +2107,7 @@ impl PaintApp {
             disp_level: 0,
             disp_fallback: None,
             disp_evicted: HashSet::new(),
+            tile_pixels: Vec::new(),
             last_title: String::new(),
             queue: VecDeque::new(),
             queued: HashSet::new(),
@@ -6454,40 +6458,87 @@ app.open_canvas_dialog(d == "resolution")
             let chunk = batch.len().div_ceil(threads);
             let from_gpu = if use_gpu { self.gpu_race.render(doc, &batch) } else { None };
             let t_batch = Instant::now();
-            let rendered: Vec<(Key, Vec<Color32>)> = if let Some(tiles) = from_gpu {
-                let to_color = |p: &[u8]| p.as_chunks::<4>().0.iter().map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])).collect::<Vec<_>>();
+            // OPT-03: пиксельный буфер пачки переиспользуется между пачками (аудит
+            // 11.12.2026). Раньше каждая плитка выделяла свой Vec<u8> (16 КБ) +
+            // Vec<Color32> (32 КБ) + f32-буфер (64 КБ) — при непрерывном мазке это
+            // гигабайты прокрутки аллокатора в секунду. Буфер только растёт; пачка —
+            // единицы МБ.
+            let need = batch.len() * TILE_LEN;
+            if self.tile_pixels.len() < need {
+                self.tile_pixels.resize(need, Color32::TRANSPARENT);
+            }
+            let arena = &mut self.tile_pixels[..need];
+            let n_chunks = batch.chunks(chunk).len();
+            // OPT-06: упавший поток логируется, а не проглатывается молча — потерянная
+            // пачка раньше означала, что плитки «не обновляются», без объяснения причин.
+            let mut failed = vec![false; n_chunks];
+            // Путь GPU возвращает ровно по плитке на ключ пачки (пустые диапазоны шейдер
+            // заполняет фоном); если счётчики не сошлись — это баг, уходим на CPU, чтобы
+            // не прочитать устаревшие пиксели.
+            let gpu_tiles = from_gpu.filter(|t| t.len() == batch.len());
+            if let Some(tiles) = gpu_tiles {
+                // GPU уже закончил: ЦП только переводит готовые 8-битные плитки.
                 paint_core::par::scope(|scope| {
-                    let handles: Vec<_> = tiles.chunks(chunk).map(|part| scope.spawn(move || part.iter().map(|(k, p)| (*k, to_color(p))).collect::<Vec<_>>())).collect();
-                    handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-                })
+                    let handles: Vec<_> = tiles
+                        .chunks(chunk)
+                        .zip(arena.chunks_mut(chunk * TILE_LEN))
+                        .map(|(part, dst)| scope.spawn(move || {
+                            for (d, p) in dst.as_chunks_mut::<TILE_LEN>().0.iter_mut().zip(part.iter()) {
+                                for (px, q) in d.iter_mut().zip(p.1.as_chunks::<4>().0) {
+                                    *px = Color32::from_rgba_unmultiplied(q[0], q[1], q[2], q[3]);
+                                }
+                            }
+                        }))
+                        .collect();
+                    for (n, h) in handles.into_iter().enumerate() {
+                        if let Err(e) = h.join() {
+                            eprintln!("paint: поток сведения плиток упал: {e:?}");
+                            failed[n] = true;
+                        }
+                    }
+                });
             } else {
+                // Путь ЦП: сведение плиток параллельно прямо в арену — без выделения на
+                // плитку; render_tile_into переиспользует f32-буфер по потоку.
                 paint_core::par::scope(|scope| {
-                let handles: Vec<_> = batch
-                    .chunks(chunk)
-                    .map(|keys| {
-                        scope.spawn(move || {
-                            keys.iter()
-                                .map(|k| (*k, doc.render_tile(*k).as_chunks::<4>().0.iter().map(|p| Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])).collect::<Vec<_>>()))
-                                .collect::<Vec<_>>()
-                        })
-                    })
-                    .collect();
-                handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
-                })
-            };
+                    let handles: Vec<_> = batch
+                        .chunks(chunk)
+                        .zip(arena.chunks_mut(chunk * TILE_LEN))
+                        .map(|(keys, dst)| scope.spawn(move || {
+                            let mut stage = [0u8; TILE_LEN * 4];
+                            for (d, k) in dst.as_chunks_mut::<TILE_LEN>().0.iter_mut().zip(keys.iter()) {
+                                doc.render_tile_into(*k, &mut stage);
+                                for (px, q) in d.iter_mut().zip(stage.as_chunks::<4>().0) {
+                                    *px = Color32::from_rgba_unmultiplied(q[0], q[1], q[2], q[3]);
+                                }
+                            }
+                        }))
+                        .collect();
+                    for (n, h) in handles.into_iter().enumerate() {
+                        if let Err(e) = h.join() {
+                            eprintln!("paint: поток сведения плиток упал: {e:?}");
+                            failed[n] = true;
+                        }
+                    }
+                });
+            }
+            // grayscale view: the picture is shown in gray, the document is not changed
+            if self.gray_view {
+                for c in self.tile_pixels[..need].iter_mut() {
+                    let l = ((c.r() as u32 * 77 + c.g() as u32 * 150 + c.b() as u32 * 29) >> 8) as u8;
+                    *c = Color32::from_rgba_premultiplied(l, l, l, c.a());
+                }
+            }
             if batch.len() >= 256 && !use_gpu && doc.gpu_stack().is_some_and(|(_, st)| st.len() >= 6) && gpu_filter::current().is_some() {
                 self.gpu_race.note_cpu(t_batch.elapsed().as_secs_f64() / batch.len() as f64);
             }
             let level = self.disp_level;
-            let gray = self.gray_view;
-            for (key, mut rgba) in rendered {
-                changed = true;
-                if gray {
-                    for c in rgba.iter_mut() {
-                        let l = ((c.r() as u32 * 77 + c.g() as u32 * 150 + c.b() as u32 * 29) >> 8) as u8;
-                        *c = Color32::from_rgba_premultiplied(l, l, l, c.a());
-                    }
+            for (n, &key) in batch.iter().enumerate() {
+                if failed[n / chunk] {
+                    continue;
                 }
+                let rgba = &self.tile_pixels[n * TILE_LEN..(n + 1) * TILE_LEN];
+                changed = true;
                 let dkey = self.disp_key(key);
                 self.disp_evicted.remove(&dkey);
                 let tile = self.display.entry(dkey).or_insert_with(|| DisplayTile {

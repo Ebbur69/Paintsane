@@ -8,6 +8,14 @@ use crate::stroke::Stroke;
 use crate::tile::{ColorMap, Key, MaskMap, Tile, TILE, TILE_LEN};
 use std::collections::HashMap;
 
+// Промежуточный f32-буфер сведения плитки (OPT-03, аудит 11.12.2026): переиспользуется
+// по потоку вместо выделения 64 КБ на каждую плитку при непрерывном мазке. Содержимое
+// всегда перезаписывается перед чтением (`fill`), поэтому начальное значение не важно.
+thread_local! {
+    static TILE_F32: std::cell::RefCell<Vec<[f32; 4]>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Шаг истории. Обратный шаг получается при выполнении (`Document::apply_op`).
 enum Op {
     /// Вернуть плитки слоя к сохранённому виду.
@@ -2044,6 +2052,17 @@ impl Document {
 
     /// Сведённая плитка для показа: RGBA по 8 бит, 64×64.
     pub fn render_tile(&self, key: Key) -> Vec<u8> {
+        let mut out = vec![0u8; TILE_LEN * 4];
+        self.render_tile_into(key, &mut out);
+        out
+    }
+
+    /// То же сведение в готовый буфер `out` (TILE_LEN·4 байта, RGBA8) — без выделения
+    /// памяти на вызов. Промежуточный f32-буфер берётся из `TILE_F32` (переиспользуется
+    /// по потоку): при непрерывном мазке показ выделял по 16 КБ + 64 КБ на каждую плитку
+    /// (аудит 11.12.2026, OPT-03). Результат побитово тот же, что у прежнего `render_tile`.
+    pub fn render_tile_into(&self, key: Key, out: &mut [u8]) {
+        assert_eq!(out.len(), TILE_LEN * 4);
         // Частый случай большого мазка: один обычный слой на белом холсте. Предумноженный
         // цвет слоя + (1 - alpha) белого фона точно даёт тот же результат, что и float-сведение,
         // но не требует буфера f32 и прохода через дерево слоёв на каждую плитку.
@@ -2055,7 +2074,7 @@ impl Document {
                 && layer.adjust.is_none() && layer.anim.is_none() && layer.puppet.is_none()
                 && layer.vector.is_none() && layer.scene3d.is_none()
             {
-                let mut out = vec![255u8; TILE_LEN * 4];
+                out.fill(255);
                 if let Some(tile) = layer.pixels.tiles.get(&key) {
                     for (src, dst) in tile.0.iter().zip(out.as_chunks_mut::<4>().0) {
                         let white = ONE.saturating_sub(u32::from(src[3]));
@@ -2065,23 +2084,27 @@ impl Document {
                         }
                     }
                 }
-                return out;
+                return;
             }
         }
-        let cx = self.rcx_display();
-        let mut buf = vec![self.background_f32(); TILE_LEN];
-        if self.background.is_none() {
-            // прозрачный холст на экране — шашкой или цветом, как выбрано в «Фоне холста»
-            for (i, b) in buf.iter_mut().enumerate() {
-                *b = self.display_bg(key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
+        TILE_F32.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            if buf.len() < TILE_LEN {
+                buf.resize(TILE_LEN, [0.0; 4]);
             }
-        }
-        render_group(&self.layers, key, &mut buf, &cx);
-        let mut out = vec![0u8; TILE_LEN * 4];
-        for (px, o) in buf.iter().zip(out.as_chunks_mut::<4>().0) {
-            *o = to_rgba8(from_f32(*px));
-        }
-        out
+            buf.fill(self.background_f32());
+            if self.background.is_none() {
+                // прозрачный холст на экране — шашкой или цветом, как выбрано в «Фоне холста»
+                for (i, b) in buf.iter_mut().enumerate() {
+                    *b = self.display_bg(key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
+                }
+            }
+            let cx = self.rcx_display();
+            render_group(&self.layers, key, buf.as_mut_slice(), &cx);
+            for (px, o) in buf.iter().zip(out.as_chunks_mut::<4>().0) {
+                *o = to_rgba8(from_f32(*px));
+            }
+        });
     }
 
     /// Помещается ли сведение всего холста в память одним буфером (до 30000×30000, 3,6 ГБ RGBA).
@@ -2150,22 +2173,28 @@ impl Document {
                             break;
                         }
                         let mut strip = strips[ty as usize].lock().unwrap();
+                        // Буфер строки: сворачиваем всю строку сразу и копируем её в полосу
+                        // одним вызовом — проверки границ на каждый пиксель и copy_from_slice
+                        // по 4 байта были горячим местом на больших холстах (OPT-05, аудит
+                        // 11.12.2026). Результат свёртки побитово тот же, что у цикла попиксельно.
+                        let mut row = [T::default(); (TILE * 4) as usize];
                         for tx in 0..cols {
                             buf.fill(bg);
                             render_group(&self.layers, (tx, y0 / TILE + ty), &mut buf, &self.rcx());
                             for y in 0..TILE {
-                                if ty * TILE + y >= h {
+                                let gy = ty * TILE + y;
+                                if gy >= h {
                                     break;
                                 }
-                                for x in 0..TILE {
-                                    let px = tx * TILE + x;
-                                    if px >= w {
-                                        break;
-                                    }
-                                    let c = conv(buf[(y * TILE + x) as usize]);
-                                    let o = (y as usize * w as usize + px as usize) * 4;
-                                    strip[o..o + 4].copy_from_slice(&c);
+                                // Пикселей в этой строке: полная плитка, кроме последней колонки
+                                let n = (w - tx * TILE).min(TILE) as usize;
+                                let src = &buf[(y * TILE) as usize..][..n];
+                                for (px, o) in src.iter().zip(row.as_chunks_mut::<4>().0.iter_mut()) {
+                                    let c = conv(*px);
+                                    o.copy_from_slice(&c);
                                 }
+                                let o = (y as usize * w as usize + tx as usize * TILE as usize) * 4;
+                                strip[o..o + n * 4].copy_from_slice(&row[..n * 4]);
                             }
                         }
                     }
