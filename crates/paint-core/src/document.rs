@@ -2479,17 +2479,10 @@ fn render_group(layers: &[Layer], key: Key, backdrop: &mut [[f32; 4]], cx: &Rcx)
         if clips.is_empty() && base.children.is_none() && base.mask.is_none() && base.effect.is_none() && base.paper.is_none() && base.styles.is_none() {
             let Some(tile) = base.pixels.tiles.get(&key) else { continue };
             let op = base.opacity;
-            if base.mode == crate::blend::BlendMode::Normal {
-                // Векторное ядро с диспетчером по железу (OPT-02): бит-в-бит как
-                // скалярный цикл, прозрачные пиксели ничего не вносят.
-                crate::simd::composite_normal(backdrop, &tile.0, op);
-            } else {
-                for (dst, p) in backdrop.iter_mut().zip(tile.0.iter()) {
-                    if p[3] != 0 {
-                        *dst = composite(base.mode, *dst, to_f32(*p), op);
-                    }
-                }
-            }
+            // Единый диспетч (OPT-02): Normal и Multiply/Screen — векторные ядра
+            // с проверкой железа, остальные режимы — прежний скалярный цикл.
+            // Бит-в-бит как скаляр, прозрачные пиксели ничего не вносят.
+            crate::simd::composite_layer(backdrop, &tile.0, op, base.mode);
             continue;
         }
         let src = layer_source(base, key, cx).or_else(|| styled_near(base, key).then(|| vec![[0.0f32; 4]; TILE_LEN]));
