@@ -6576,21 +6576,24 @@ app.open_canvas_dialog(d == "resolution")
                         tile.pixels[dst..dst + TILE as usize].copy_from_slice(&rgba[src..src + TILE as usize]);
                     }
                 } else {
-                    let (k, cs) = (1i32 << level, TILE >> level);
-                    let n = (k * k) as u32;
+                    // Зум-аут «средним квадратом»: сумма блока k×k, делённая на площадь
+                    // блока. n = k*k = 2^(2*level) — сдвиг вместо деления побитово
+                    // эквивалентен (OPT-04, аудит 11.12.2026).
+                    let (k, cs, sh) = (1i32 << level, TILE >> level, 2 * level);
+                    let tl = TILE as usize;
                     for y in 0..cs {
                         for x in 0..cs {
                             let mut acc = [0u32; 4];
+                            let base = (y * k) as usize * tl + (x * k) as usize;
                             for yy in 0..k {
-                                for xx in 0..k {
-                                    let c = rgba[((y * k + yy) * TILE + x * k + xx) as usize];
+                                for c in &rgba[base + (yy as usize) * tl..][..k as usize] {
                                     acc[0] += c.r() as u32;
                                     acc[1] += c.g() as u32;
                                     acc[2] += c.b() as u32;
                                     acc[3] += c.a() as u32;
                                 }
                             }
-                            tile.pixels[((oy + y) * DT + ox + x) as usize] = Color32::from_rgba_premultiplied((acc[0] / n) as u8, (acc[1] / n) as u8, (acc[2] / n) as u8, (acc[3] / n) as u8);
+                            tile.pixels[((oy + y) * DT + ox + x) as usize] = Color32::from_rgba_premultiplied((acc[0] >> sh) as u8, (acc[1] >> sh) as u8, (acc[2] >> sh) as u8, (acc[3] >> sh) as u8);
                         }
                     }
                 }
