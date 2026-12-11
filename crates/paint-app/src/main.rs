@@ -902,11 +902,13 @@ struct Options {
     gpu_high: bool,
     /// Light mode for old computers: less screen memory, a smaller undo budget, no timelapse.
     light: bool,
+    /// Кто сведает плитки показа: процессор, видеокарта или авто по замеру (OPT-07). Действует сразу.
+    composite_backend: gpu_composite::Backend,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, btn_middle: 1, btn_right: 0 }
+        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, composite_backend: gpu_composite::Backend::Auto, btn_middle: 1, btn_right: 0 }
     }
 }
 
@@ -2130,7 +2132,7 @@ impl PaintApp {
             last_title: String::new(),
             queue: VecDeque::new(),
             queued: HashSet::new(),
-            gpu_race: Default::default(),
+            gpu_race: gpu_composite::Race::with_backend(gpu_composite::Backend::Auto),
             pen,
             touch_force: None,
             touch_down: false,
@@ -2657,6 +2659,8 @@ app.open_canvas_dialog(d == "resolution")
         if let Some(v) = s.bool("gpu_high") {
             o.gpu_high = v;
         }
+        o.composite_backend = s.str("opt.composite_backend").map_or(gpu_composite::Backend::Auto, gpu_composite::Backend::parse);
+        self.gpu_race.set_backend(o.composite_backend);
         if let Some(v) = s.bool("opt.wintab") {
             o.wintab = v;
         }
@@ -15768,10 +15772,10 @@ impl PaintApp {
             ui.checkbox(&mut o.wintab, tr("Windows: перо через WinTab (нужен перезапуск)")).on_hover_text(tr("WinTab даёт нажим, наклон и поворот пера, если драйвер планшета его поддерживает; выключено или без WinTab — Windows Ink"));
             }
             if !cfg!(target_arch = "wasm32") {
-                head(ui, "Graphics (restart needed)");
+                head(ui, tr("Графика (нужен перезапуск)"));
                 ui.horizontal(|ui| {
                     ui.label(tr("Рисовать окно через:"));
-                    let names = ["OpenGL (lowest pen delay)", "Automatic: DirectX 12 or Vulkan", "DirectX 12", "Vulkan"];
+                    let names = [tr("OpenGL (наименьшая задержка пера)"), tr("Автоматически: DirectX 12 или Vulkan"), "DirectX 12", "Vulkan"];
                     let mut sel = if !o.renderer_wgpu { 0 } else { 1 + o.gpu_api as usize };
                     egui::ComboBox::from_id_salt("gpu_api").selected_text(names[sel]).width(220.0).show_ui(ui, |ui| {
                         for (i, n) in names.iter().enumerate() {
@@ -15787,6 +15791,19 @@ impl PaintApp {
             }
             ui.add_space(6.0);
             ui.checkbox(&mut o.light, tr("Лёгкий режим для старых компьютеров")).on_hover_text(tr("Держит гораздо меньше холста готовым на экране (64 МБ вместо 384 МБ), не больше 128 МБ отмены в памяти и без таймлапса в браузере. При дальней прокрутке перерисовка может слегка запаздывать."));
+            ui.checkbox(&mut o.renderer_wgpu, tr("Отрисовка через Vulkan / DirectX 12 (нужен перезапуск)")).on_hover_text(tr("Окно программы рисует wgpu вместо OpenGL; если не запустится — программа вернётся к OpenGL. Если видеодрайвер сбоит в OpenGL, попробуйте этот способ"));
+            // OPT-07: явный backend сведения плиток показа — процессор, видеокарта или авто по замеру.
+            let backends = [gpu_composite::Backend::Auto, gpu_composite::Backend::Cpu, gpu_composite::Backend::Gpu];
+            let names = [tr("Авто (по замеру)"), tr("Процессор"), tr("Видеокарта")];
+            let cur = backends.iter().position(|b| *b == o.composite_backend).unwrap_or(0);
+            ui.horizontal(|ui| {
+                ui.label(tr("Сведение слоёв при показе:"));
+                egui::ComboBox::from_id_salt("composite_backend").selected_text(names[cur]).show_ui(ui, |ui| {
+                    for (k, b) in backends.iter().enumerate() {
+                        ui.selectable_value(&mut o.composite_backend, *b, names[k]);
+                    }
+                });
+            }).response.on_hover_text(tr("Кто сведает слои при показе холста: процессор, видеокарта или авто по замеру. На слабом процессоре видеокарта разгружает ядра и убирает джиттер. Сохранение всегда считает процессор."));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ok = ui.button("OK").clicked();
@@ -15797,6 +15814,7 @@ impl PaintApp {
             });
         });
         if ok {
+            self.gpu_race.set_backend(o.composite_backend);
             self.opts = o;
             self.apply_light();
             self.save_settings();
