@@ -2480,15 +2480,9 @@ fn render_group(layers: &[Layer], key: Key, backdrop: &mut [[f32; 4]], cx: &Rcx)
             let Some(tile) = base.pixels.tiles.get(&key) else { continue };
             let op = base.opacity;
             if base.mode == crate::blend::BlendMode::Normal {
-                for (dst, p) in backdrop.iter_mut().zip(tile.0.iter()) {
-                    if p[3] == 0 {
-                        continue;
-                    }
-                    let s = to_f32(*p);
-                    let sa = s[3] * op;
-                    let inv = 1.0 - sa;
-                    *dst = [s[0] * op + dst[0] * inv, s[1] * op + dst[1] * inv, s[2] * op + dst[2] * inv, sa + dst[3] * inv];
-                }
+                // Векторное ядро с диспетчером по железу (OPT-02): бит-в-бит как
+                // скалярный цикл, прозрачные пиксели ничего не вносят.
+                crate::simd::composite_normal(backdrop, &tile.0, op);
             } else {
                 for (dst, p) in backdrop.iter_mut().zip(tile.0.iter()) {
                     if p[3] != 0 {
