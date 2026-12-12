@@ -17168,7 +17168,7 @@ fn renderer_setting_key() -> &'static str {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_with(renderer: eframe::Renderer, path: Option<PathBuf>) -> eframe::Result<()> {
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1360.0, 900.0])
             .with_fullscreen(std::env::var_os("PAINT_FULLSCREEN").is_some())
@@ -17193,6 +17193,13 @@ fn run_with(renderer: eframe::Renderer, path: Option<PathBuf>) -> eframe::Result
         },
         ..Default::default()
     };
+    // Vulkan/DX12: один кадр в полёте вместо двух — меньше задержка пера и курсора (issue #118).
+    // Дефолт wgpu держит в очереди два кадра; значение усекается до поддерживаемого диапазоном
+    // адаптера. Разумный обмен: на FIFO без ожидания презентаций процессор ждёт видеокарту в
+    // get_current_texture, но нагрузка на GPU здесь мала, поэтому выигрыш от задержки перевешивает.
+    if renderer == eframe::Renderer::Wgpu {
+        options.wgpu_options.desired_maximum_frame_latency = Some(1);
+    }
     eframe::run_native(
         "GrazySAI",
         options,
