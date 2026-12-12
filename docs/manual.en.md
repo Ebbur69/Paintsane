@@ -235,8 +235,9 @@ The size grid can show numbers only and sit above the brush settings: “Window 
 Items in Numerals Only” and “Show Brush Size List on Upper Side”. The bottom of the View menu lists
 the open canvases with their zoom, as in SAI.
 
-**Stabilizer** (quick bar): 0–15 and S-1…S-7 — the higher, the smoother the line and the more
-it lags behind the pen.
+**Stabilizer** (quick bar): 0–100 and S-1…S-7 — the higher, the smoother the line and the more
+it lags behind the pen. (The reference SAI capped plain levels at 15; the range was extended to
+100 after user feedback — same algorithm.)
 
 **Straight line** (quick bar button, as in SAI): every stroke is a straight line from where it
   starts. Shift + press draws a line from the end of the last stroke.

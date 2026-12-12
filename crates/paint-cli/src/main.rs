@@ -389,7 +389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         };
         let mut doc = Document::new(512, 512);
-        // десятый параметр — сглаживание как в образце (0–15)
+        // десятый параметр — сглаживание (0–100)
         let level = num(10, 0.0) as usize;
         let mut stroke: Option<Stroke> = None;
         let mut st = Stabilizer::new(level);

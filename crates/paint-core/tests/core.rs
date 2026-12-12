@@ -376,7 +376,40 @@ fn stabilizer_follows_the_reference_rules() {
     let tail = s7.finish();
     assert_eq!(tail.len(), 15 * 8);
     assert!((tail.last().unwrap().x - 59.0).abs() < 1e-3);
-    assert_eq!(Level::all().len(), 23);
+    // 0…100 + S-1…S-7
+    assert_eq!(Level::all().len(), 108);
+}
+
+#[test]
+fn high_levels_smooth_harder_than_the_old_maximum() {
+    use paint_core::stabilizer::{Level, Stabilizer};
+    // псевдослучайный дрожащий путь вокруг y = 50 (детерминированный, без rand)
+    let jitter = |i: usize| 3.0 * (((i * 7919) % 23) as f32 / 11.0 - 1.0);
+    let residual_rms = |level: Level| {
+        let mut st = Stabilizer::with_level(level);
+        let mut sum = 0.0f64;
+        let mut n = 0;
+        for i in 0..300 {
+            let q = st.push(InputPoint { x: i as f32, y: 50.0 + jitter(i), pressure: 1.0 });
+            if i >= 150 {
+                sum += f64::from((q.y - 50.0) * (q.y - 50.0));
+                n += 1;
+            }
+        }
+        (sum / n as f64).sqrt() as f32
+    };
+    let rms14 = residual_rms(Level::Plain(14));
+    let rms100 = residual_rms(Level::Plain(100));
+    assert!(rms100 < rms14, "уровень 100 слабит: {:.3} против {:.3}", rms100, rms14);
+    assert!(rms100 < 0.5, "остаточное дрожание {rms100} px");
+    // уровень 100 доводит линию до места отрыва пера
+    let mut st = Stabilizer::with_level(Level::Plain(100));
+    for i in 0..50 {
+        st.push(InputPoint { x: i as f32, y: 0.0, pressure: 1.0 });
+    }
+    let tail = st.finish();
+    assert_eq!(tail.len(), 100);
+    assert!((tail.last().unwrap().x - 49.0).abs() < 1e-3);
 }
 
 #[test]
