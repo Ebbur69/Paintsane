@@ -13,6 +13,7 @@ mod i18n;
 
 use eframe::egui;
 use i18n::{tr, trf};
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -71,46 +72,34 @@ fn out_path(src: &Path, out: Option<&Path>, to: &str) -> PathBuf {
     }
 }
 
-/// В одной пачке `figure.fbx` и `figure.obj` дали бы один `figure.glb`: второму — «-2», «-3»…
-fn unique(dst: PathBuf, used: &mut Vec<PathBuf>) -> PathBuf {
+// Резервируем все входы до первой записи. У ещё не созданных файлов
+// приводим к общему пути хотя бы каталог (включая симлинки и «.»).
+fn path_key(path: &Path) -> PathBuf {
+    let key = path.canonicalize().unwrap_or_else(|_| {
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+        dir.canonicalize().unwrap_or_else(|_| dir.to_owned()).join(path.file_name().unwrap_or_default())
+    });
+    #[cfg(windows)]
+    let key = PathBuf::from(key.to_string_lossy().to_lowercase());
+    key
+}
+
+fn unique(dst: PathBuf, used: &mut HashSet<PathBuf>) -> PathBuf {
     let mut p = dst.clone();
     let mut n = 2;
-    while used.contains(&p) {
-        let stem = dst
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
+    while !used.insert(path_key(&p)) {
+        let stem = dst.file_stem().unwrap_or_default().to_string_lossy();
         p = dst.with_file_name(format!("{stem}-{n}.{}", ext(&dst)));
         n += 1;
     }
-    used.push(p.clone());
     p
 }
 
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(x), Ok(y)) => x == y,
-        _ => a == b,
-    }
+    path_key(a) == path_key(b)
 }
 
-/// Записать через временный файл рядом (то же расширение — запись выбирается по нему), потом
-/// подменить: сбой не оставляет половину файла.
-fn via_temp(dst: &Path, write: impl FnOnce(&Path) -> Result<(), String>) -> Result<(), String> {
-    let name = dst
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = dst.with_file_name(format!(".part-{name}"));
-    let r = write(&tmp)
-        .and_then(|_| paint_core::io::replace_with(&tmp, dst).map_err(|e| e.to_string()));
-    if r.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    r
-}
-
-fn save_model(model: &paint_3d::Model, dst: &Path) -> Result<Vec<String>, String> {
+fn save_model(model: &paint_3d::Model, dst: &Path, reserved: &HashSet<PathBuf>) -> Result<Vec<String>, String> {
     let to = ext(dst);
     let mut notes = vec![tr("модель — в позе покоя: анимации не переносятся").to_string()];
     match to.as_str() {
@@ -124,6 +113,12 @@ fn save_model(model: &paint_3d::Model, dst: &Path) -> Result<Vec<String>, String
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let (obj, mtl, tex) = paint_3d::export::obj(model, &stem).map_err(|e| e.to_string())?;
+            // У OBJ есть дополнительные выходы. Проверить все до первой записи.
+            let mut sidecars = tex.iter().map(|(name, _)| dst.with_file_name(name))
+                .chain(std::iter::once(dst.with_extension("mtl")));
+            if sidecars.any(|p| reserved.contains(&path_key(&p))) {
+                return Err(tr("файл не может заменить сам себя").into());
+            }
             for (name, bytes) in &tex {
                 paint_core::io::write_atomic(&dst.with_file_name(name), bytes)
                     .map_err(|e| e.to_string())?;
@@ -142,7 +137,7 @@ fn save_model(model: &paint_3d::Model, dst: &Path) -> Result<Vec<String>, String
 
 /// Один файл: заметки о приближённом или ошибка. Сбой внутри чтения чужого файла не роняет
 /// всю пачку.
-fn convert(src: &Path, dst: &Path) -> Result<Vec<String>, String> {
+fn convert(src: &Path, dst: &Path, reserved: &HashSet<PathBuf>) -> Result<Vec<String>, String> {
     if same_file(src, dst) {
         return Err(tr("файл не может заменить сам себя").into());
     }
@@ -151,30 +146,26 @@ fn convert(src: &Path, dst: &Path) -> Result<Vec<String>, String> {
         match kind(src) {
             Some(Kind::Clip) if MODEL_OUT.contains(&to.as_str()) => {
                 let model = paint_formats::clip_3d::load_model(src).map_err(|e| e.to_string())?;
-                save_model(&model, dst)
+                save_model(&model, dst, reserved)
             }
             Some(Kind::Picture | Kind::Clip) => {
                 if !PICTURE_OUT.contains(&to.as_str()) {
                     return Err(trf("рисунок нельзя записать в .{0}", &[&to]));
                 }
                 let (doc, notes) = paint_formats::convert::load(src).map_err(|e| e.to_string())?;
-                via_temp(dst, |t| {
-                    paint_formats::convert::save(
-                        &doc,
-                        t,
-                        paint_formats::psd::SaveOptions {
-                            exact: true,
-                            ..Default::default()
-                        },
-                    )
-                    .map_err(|e| e.to_string())
-                })?;
+                // Все форматы уже пишут атомарно. Дополнительный .part-<имя>
+                // мог совпасть с другим исходником пачки.
+                paint_formats::convert::save(
+                    &doc,
+                    dst,
+                    paint_formats::psd::SaveOptions { exact: true, ..Default::default() },
+                ).map_err(|e| e.to_string())?;
                 Ok(notes)
             }
             Some(Kind::Model) => {
                 let files = paint_3d::gather(src).map_err(|e| e.to_string())?;
                 let model = paint_3d::model::load(&files).map_err(|e| e.to_string())?;
-                save_model(&model, dst)
+                save_model(&model, dst, reserved)
             }
             None => Err(trf("формат .{0} не читается", &[&ext(src)])),
         }
@@ -224,10 +215,12 @@ fn cli(args: &[String]) -> i32 {
         return 2;
     };
     let mut failed = false;
-    let mut used = Vec::new();
-    for src in &files {
-        let dst = unique(out_path(src, out.as_deref(), &to), &mut used);
-        match convert(src, &dst) {
+    let mut used = files.iter().map(|p| path_key(p)).collect();
+    let targets: Vec<_> = files.iter()
+        .map(|src| unique(out_path(src, out.as_deref(), &to), &mut used))
+        .collect();
+    for (src, dst) in files.iter().zip(targets) {
+        match convert(src, &dst, &used) {
             Ok(notes) => {
                 let _ = writeln!(con, "{} → {}", src.display(), dst.display());
                 for n in notes {
@@ -281,7 +274,7 @@ impl App {
 
     fn start(&mut self) {
         let (tx, rx) = channel();
-        let mut used = Vec::new();
+        let mut used = self.items.iter().map(|item| path_key(&item.path)).collect();
         let jobs: Vec<(usize, PathBuf, PathBuf)> = self
             .items
             .iter()
@@ -304,7 +297,7 @@ impl App {
         }
         std::thread::spawn(move || {
             for (i, src, dst) in jobs {
-                let r = convert(&src, &dst).map(|notes| {
+                let r = convert(&src, &dst, &used).map(|notes| {
                     // в списке — имя готового файла; папка видна в строке «Куда»
                     let mut s = dst
                         .file_name()
@@ -497,6 +490,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn batch_preserves_all_inputs_in_both_orders() {
+        let dir = std::env::temp_dir().join(format!("gs-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("pair.png");
+        let bmp = dir.join("pair.bmp");
+        paint_core::io::save_image(&bmp, 3, 3, &[255; 36]).unwrap();
+        paint_core::io::save_image(&png, 2, 2, &[255; 16]).unwrap();
+        let before = std::fs::read(&png).unwrap();
+        for paths in [[&bmp, &png], [&png, &bmp]] {
+            let mut args = vec!["--to".into(), "png".into()];
+            args.extend(paths.map(|p| p.display().to_string()));
+            assert_eq!(cli(&args), 0);
+            assert_eq!(std::fs::read(&png).unwrap(), before);
+            assert_eq!(paint_core::io::load_png(&dir.join("pair-2.png")).unwrap().0, 3);
+            assert_eq!(paint_core::io::load_png(&dir.join("pair-converted.png")).unwrap().0, 2);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn never_overwrites_the_source() {
         let dir = std::env::temp_dir().join(format!("gs-convert-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -504,15 +517,15 @@ mod tests {
         paint_core::io::save_png(&src, 2, 2, &[255; 16]).unwrap();
         let dst = out_path(&src, None, "png");
         assert_eq!(dst, dir.join("a-converted.png"));
-        let mut used = Vec::new();
+        let mut used = HashSet::new();
         assert_eq!(unique(dir.join("b.glb"), &mut used), dir.join("b.glb"));
         assert_eq!(unique(dir.join("b.glb"), &mut used), dir.join("b-2.glb"));
-        assert!(convert(&src, &src).is_err());
-        convert(&src, &out_path(&src, None, "psd")).unwrap();
+        assert!(convert(&src, &src, &used).is_err());
+        convert(&src, &out_path(&src, None, "psd"), &used).unwrap();
         let (doc, _) = paint_formats::convert::load(&dir.join("a.psd")).unwrap();
         assert_eq!((doc.width, doc.height), (2, 2));
         assert!(
-            convert(&dir.join("a.psd"), &dir.join("a.glb")).is_err(),
+            convert(&dir.join("a.psd"), &dir.join("a.glb"), &used).is_err(),
             "рисунок — не модель"
         );
         let _ = std::fs::remove_dir_all(&dir);

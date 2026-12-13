@@ -36,6 +36,36 @@ pub mod gpu_composite {
         pub fn render(&mut self, _doc: &Document, _keys: &[Key]) -> Option<Vec<(Key, Vec<u8>)>> {
             None
         }
+        pub fn with_backend(_b: Backend) -> Race {
+            Race
+        }
+        pub fn set_backend(&mut self, _b: Backend) {}
+    }
+
+    /// The browser composites on the processor only; the setting is kept but has no effect.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+    pub enum Backend {
+        #[default]
+        Auto,
+        Cpu,
+        Gpu,
+    }
+
+    impl Backend {
+        pub fn parse(s: &str) -> Backend {
+            match s {
+                "cpu" => Backend::Cpu,
+                "gpu" => Backend::Gpu,
+                _ => Backend::Auto,
+            }
+        }
+        pub fn as_str(self) -> &'static str {
+            match self {
+                Backend::Auto => "auto",
+                Backend::Cpu => "cpu",
+                Backend::Gpu => "gpu",
+            }
+        }
     }
 }
 

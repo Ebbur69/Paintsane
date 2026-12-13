@@ -993,7 +993,7 @@ impl Document {
         self.move_commit_inner(path, original, orig_mask, orig_sel, Some(original_vector));
     }
 
-    fn move_commit_inner(&mut self, path: &[usize], original: ColorMap, orig_mask: Option<MaskMap>, orig_sel: Selection, original_vector: Option<crate::layer::VectorData>) {
+    fn move_commit_inner(&mut self, path: &[usize], mut original: ColorMap, orig_mask: Option<MaskMap>, orig_sel: Selection, original_vector: Option<crate::layer::VectorData>) {
         let Some(layer) = self.layer(path) else { return };
         let mask_changed = match (&orig_mask, &layer.mask) {
             (Some(o), Some(m)) => *o != m.hide,
@@ -1007,7 +1007,8 @@ impl Document {
         keys.extend(original.tiles.keys().copied());
         keys.sort_unstable();
         keys.dedup();
-        let tiles: TileBackup = keys.into_iter().map(|k| (k, original.tiles.get(&k).cloned())).collect();
+        // Снимок уже принадлежит операции. Передаём плитки истории без копирования.
+        let tiles: TileBackup = keys.into_iter().map(|k| (k, original.tiles.remove(&k))).collect();
         let mut ops = vec![Op::Tiles { path: path.to_vec(), tiles }, Op::Selection { mask: orig_sel.mask }];
         if mask_changed {
             let flags = layer.mask.as_ref().map_or([1, 1, 1, 0], |m| m.flags);

@@ -285,7 +285,7 @@ impl PaintApp {
                     if r.clicked() {
                         let path = self.anim_export_default(k as u8);
                         if !self.native_dialog(files::Ask::AnimExport(k as u8), &path) {
-                            self.run_anim_export(k as u8, path);
+                            self.export_fallback(files::Ask::AnimExport(k as u8), path);
                         }
                         ui.close_menu();
                     }
@@ -320,7 +320,7 @@ impl PaintApp {
         });
         let res = match kind {
             0 => ex::gif(&path, w, h, t.fps, t.looped, frames).map(|_| path.display().to_string()),
-            1 => ex::apng(&path, w, h, t.fps, t.looped, frames.collect()).map(|_| path.display().to_string()),
+            1 => ex::apng_stream(&path, w, h, t.fps, t.looped, n, frames).map(|_| path.display().to_string()),
             2 => ex::png_sequence(&path, w, h, frames).map(|v| v.first().map_or(String::new(), |p| p.display().to_string())),
             _ => ex::video(&path, w, h, t.fps, frames).map(|_| path.display().to_string()),
         };

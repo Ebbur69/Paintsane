@@ -1,6 +1,6 @@
 # GrazySAI — user manual
 
-**English** | [Русский](manual.md)
+**English** | [Русский](manual.md) | [Українська](manual.uk.md) | [Deutsch](manual.de.md) | [Français](manual.fr.md) | [Español](manual.es.md) | [Português](manual.pt.md) | [日本語](manual.ja.md) | [中文](manual.zh.md) | [한국어](manual.ko.md)
 
 GrazySAI is a painting program modelled on PaintTool SAI 2: brushes that mix paint with the canvas, layers, selections, rulers, graphics-tablet pens. It also does more: animation, puppet deformation, 3D layers, and panels that dock like in Clip Studio. It runs on Windows and Linux (FreeBSD builds exist too), opens and saves `.sai2` files, and reads PaintTool SAI 1 `.sai` files.
 

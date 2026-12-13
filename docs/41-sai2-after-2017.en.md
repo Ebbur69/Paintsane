@@ -1,5 +1,7 @@
 # What SAI 2 gained after 2017: analysis and plan
 
+**English** | [Русский](41-sai2-after-2017.md) | [Українська](41-sai2-after-2017.uk.md) | [Deutsch](41-sai2-after-2017.de.md) | [Français](41-sai2-after-2017.fr.md) | [Español](41-sai2-after-2017.es.md) | [Português](41-sai2-after-2017.pt.md) | [日本語](41-sai2-after-2017.ja.md) | [中文](41-sai2-after-2017.zh.md) | [한국어](41-sai2-after-2017.ko.md)
+
 Collected 2026-10-21. The user paints in build 2017-01-19; features from later builds are welcome.
 This is the plan: work follows it step by step, each step its own release. Russian version with the
 same content: `41-sai2-after-2017.md`.

@@ -220,12 +220,19 @@ pub fn ask(ask: Ask, suggested: &Path, ctx: &eframe::egui::Context) -> Pending {
 impl Pending {
     /// Ответ, если он уже есть.
     pub fn poll(&self) -> Option<Answer> {
-        let picked = self.rx.try_recv().ok()?;
+        let picked = match self.rx.try_recv() {
+            Ok(picked) => picked,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Some(Answer::Cancelled),
+        };
         Some(match picked {
             Some(v) if self.ask == Ask::LibraryAdd => Answer::Many(v),
             Some(mut v) if !v.is_empty() => Answer::Path(v.swap_remove(0)),
             Some(_) => Answer::Cancelled,
-            // мгновенный пустой ответ — окна не было (portal не отвечает)
+            // Быструю отмену нельзя отличить от сбоя portal. Без пути
+            // допустимо предложить другое окно, но не начать запись.
+            None if matches!(self.ask, Ask::Export(_) | Ask::AnimExport(_) | Ask::RecordExport(_) |
+                Ask::SaveBrush(_) | Ask::SaveBrushSet | Ask::SavePlugin) => Answer::Cancelled,
             None if cfg!(xdg) && self.started.elapsed() < Duration::from_millis(250) => Answer::Unavailable,
             None => Answer::Cancelled,
         })
@@ -244,5 +251,19 @@ pub fn with_ext(path: PathBuf, ext: &str) -> PathBuf {
         let mut s = path.into_os_string();
         s.push(format!(".{ext}"));
         PathBuf::from(s)
+    }
+}
+
+#[cfg(test)]
+pub fn test_reply(ask: Ask, path: Option<PathBuf>) -> Pending {
+    let (tx, rx) = channel();
+    tx.send(path.map(|p| vec![p])).unwrap();
+    Pending { ask, rx, started: Instant::now() }
+}
+
+#[test]
+fn empty_export_response_never_falls_back_to_writing() {
+    for ask in [Ask::Export("png"), Ask::AnimExport(0), Ask::RecordExport(0), Ask::SaveBrush(0)] {
+        assert!(matches!(test_reply(ask, None).poll(), Some(Answer::Cancelled)));
     }
 }

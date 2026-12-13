@@ -6,8 +6,18 @@ use std::path::{Path, PathBuf};
 
 type Res<T> = Result<T, String>;
 
+// Не открывать прежний файл на усечение до завершения кодирования.
+fn publish(path: &Path, write: impl FnOnce(&Path) -> Res<()>) -> Res<()> {
+    paint_core::io::atomic_output(path, |tmp| write(tmp).map_err(Into::into))
+        .map_err(|e| e.to_string())
+}
+
 /// GIF: 256 цветов на кадр (NeuQuant), задержка — по частоте кадров (в сотых секунды).
 pub fn gif(path: &Path, w: u32, h: u32, fps: u16, looped: bool, frames: impl Iterator<Item = Vec<u8>>) -> Res<()> {
+    publish(path, |tmp| write_gif(tmp, w, h, fps, looped, frames))
+}
+
+fn write_gif(path: &Path, w: u32, h: u32, fps: u16, looped: bool, frames: impl Iterator<Item = Vec<u8>>) -> Res<()> {
     if w > u16::MAX as u32 || h > u16::MAX as u32 {
         return Err("GIF: canvas larger than 65535 pixels".into());
     }
@@ -15,39 +25,76 @@ pub fn gif(path: &Path, w: u32, h: u32, fps: u16, looped: bool, frames: impl Ite
     let mut enc = gif::Encoder::new(std::io::BufWriter::new(file), w as u16, h as u16, &[]).map_err(|e| e.to_string())?;
     enc.set_repeat(if looped { gif::Repeat::Infinite } else { gif::Repeat::Finite(0) }).map_err(|e| e.to_string())?;
     let delay = (100.0 / fps.max(1) as f64).round().max(1.0) as u16;
+    let mut any = false;
     for mut f in frames {
+        if w as u64 * h as u64 * 4 != f.len() as u64 {
+            return Err("GIF: wrong frame size".into());
+        }
+        any = true;
         let mut frame = gif::Frame::from_rgba_speed(w as u16, h as u16, &mut f, 10);
         frame.delay = delay;
         frame.dispose = gif::DisposalMethod::Background;
         enc.write_frame(&frame).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    if !any {
+        return Err("GIF: no frames".into());
+    }
+    enc.into_inner().map_err(|e| e.to_string())?.flush().map_err(|e| e.to_string())
 }
 
 /// Анимированный PNG: полный цвет и прозрачность.
 pub fn apng(path: &Path, w: u32, h: u32, fps: u16, looped: bool, frames: Vec<Vec<u8>>) -> Res<()> {
-    let file = paint_core::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.set_animated(frames.len().max(1) as u32, if looped { 0 } else { 1 }).map_err(|e| e.to_string())?;
-    enc.set_frame_delay(1, fps.max(1)).map_err(|e| e.to_string())?;
-    let mut wr = enc.write_header().map_err(|e| e.to_string())?;
-    for f in &frames {
-        wr.write_image_data(f).map_err(|e| e.to_string())?;
+    apng_stream(path, w, h, fps, looped, frames.len(), frames.into_iter())
+}
+
+/// Таймлайн рендерит по одному кадру. Память не зависит от длины ролика.
+pub fn apng_stream(path: &Path, w: u32, h: u32, fps: u16, looped: bool, count: usize, frames: impl Iterator<Item = Vec<u8>>) -> Res<()> {
+    if count == 0 || count > u32::MAX as usize {
+        return Err("APNG: wrong number of frames".into());
     }
-    wr.finish().map_err(|e| e.to_string())
+    publish(path, |tmp| {
+        let file = paint_core::fs::File::create(tmp).map_err(|e| e.to_string())?;
+        let mut out = std::io::BufWriter::new(file);
+        let mut enc = png::Encoder::new(&mut out, w, h);
+        enc.set_color(png::ColorType::Rgba);
+        enc.set_depth(png::BitDepth::Eight);
+        enc.set_animated(count as u32, if looped { 0 } else { 1 }).map_err(|e| e.to_string())?;
+        enc.set_frame_delay(1, fps.max(1)).map_err(|e| e.to_string())?;
+        let mut wr = enc.write_header().map_err(|e| e.to_string())?;
+        let mut written = 0;
+        for f in frames {
+            wr.write_image_data(&f).map_err(|e| e.to_string())?;
+            written += 1;
+        }
+        if written != count {
+            return Err("APNG: the number of frames does not match".into());
+        }
+        wr.finish().map_err(|e| e.to_string())?;
+        out.flush().map_err(|e| e.to_string())
+    })
 }
 
 /// Кадры отдельными PNG: `<имя>_0001.png`, `<имя>_0002.png`… рядом с `path`. Возвращает пути.
 pub fn png_sequence(path: &Path, w: u32, h: u32, frames: impl Iterator<Item = Vec<u8>>) -> Res<Vec<PathBuf>> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "frame".into());
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    // Системный диалог проверяет имя без номера. Нумерованные файлы
+    // резервируем отдельно и при ошибке убираем только свои результаты.
     let mut out = Vec::new();
-    for (i, f) in frames.enumerate() {
-        let p = dir.join(format!("{stem}_{:04}.png", i + 1));
-        paint_core::io::save_png(&p, w, h, &f).map_err(|e| e.to_string())?;
-        out.push(p);
+    let result = (|| -> Res<()> {
+        for (i, f) in frames.enumerate() {
+            let p = dir.join(format!("{stem}_{:04}.png", i + 1));
+            std::fs::File::create_new(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            out.push(p.clone());
+            paint_core::io::save_png(&p, w, h, &f).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        for p in out {
+            let _ = std::fs::remove_file(p);
+        }
+        return Err(e);
     }
     Ok(out)
 }
@@ -59,25 +106,31 @@ pub fn has_ffmpeg() -> bool {
 
 /// Видео MP4 (H.264) через ffmpeg: кадры идут ему по трубе; нечётный размер дополняется на точку.
 pub fn video(path: &Path, w: u32, h: u32, fps: u16, frames: impl Iterator<Item = Vec<u8>>) -> Res<()> {
+    publish(path, |tmp| write_video(tmp, w, h, fps, frames))
+}
+
+fn write_video(path: &Path, w: u32, h: u32, fps: u16, frames: impl Iterator<Item = Vec<u8>>) -> Res<()> {
     let mut child = std::process::Command::new("ffmpeg")
         .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{w}x{h}"), "-r", &fps.max(1).to_string(), "-i", "-"])
-        .args(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .args(["-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-f", "mp4"])
         .arg(path)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("ffmpeg did not start (install it from ffmpeg.org): {e}"))?;
+    let mut broken = false;
     {
         let mut stdin = child.stdin.take().ok_or("ffmpeg: no input")?;
         for f in frames {
             if stdin.write_all(&f).is_err() {
+                broken = true;
                 break;
             }
         }
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    if out.status.success() {
+    if out.status.success() && !broken {
         Ok(())
     } else {
         Err(format!("ffmpeg: {}", String::from_utf8_lossy(&out.stderr).trim()))
@@ -90,6 +143,26 @@ mod tests {
 
     fn frames(n: usize) -> Vec<Vec<u8>> {
         (0..n).map(|k| (0..16 * 8).flat_map(|i| if i % 16 == k { [255, 0, 0, 255] } else { [255, 255, 255, 255] }).collect()).collect()
+    }
+
+    #[test]
+    fn failed_export_preserves_existing_files() {
+        let dir = std::env::temp_dir().join(format!("gs-export-check-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("a.gif");
+        std::fs::write(&path, b"old").unwrap();
+        assert!(gif(&path, 16, 8, 10, true, std::iter::once(vec![0; 3])).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert!(apng_stream(&path, 16, 8, 10, true, 2, frames(1).into_iter()).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        let occupied = dir.join("seq_0002.png");
+        std::fs::write(&occupied, b"original").unwrap();
+        assert!(png_sequence(&dir.join("seq.png"), 16, 8, frames(3).into_iter()).is_err());
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"original");
+        assert!(!dir.join("seq_0001.png").exists());
+        assert!(!dir.join("seq_0003.png").exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
