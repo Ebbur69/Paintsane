@@ -6,7 +6,7 @@
 
 Paintsane är en **ändrad version av [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10** (MIT-licens), med penslar som känns som i PaintTool SAI 2. Det är inte gjort av GrazySAI:s upphovsperson eller av SYSTEMAX (PaintTool SAI) och har ingen koppling till dem.
 
-[![Paintsane](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+[![Paintsane](docs/paintsane-timelapse.gif)](https://ebbur69.github.io/Paintsane/)
 
 **[▶ Öppna Paintsane i webbläsaren](https://ebbur69.github.io/Paintsane/)** Inget att installera.
 

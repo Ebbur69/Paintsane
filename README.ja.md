@@ -6,7 +6,7 @@
 
 Paintsane は [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MITライセンス）の**改変版**です。PaintTool SAI 2 に近い描き心地のブラシエンジンを持っています。GrazySAI の作者や SYSTEMAX（PaintTool SAI）とは関係ありません。
 
-[![Paintsane](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+[![Paintsane](docs/paintsane-timelapse.gif)](https://ebbur69.github.io/Paintsane/)
 
 **[▶ ブラウザで Paintsane を開く](https://ebbur69.github.io/Paintsane/)** インストール不要。
 

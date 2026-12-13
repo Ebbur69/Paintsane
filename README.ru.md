@@ -6,7 +6,7 @@
 
 Paintsane — **изменённая версия [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10** (лицензия MIT) с кистями, которые ощущаются как в PaintTool SAI 2. Программа сделана не автором GrazySAI и не SYSTEMAX (PaintTool SAI) и с ними не связана.
 
-[![Paintsane](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+[![Paintsane](docs/paintsane-timelapse.gif)](https://ebbur69.github.io/Paintsane/)
 
 **[▶ Открыть Paintsane в браузере](https://ebbur69.github.io/Paintsane/)** Ничего устанавливать не нужно.
 

@@ -6,7 +6,7 @@
 
 Paintsane é uma **versão modificada do [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10** (licença MIT), com um motor de pincéis parecido com o PaintTool SAI 2. Não é feito pelo autor do GrazySAI nem pela SYSTEMAX (PaintTool SAI), nem tem ligação com eles.
 
-[![Paintsane](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+[![Paintsane](docs/paintsane-timelapse.gif)](https://ebbur69.github.io/Paintsane/)
 
 **[▶ Abrir o Paintsane no navegador](https://ebbur69.github.io/Paintsane/)** Não precisa instalar nada.
 

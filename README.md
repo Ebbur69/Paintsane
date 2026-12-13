@@ -9,7 +9,7 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 
 🌍 **The app speaks 15 languages:** English, Svenska, Deutsch, Français, Español, Português, Italiano, Polski, Türkçe, Bahasa Indonesia, Русский, Українська, 日本語, 简体中文, 한국어. It picks yours automatically.
 
-[![Paintsane in the browser: a painting with the brush, colour wheel, layers and tools](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+[![Paintsane timelapse: a night sea painted step by step in the browser](docs/paintsane-timelapse.gif)](https://ebbur69.github.io/Paintsane/)
 
 **[▶ Open Paintsane in your browser](https://ebbur69.github.io/Paintsane/)**. Nothing to install.
 
@@ -20,6 +20,8 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 - **Windows:** download `Paintsane-windows.zip` from
   [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), unpack it and run
   `Paintsane.exe`. Nothing needs to be installed.
+
+[![Paintsane in the browser: a painting with the brush, colour wheel, layers and tools](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
 
 ## What Paintsane adds to GrazySAI
 

@@ -6,7 +6,7 @@
 
 Paintsane 是 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MIT 许可）的**修改版**，笔刷引擎的手感接近 PaintTool SAI 2。本项目与 GrazySAI 作者及 SYSTEMAX（PaintTool SAI）无关。
 
-[![Paintsane](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+[![Paintsane](docs/paintsane-timelapse.gif)](https://ebbur69.github.io/Paintsane/)
 
 **[▶ 在浏览器中打开 Paintsane](https://ebbur69.github.io/Paintsane/)** 无需安装。
 
