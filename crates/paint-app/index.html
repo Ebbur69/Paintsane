@@ -110,6 +110,17 @@
         // Diagnostics for devices without a developer console (iPad): what the browser supports,
         // and every error, shown in a box on the page. Shown on any error, if the program has not
         // started after 20 s, or always with ?debug in the address.
+        // Some browsers (Chrome and Safari on iPad) quietly make the drawing surface smaller than
+        // the canvas when it is very large; the program then draws only part of the screen and
+        // the rest stays dark. When that was seen, a lower pixel ratio was saved: use it.
+        (function () {
+            try {
+                var cap = parseFloat(localStorage.getItem('paintsane.dpr_cap'));
+                if (cap > 0.5 && cap < window.devicePixelRatio) {
+                    Object.defineProperty(window, 'devicePixelRatio', { get: function () { return cap; }, configurable: true });
+                }
+            } catch (e) {}
+        })();
         (function () {
             var lines = [];
             var box = null;
@@ -157,6 +168,36 @@
                 log('WebGL2: ' + !!gl2 + ', WebGL1: ' + !!(gl2 || gl1) + ' (' + info + ')');
             } catch (e) { log('WebGL check failed: ' + e, true); }
             log('WebAssembly: ' + (typeof WebAssembly === 'object') + ', ResizeObserver: ' + (typeof ResizeObserver) + ', userActivation: ' + !!navigator.userActivation);
+            // the drawing surface must be as big as the canvas; if the browser shrank it, use a
+            // lower pixel ratio from now on (reload once), and say so in the diagnostics
+            function watchSize(canvas) {
+                var gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+                function check() {
+                    var vv = window.visualViewport;
+                    var r = canvas.getBoundingClientRect();
+                    var dw = gl ? gl.drawingBufferWidth : 0, dh = gl ? gl.drawingBufferHeight : 0;
+                    log('size: window ' + innerWidth + 'x' + innerHeight + (vv ? ', visible ' + Math.round(vv.width) + 'x' + Math.round(vv.height) + ' zoom ' + vv.scale.toFixed(2) : '') +
+                        ', pixel ratio ' + window.devicePixelRatio + ', canvas ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' css / ' + canvas.width + 'x' + canvas.height +
+                        ' px, drawing surface ' + dw + 'x' + dh);
+                    if (gl && canvas.width > 0 && (dw < canvas.width - 2 || dh < canvas.height - 2)) {
+                        var f = Math.min(dw / canvas.width, dh / canvas.height);
+                        var cap = Math.max(1, Math.floor(window.devicePixelRatio * f * 20) / 20);
+                        log('the browser made the drawing surface smaller than the canvas: pixel ratio ' + cap + ' from now on', true);
+                        try {
+                            if (!sessionStorage.getItem('paintsane.dpr_reload')) {
+                                localStorage.setItem('paintsane.dpr_cap', String(cap));
+                                sessionStorage.setItem('paintsane.dpr_reload', '1');
+                                location.reload();
+                            }
+                        } catch (e) {}
+                    }
+                }
+                var t = null;
+                function later() { clearTimeout(t); t = setTimeout(check, 700); }
+                setTimeout(check, 500);
+                window.addEventListener('resize', later);
+                if (window.visualViewport) window.visualViewport.addEventListener('resize', later);
+            }
             document.addEventListener('DOMContentLoaded', function () {
                 box = document.getElementById('diag');
                 box.querySelector('button').onclick = function () { box.style.display = 'none'; window.__diagShow = false; };
@@ -171,6 +212,7 @@
                         clearInterval(timer);
                         var r = canvas.getBoundingClientRect();
                         log('program started; canvas ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' css px, ' + canvas.width + 'x' + canvas.height + ' pixels');
+                        watchSize(canvas);
                     } else if (performance.now() - t0 > 20000) {
                         clearInterval(timer);
                         log('program has not started after 20 s', true);
