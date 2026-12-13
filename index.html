@@ -12,9 +12,9 @@
     <title>Paintsane</title>
     
 <script type="module">
-import init, * as bindings from '/Paintsane/Paintsane-b3b7ba27e01e6d88.js';
+import init, * as bindings from '/Paintsane/Paintsane-7a3fa4ae5be16605.js';
 
-const wasm = await init({ module_or_path: '/Paintsane/Paintsane-d2db8aadafe700a2_bg.wasm' });
+const wasm = await init({ module_or_path: '/Paintsane/Paintsane-dde6730d4621afa1_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -205,7 +205,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         };
       })();
     </script>
-<link rel="modulepreload" href="/Paintsane/Paintsane-b3b7ba27e01e6d88.js" crossorigin="anonymous" integrity="sha384-HXP1BsAgA+aZ6AMdTnxysEDlcRY68MUP4Yap6OHTTtiESyxZd3Vq4tSmwWZPto/W"><link rel="preload" href="/Paintsane/Paintsane-d2db8aadafe700a2_bg.wasm" crossorigin="anonymous" integrity="sha384-YvcPsd9LtbALUcn83sIxqNhN6XftKQrBFhWU940y7EVRMTrZWfEKKOtVXkKmDZL4" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/Paintsane/Paintsane-7a3fa4ae5be16605.js" crossorigin="anonymous" integrity="sha384-XmrFkiz3gxgfboOSQCyeK+k+ecWG8+4UsdWHqGOGKUW2Wke3H0xqFZf25midg/XW"><link rel="preload" href="/Paintsane/Paintsane-dde6730d4621afa1_bg.wasm" crossorigin="anonymous" integrity="sha384-vQeiYmzqwlEcBuEYK2MPy3QVzA0Y3+A5slRq29BmX4DQ3S28pYO8f9y9HslkKobH" as="fetch" type="application/wasm"></head>
 <body>
     <canvas id="grazysai_canvas"></canvas>
     <div id="loading">Loading Paintsane…</div>
