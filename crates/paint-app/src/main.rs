@@ -10016,6 +10016,10 @@ app.open_canvas_dialog(d == "resolution")
                 ui.separator();
                 // the web version is a modified build: the link credits the original, and the
                 // original's update checks (Windows/Linux installers) do not apply to it
+                if MODIFIED && ui.add(menu_icons::button("Report a problem or suggest an idea…")).clicked() {
+                    update::open_url(update::FEEDBACK);
+                    ui.close_menu();
+                }
                 let repo_label = if MODIFIED { "Original GrazySAI on GitHub (MIT)" } else { "GrazySAI на GitHub" };
                 if ui.add(menu_icons::button(repo_label)).clicked() {
                     update::open_url(update::REPO);

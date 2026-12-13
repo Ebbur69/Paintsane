@@ -17,6 +17,8 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 
 pub const REPO: &str = "https://github.com/grazyping/GrazySAI";
+/// Where Paintsane users report problems and suggest ideas (issue forms, any language)
+pub const FEEDBACK: &str = "https://github.com/Ebbur69/Paintsane/issues/new/choose";
 const API: &str = "https://api.github.com/repos/grazyping/GrazySAI/releases/latest";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -102,20 +104,27 @@ fn run(mut c: Command) -> Result<Vec<u8>, String> {
 
 /// Открыть адрес в браузере.
 pub fn open_url(url: &str) {
-    #[cfg(windows)]
-    let c = {
-        let mut c = tool("rundll32");
-        c.args(["url.dll,FileProtocolHandler", url]);
-        c
-    };
-    #[cfg(not(windows))]
-    let c = {
-        let mut c = Command::new("xdg-open");
-        c.arg(url);
-        c
-    };
-    let mut c = c;
-    let _ = c.spawn();
+    // in the browser there are no programs to start: open a new tab instead
+    #[cfg(target_arch = "wasm32")]
+    if let Some(w) = web_sys::window() {
+        let _ = w.open_with_url_and_target(url, "_blank");
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        #[cfg(windows)]
+        let mut c = {
+            let mut c = tool("rundll32");
+            c.args(["url.dll,FileProtocolHandler", url]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut c = {
+            let mut c = Command::new("xdg-open");
+            c.arg(url);
+            c
+        };
+        let _ = c.spawn();
+    }
 }
 
 /// Проверить в фоне; по окончании — перерисовка окна.

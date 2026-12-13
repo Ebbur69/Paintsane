@@ -1,0 +1,40 @@
+name: Something does not work
+description: Report a problem, a crash or something that looks wrong.
+title: "[Problem] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping! You can write in **any language**.
+        日本語・中文・한국어・Español・Português・Deutsch・Français・Русский・Svenska OK.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, and what went wrong? A screenshot or a short video helps a lot.
+      placeholder: "I chose the brush, drew a line with the Pencil, and..."
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where do you use Paintsane?
+      options:
+        - iPad (browser or Home Screen app)
+        - Browser on a computer
+        - Windows program (Paintsane.exe)
+        - Android or other tablet
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and browser
+      description: For example "iPad Air M2, Safari" or "Windows 11, Chrome", and your pen if you use one.
+  - type: textarea
+    id: diag
+    attributes:
+      label: Diagnostics (if the app does not start)
+      description: If a "Paintsane diagnostics" box appears, take a screenshot of it or paste its text here.

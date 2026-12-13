@@ -1,0 +1,54 @@
+# Builds the browser version and publishes it on GitHub Pages (branch gh-pages)
+# every time the program changes on main. The CJK fonts and the Windows zip already
+# on gh-pages are kept.
+name: Web version
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: web
+
+      - name: Install trunk
+        run: |
+          curl -sSL https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar xz -C /usr/local/bin
+          trunk --version
+
+      - name: Build
+        working-directory: crates/paint-app
+        run: trunk build --release --public-url /Paintsane/ --dist "$GITHUB_WORKSPACE/dist"
+
+      - name: Publish to gh-pages
+        run: |
+          git clone --depth 1 --branch gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" site
+          cd site
+          find . -mindepth 1 -maxdepth 1 ! -name .git ! -name fonts ! -name Paintsane-windows.zip ! -name .nojekyll -exec rm -rf {} +
+          cp -r ../dist/. .
+          touch .nojekyll
+          git add -A
+          if git diff --cached --quiet; then echo "Nothing changed"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Web build of ${GITHUB_SHA::7}"
+          git push -q origin gh-pages

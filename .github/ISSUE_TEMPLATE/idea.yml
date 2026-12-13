@@ -1,0 +1,21 @@
+name: Idea or wish
+description: Suggest a new feature, brush or change.
+title: "[Idea] "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you! You can write in **any language**.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Describe the idea. If another program does it well (SAI, Procreate, Krita...), say which.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why would it help you?
+      description: What do you draw, and how would you use it?
