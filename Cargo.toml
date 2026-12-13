@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/paint-core", "crates/paint-cli", "crates/paint-formats", "crates/paint-brush", "crates/paint-studio", "crates/paint-plugin", "crates/paint-3d", "crates/pen-test", "crates/paint-app", "crates/virtual-tablet", "crates/paint-convert"]
+exclude = ["vendor/egui-wgpu"]
+
+[workspace.package]
+edition = "2021"
+version = "1.4.10"
+license = "MIT"
+
+[profile.dev]
+opt-level = 1
+# промежуточные файлы каждой сборки занимали десятки гигабайт
+incremental = false
+
+# Правила сверх обычного clippy (выбраны из BeautifulRust): ship.sh гоняет clippy с -D warnings.
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"      # у каждого unsafe — комментарий SAFETY: почему это безопасно
+allow_attributes_without_reason = "warn" # у каждого #[allow] — reason = "…"
+redundant_clone = "warn"                 # лишнее копирование
+dbg_macro = "warn"
+todo = "warn"
+
+# Своя копия egui-wgpu 0.29.1 с одной правкой (vendor/egui-wgpu/PATCHED.md)
+[patch.crates-io]
+egui-wgpu = { path = "vendor/egui-wgpu" }
+
+# Browser build (trunk, index.html): whole-program optimisation and no symbol names, for a
+# smaller download; painting code stays at full speed (opt-level 3)
+[profile.web]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+strip = true
+panic = "abort"

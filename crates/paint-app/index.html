@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <!-- iPad: fill the screen, no page zoom (the canvas zooms itself), safe areas respected -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Paintsane">
+    <meta name="theme-color" content="#2b2b2b">
+    <title>Paintsane</title>
+    <link data-trunk rel="rust" href="Cargo.toml" data-bin="Paintsane" data-cargo-profile="web" data-wasm-opt="3" data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-simd --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
+    <link data-trunk rel="copy-file" href="../../assets/paintsane-512.png" />
+    <link data-trunk rel="copy-file" href="../../assets/paintsane-180.png" />
+    <link rel="icon" href="paintsane-512.png">
+    <link rel="apple-touch-icon" href="paintsane-180.png">
+    <link data-trunk rel="copy-file" href="sw.js" />
+    <link data-trunk rel="copy-file" href="manifest.webmanifest" />
+    <link rel="manifest" href="manifest.webmanifest">
+    <script>
+      // offline: needs a secure page (https, or localhost); over plain http on the home
+      // network the browser does not allow it
+      if ("serviceWorker" in navigator && window.isSecureContext) {
+        navigator.serviceWorker.register("sw.js").catch(function (e) { console.warn("offline mode not available", e); });
+      }
+    </script>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #2b2b2b;
+            /* no text selection, callouts or double-tap zoom while drawing */
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            touch-action: none;
+            overscroll-behavior: none;
+        }
+        #grazysai_canvas {
+            position: fixed;
+            top: env(safe-area-inset-top);
+            left: env(safe-area-inset-left);
+            width: calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));
+            height: calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+            display: block;
+            outline: none;
+            touch-action: none;
+        }
+        #loading {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #ccc;
+            font: 16px -apple-system, system-ui, sans-serif;
+            pointer-events: none;
+        }
+        #diag {
+            position: fixed;
+            left: 8px;
+            right: 8px;
+            bottom: 8px;
+            max-height: 45%;
+            overflow: auto;
+            z-index: 1000;
+            display: none;
+            padding: 10px 12px;
+            background: rgba(20, 20, 20, 0.92);
+            color: #f0f0f0;
+            border: 2px solid #e05050;
+            border-radius: 8px;
+            font: 13px/1.4 ui-monospace, Menlo, monospace;
+            white-space: pre-wrap;
+            word-break: break-word;
+            -webkit-user-select: text;
+            user-select: text;
+            touch-action: auto;
+        }
+        #diag button {
+            float: right;
+            font: 14px -apple-system, system-ui, sans-serif;
+            margin-left: 8px;
+        }
+    </style>
+    <script>
+        // Diagnostics for devices without a developer console (iPad): what the browser supports,
+        // and every error, shown in a box on the page. Shown on any error, if the program has not
+        // started after 20 s, or always with ?debug in the address.
+        (function () {
+            var lines = [];
+            var box = null;
+            function show() {
+                if (!box) return;
+                box.style.display = 'block';
+                box.querySelector('pre').textContent = lines.join('\n');
+            }
+            function log(msg, important) {
+                var t = (performance.now() / 1000).toFixed(1);
+                lines.push('[' + t + 's] ' + msg);
+                if (lines.length > 200) lines.splice(1, 1);
+                if (important) window.__diagShow = true;
+                if (window.__diagShow) show();
+            }
+            window.__diagLog = log;
+            window.__diagShow = /[?&]debug/.test(location.search);
+            window.addEventListener('error', function (e) {
+                log('ERROR: ' + (e.message || e) + (e.filename ? ' @ ' + e.filename.split('/').pop() + ':' + e.lineno : ''), true);
+            });
+            window.addEventListener('unhandledrejection', function (e) {
+                log('PROMISE ERROR: ' + (e.reason && (e.reason.stack || e.reason.message) || e.reason), true);
+            });
+            var origError = console.error;
+            console.error = function () {
+                var s = Array.prototype.map.call(arguments, function (a) {
+                    return a && a.stack ? a.stack : String(a);
+                }).join(' ');
+                log('console.error: ' + s.slice(0, 1500), true);
+                return origError.apply(console, arguments);
+            };
+            var origWarn = console.warn;
+            console.warn = function () {
+                log('warn: ' + Array.prototype.join.call(arguments, ' ').slice(0, 500));
+                return origWarn.apply(console, arguments);
+            };
+            log(navigator.userAgent);
+            log('screen ' + screen.width + 'x' + screen.height + ', window ' + innerWidth + 'x' + innerHeight + ', pixel ratio ' + devicePixelRatio);
+            try {
+                var c = document.createElement('canvas');
+                var gl2 = c.getContext('webgl2');
+                var gl1 = gl2 ? null : c.getContext('webgl');
+                var gl = gl2 || gl1;
+                var info = gl ? (gl.getParameter(gl.VERSION) + ', max texture ' + gl.getParameter(gl.MAX_TEXTURE_SIZE)) : 'none';
+                log('WebGL2: ' + !!gl2 + ', WebGL1: ' + !!(gl2 || gl1) + ' (' + info + ')');
+            } catch (e) { log('WebGL check failed: ' + e, true); }
+            log('WebAssembly: ' + (typeof WebAssembly === 'object') + ', ResizeObserver: ' + (typeof ResizeObserver) + ', userActivation: ' + !!navigator.userActivation);
+            document.addEventListener('DOMContentLoaded', function () {
+                box = document.getElementById('diag');
+                box.querySelector('button').onclick = function () { box.style.display = 'none'; window.__diagShow = false; };
+                var canvas = document.getElementById('grazysai_canvas');
+                canvas.addEventListener('webglcontextlost', function () { log('WebGL context LOST (out of GPU memory?)', true); });
+                canvas.addEventListener('webglcontextrestored', function () { log('WebGL context restored'); });
+                if (window.__diagShow) show();
+                var t0 = performance.now();
+                var timer = setInterval(function () {
+                    var started = !document.getElementById('loading');
+                    if (started) {
+                        clearInterval(timer);
+                        var r = canvas.getBoundingClientRect();
+                        log('program started; canvas ' + Math.round(r.width) + 'x' + Math.round(r.height) + ' css px, ' + canvas.width + 'x' + canvas.height + ' pixels');
+                    } else if (performance.now() - t0 > 20000) {
+                        clearInterval(timer);
+                        log('program has not started after 20 s', true);
+                    }
+                }, 250);
+            });
+        })();
+    </script>
+    <script>
+      // Kept files (settings, brush library) in IndexedDB: much more room than localStorage.
+      window.gsStore = (function () {
+        let dbp = null;
+        function db() {
+          return dbp || (dbp = new Promise(function (res, rej) {
+            const r = indexedDB.open("grazysai", 1);
+            r.onupgradeneeded = function () { r.result.createObjectStore("files"); };
+            r.onsuccess = function () { res(r.result); };
+            r.onerror = function () { rej(r.error); };
+          }));
+        }
+        function store(mode) { return db().then(function (d) { return d.transaction("files", mode).objectStore("files"); }); }
+        if (navigator.storage && navigator.storage.persist) { navigator.storage.persist().catch(function () {}); }
+        return {
+          loadAll: function () {
+            return store("readonly").then(function (s) {
+              return new Promise(function (res, rej) {
+                const out = [];
+                const c = s.openCursor();
+                c.onsuccess = function () {
+                  const cur = c.result;
+                  if (cur) { out.push([String(cur.key), new Uint8Array(cur.value)]); cur.continue(); } else { res(out); }
+                };
+                c.onerror = function () { rej(c.error); };
+              });
+            }).catch(function (e) { console.warn("storage not available", e); return []; });
+          },
+          put: function (k, v) { store("readwrite").then(function (s) { s.put(v, k); }).catch(function (e) { console.warn("not kept", k, e); }); },
+          del: function (k) { store("readwrite").then(function (s) { s.delete(k); }).catch(function () {}); }
+        };
+      })();
+    </script>
+</head>
+<body>
+    <canvas id="grazysai_canvas"></canvas>
+    <div id="loading">Loading Paintsane…</div>
+    <div id="diag"><button>Hide</button><b>Paintsane diagnostics</b> (take a screenshot of this)<pre></pre></div>
+</body>
+</html>

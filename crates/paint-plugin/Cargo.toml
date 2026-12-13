@@ -1,0 +1,22 @@
+[package]
+name = "paint-plugin"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+paint-brush = { path = "../paint-brush" }
+paint-formats = { path = "../paint-formats" }
+paint-core = { path = "../paint-core" }
+wasmi = "2.0"
+web-time = "1"
+
+# Luau is C++; not built for the browser (Lua plugins are off there, WebAssembly plugins work)
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+mlua = { version = "0.12", features = ["luau", "vendored"] }
+
+[dev-dependencies]
+wat = "1.262.0"
+
+[lints]
+workspace = true

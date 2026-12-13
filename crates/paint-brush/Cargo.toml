@@ -1,0 +1,14 @@
+[package]
+name = "paint-brush"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+# std::time::Instant/SystemTime panic in the browser; this is the std type on desktop
+web-time = "1"
+paint-core = { path = "../paint-core" }
+paint-formats = { path = "../paint-formats" }
+
+[lints]
+workspace = true

@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3fb8ff"/>
+      <stop offset="0.5" stop-color="#9b3dff"/>
+      <stop offset="1" stop-color="#ff2fb4"/>
+    </linearGradient>
+    <linearGradient id="neon2" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff2fb4"/>
+      <stop offset="0.5" stop-color="#9b3dff"/>
+      <stop offset="1" stop-color="#3fb8ff"/>
+    </linearGradient>
+    <linearGradient id="bone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a4a55"/>
+      <stop offset="0.55" stop-color="#26262e"/>
+      <stop offset="1" stop-color="#121216"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3fb8ff"/>
+      <stop offset="0.5" stop-color="#b04dff"/>
+      <stop offset="1" stop-color="#ff2fb4"/>
+    </linearGradient>
+    <radialGradient id="eye" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.35" stop-color="#e0a8ff"/>
+      <stop offset="1" stop-color="#a020ff"/>
+    </radialGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="2.5" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- dark badge -->
+  <circle cx="256" cy="256" r="214" fill="#15131d"/>
+  <circle cx="256" cy="256" r="190" fill="none" stroke="#9b3dff" stroke-width="2" opacity="0.25"/>
+
+  <!-- rough paint-stroke ring -->
+  <g fill="none" stroke-linecap="round" filter="url(#soft)">
+    <circle cx="256" cy="256" r="214" stroke="#0d0d12" stroke-width="40"/>
+    <circle cx="256" cy="256" r="214" stroke="url(#neon)" stroke-width="26" stroke-dasharray="300 18 120 10 260 24 160 14" transform="rotate(-20 256 256)"/>
+    <circle cx="256" cy="256" r="226" stroke="url(#neon2)" stroke-width="7" stroke-dasharray="90 30 180 40 60 26 220 50" transform="rotate(35 256 256)"/>
+    <circle cx="256" cy="256" r="201" stroke="url(#neon)" stroke-width="5" stroke-dasharray="40 22 150 30 90 18 200 60" transform="rotate(80 256 256)"/>
+  </g>
+
+  <!-- splatters -->
+  <g filter="url(#soft)">
+    <circle cx="66" cy="150" r="9" fill="#3fb8ff"/>
+    <circle cx="48" cy="182" r="5" fill="#3fb8ff"/>
+    <circle cx="84" cy="122" r="4" fill="#9b3dff"/>
+    <circle cx="452" cy="358" r="10" fill="#ff2fb4"/>
+    <circle cx="470" cy="330" r="5" fill="#ff2fb4"/>
+    <circle cx="430" cy="392" r="4" fill="#9b3dff"/>
+    <circle cx="452" cy="120" r="6" fill="#ff2fb4"/>
+    <circle cx="60" cy="372" r="7" fill="#9b3dff"/>
+    <circle cx="40" cy="342" r="3.5" fill="#3fb8ff"/>
+    <path d="M432 92 q10 -14 22 -6 q-6 10 -22 6z" fill="#9b3dff"/>
+    <path d="M86 420 q-14 4 -12 18 q12 -2 12 -18z" fill="#3fb8ff"/>
+  </g>
+
+  <!-- crossed brushes (crossbones) -->
+  <g id="brush" transform="rotate(-42 256 256)">
+    <rect x="244" y="250" width="24" height="210" rx="12" fill="#1a1a20" stroke="url(#neon)" stroke-width="4"/>
+    <rect x="248" y="268" width="6" height="170" rx="3" fill="#ffffff" opacity="0.18"/>
+    <rect x="234" y="214" width="44" height="46" rx="6" fill="#6a6a80" stroke="#0d0d12" stroke-width="4"/>
+    <rect x="234" y="228" width="44" height="7" fill="#0d0d12" opacity="0.5"/>
+    <path d="M232 218 C222 150 238 96 256 40 C274 96 290 150 280 218 Z" fill="url(#neon2)" stroke="#0d0d12" stroke-width="5"/>
+    <path d="M246 200 C242 150 248 110 256 70" fill="none" stroke="#ffffff" stroke-width="3" opacity="0.35" stroke-linecap="round"/>
+  </g>
+  <use href="#brush" transform="translate(512 0) scale(-1 1)"/>
+
+  <!-- drips from the bristles -->
+  <g fill="#ff2fb4" filter="url(#soft)">
+    <path d="M118 112 q-4 18 2 34 q8 -10 2 -34z"/>
+    <circle cx="121" cy="154" r="5"/>
+  </g>
+  <g fill="#3fb8ff" filter="url(#soft)">
+    <path d="M394 112 q4 18 -2 34 q-8 -10 -2 -34z"/>
+    <circle cx="391" cy="154" r="5"/>
+  </g>
+
+  <!-- skull -->
+  <g stroke="#08080b" stroke-width="7" stroke-linejoin="round">
+    <!-- cranium + cheekbones + jaw -->
+    <path d="M256 96
+             C 176 96 140 150 142 212
+             C 143 246 152 266 164 280
+             L 158 306 C 156 322 170 330 182 324
+             L 196 318 L 200 352
+             C 204 372 226 382 256 382
+             C 286 382 308 372 312 352
+             L 316 318 L 330 324 C 342 330 356 322 354 306
+             L 348 280
+             C 360 266 369 246 370 212
+             C 372 150 336 96 256 96 Z" fill="url(#bone)"/>
+  </g>
+  <!-- rim light -->
+  <path d="M172 170 C 186 128 220 108 256 108" fill="none" stroke="url(#rim)" stroke-width="5" stroke-linecap="round" opacity="0.85"/>
+  <path d="M340 170 C 326 128 292 108 256 108" fill="none" stroke="#ff2fb4" stroke-width="5" stroke-linecap="round" opacity="0.7"/>
+  <path d="M152 236 C 154 256 160 268 170 280" fill="none" stroke="#3fb8ff" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+  <path d="M360 236 C 358 256 352 268 342 280" fill="none" stroke="#ff2fb4" stroke-width="4" stroke-linecap="round" opacity="0.7"/>
+
+  <!-- forehead crack -->
+  <path d="M262 100 L 252 130 L 266 146 L 248 176 L 258 188" fill="none" stroke="#08080b" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M252 130 L 236 140" fill="none" stroke="#08080b" stroke-width="4" stroke-linecap="round"/>
+  <path d="M266 146 L 282 150" fill="none" stroke="#08080b" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- angry eye sockets -->
+  <path d="M168 206 L 238 224 C 244 252 228 272 204 272 C 180 272 166 252 168 206 Z" fill="#050507" stroke="#08080b" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M344 206 L 274 224 C 268 252 284 272 308 272 C 332 272 346 252 344 206 Z" fill="#050507" stroke="#08080b" stroke-width="5" stroke-linejoin="round"/>
+  <!-- glowing eyes -->
+  <g filter="url(#glow)">
+    <path d="M186 232 L 226 240 C 226 254 216 260 204 258 C 192 256 184 248 186 232 Z" fill="url(#eye)"/>
+    <path d="M326 232 L 286 240 C 286 254 296 260 308 258 C 320 256 328 248 326 232 Z" fill="url(#eye)"/>
+  </g>
+  <circle cx="208" cy="246" r="4" fill="#ffffff"/>
+  <circle cx="304" cy="246" r="4" fill="#ffffff"/>
+
+  <!-- nose -->
+  <path d="M256 274 L 242 306 L 256 300 L 270 306 Z" fill="#050507" stroke="#08080b" stroke-width="4" stroke-linejoin="round"/>
+
+  <!-- jagged grin -->
+  <path d="M198 322 C 222 342 290 342 314 322 L 306 352 C 284 368 228 368 206 352 Z" fill="#050507" stroke="#08080b" stroke-width="5" stroke-linejoin="round"/>
+  <g fill="#d9d9e6" stroke="#08080b" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M206 328 L 216 334 L 212 348 Z"/>
+    <path d="M220 335 L 234 339 L 226 356 Z"/>
+    <path d="M238 340 L 252 341 L 244 360 Z"/>
+    <path d="M256 341 L 270 340 L 262 360 Z"/>
+    <path d="M274 339 L 288 335 L 282 356 Z"/>
+    <path d="M292 334 L 304 328 L 300 348 Z"/>
+    <path d="M214 352 L 226 360 L 222 348 Z"/>
+    <path d="M286 360 L 298 352 L 290 348 Z"/>
+    <path d="M240 362 L 254 364 L 247 350 Z"/>
+    <path d="M258 364 L 272 362 L 265 350 Z"/>
+  </g>
+  <path d="M198 322 C 222 342 290 342 314 322" fill="none" stroke="url(#neon)" stroke-width="3" opacity="0.8"/>
+</svg>
