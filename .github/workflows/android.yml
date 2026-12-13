@@ -67,7 +67,13 @@ jobs:
           ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           if [ -n "$KS" ]; then
-            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            # spaces or line breaks that came along when the text was pasted do not matter
+            printf '%s' "$KS" | tr -d ' \r\n\t' | base64 -d > "$RUNNER_TEMP/release.jks" || {
+              echo "::error::ANDROID_KEYSTORE_BASE64 is not the text from ANDROID_KEYSTORE_BASE64.txt. Paste the whole file again."; exit 1; }
+            PW=$(printf '%s' "$PW" | tr -d '\r\n')
+            ALIAS=$(printf '%s' "$ALIAS" | tr -d ' \r\n\t')
+            keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$PW" -alias "$ALIAS" > /dev/null || {
+              echo "::error::The key could not be opened: check ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS (paste the files again)."; exit 1; }
             {
               echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
               echo "KEYSTORE_PASSWORD=$PW"
