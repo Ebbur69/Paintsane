@@ -5,7 +5,7 @@ Paintsane is a **modified version of [GrazySAI](https://github.com/grazyping/Gra
 (MIT licence), a painting program with a brush engine modelled on PaintTool SAI 2. It is not
 made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 
-[På svenska ↓](#på-svenska)
+🌍 **The app speaks 15 languages:** English, Svenska, Deutsch, Français, Español, Português, Italiano, Polski, Türkçe, Bahasa Indonesia, Русский, Українська, 日本語, 简体中文, 한국어. It picks yours automatically.
 
 [![Paintsane in the browser: a painting with the brush, colour wheel, layers and tools](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
 
@@ -92,34 +92,8 @@ The rest of the build notes, the file format notes and the design documents are 
 - MIT licence. See [LICENSE](LICENSE).
 - GrazySAI © 2026 grazyping, the original program this is built on.
 - Changes in Paintsane are also under the MIT licence.
+- Japanese, Chinese and Korean text in the browser uses Noto Sans CJK (SIL Open Font
+  Licence, see `crates/paint-app/fonts/`). It is fetched only when one of those languages is chosen.
 - PaintTool SAI is a trademark of SYSTEMAX. Paintsane is an independent program that reads
   its file format.
 
----
-
-## På svenska
-
-**Paintsane** är ett gratis ritprogram för Windows, webbläsaren och iPad med Apple Pencil. Det
-är en **ändrad version av GrazySAI** (MIT-licens).
-
-- **Webbläsare och iPad:** gå till https://ebbur69.github.io/Paintsane/. Välj *Dela → Lägg
-  till på hemskärmen* på iPad, så startar det som en app och fungerar utan internet.
-- **Windows:** ladda ner `Paintsane-windows.zip` under Releases, packa upp den och starta
-  `Paintsane.exe`.
-
-**Det nya:**
-- Hela programmet körs i webbläsaren och på iPad.
-- Timelapse med ett tryck.
-- Gråskalevy.
-- Pixel perfect för pixelpennan.
-- Egna penslar från en markering.
-- Text längs en båge.
-- Fyllning av hela former.
-- Raden med senaste färger och penslar.
-- Öppnar `.procreate`-filer.
-- 15 språk, inklusive svenska.
-- Egna färgteman.
-
-Programmet är byggt för att dra lite minne. Ångra-minnet anpassas efter datorns RAM. Det finns
-ett lätt läge för gamla datorer, och timelapsen i webbläsaren sparar bara små packade bilder
-av det som ändrats.

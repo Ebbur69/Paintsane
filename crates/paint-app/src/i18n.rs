@@ -182,6 +182,13 @@ pub fn install_fonts(ctx: &egui::Context) {
             fonts.families.entry(family).or_default().push("cjk".into());
         }
     }
+    // Browser: the language names 日本語, 简体中文, 한국어 from a tiny built-in piece of Noto
+    // (4 KB), so the language menu is readable before any big font is fetched
+    #[cfg(target_arch = "wasm32")]
+    for (name, data) in [("names-cjk", &include_bytes!("../fonts/names-cjk.otf")[..]), ("names-ko", &include_bytes!("../fonts/names-ko.otf")[..])] {
+        fonts.font_data.insert(name.into(), egui::FontData::from_static(data));
+        fonts.families.entry(egui::FontFamily::Proportional).or_default().push(name.into());
+    }
     // значки пунктов меню (Phosphor) — после остальных шрифтов: их знаки в своей области Юникода
     fonts.font_data.insert("phosphor".into(), egui_phosphor::Variant::Regular.font_data());
     fonts.families.entry(egui::FontFamily::Proportional).or_default().push("phosphor".into());
@@ -230,7 +237,69 @@ fn cjk_font(lang: &str) -> Option<(Vec<u8>, u32)> {
             }
         }
     }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = &mut candidates;
+        return web_cjk(lang);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     candidates.into_iter().find_map(|(p, i)| paint_core::fs::read(p).ok().map(|d| (d, i)))
+}
+
+/// Browser: the Noto Sans font of `lang` (ja, zh or ko) once fetched from the site's `fonts/`
+/// folder; until then `None`, and the fetch is started. Only the chosen language's font is
+/// fetched (4–8 MB); every other language needs none.
+#[cfg(target_arch = "wasm32")]
+fn web_cjk(lang: &str) -> Option<(Vec<u8>, u32)> {
+    use std::cell::RefCell;
+    thread_local! {
+        static FONT: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };
+        static ASKED: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+    let file = match lang {
+        "ja" => "NotoSansJP-Light.otf",
+        "zh" => "NotoSansSC-Light.otf",
+        "ko" => "NotoSansKR-Light.otf",
+        _ => return None,
+    };
+    if let Some(d) = FONT.with(|f| f.borrow().as_ref().filter(|(l, _)| l == lang).map(|(_, d)| d.clone())) {
+        return Some((d, 0));
+    }
+    if ASKED.with(|a| a.borrow().as_deref() == Some(lang)) {
+        return None;
+    }
+    ASKED.with(|a| *a.borrow_mut() = Some(lang.to_string()));
+    let (lang, url) = (lang.to_string(), format!("fonts/{file}"));
+    wasm_bindgen_futures::spawn_local(async move {
+        use wasm_bindgen::JsCast;
+        let Some(win) = web_sys::window() else { return };
+        let got = async {
+            let res: web_sys::Response = wasm_bindgen_futures::JsFuture::from(win.fetch_with_str(&url)).await.ok()?.dyn_into().ok()?;
+            if !res.ok() {
+                return None;
+            }
+            let buf = wasm_bindgen_futures::JsFuture::from(res.array_buffer().ok()?).await.ok()?;
+            Some(js_sys::Uint8Array::new(&buf).to_vec())
+        }
+        .await;
+        match got {
+            Some(data) => {
+                FONT.with(|f| *f.borrow_mut() = Some((lang.clone(), data)));
+                // the language may have changed again while the font came
+                if code() == lang {
+                    if let Some(ctx) = crate::web::ctx() {
+                        install_fonts(&ctx);
+                        ctx.request_repaint();
+                    }
+                }
+            }
+            None => {
+                web_sys::console::warn_1(&format!("could not fetch {url}").into());
+                ASKED.with(|a| *a.borrow_mut() = None);
+            }
+        }
+    });
+    None
 }
 
 #[cfg(test)]

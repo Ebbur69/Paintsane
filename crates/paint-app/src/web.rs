@@ -530,3 +530,8 @@ pub fn start() {
         }
     });
 }
+
+/// The app's egui context, once the app has started.
+pub(crate) fn ctx() -> Option<eframe::egui::Context> {
+    CTX.with(|c| c.borrow().clone())
+}
