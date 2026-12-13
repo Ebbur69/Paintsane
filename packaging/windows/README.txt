@@ -9,8 +9,16 @@ LICENSE-GrazySAI.txt.
 Start: double-click Paintsane.exe. Settings are kept in
 %APPDATA%\Paintsane.
 
-Added in this version: web/iPad version with offline mode, Apple Pencil
-support and pressure calibration, adjustable interface size, Procreate and
-Photoshop brush and pattern import, colour lookup (.cube), tilt-shift,
-Liquify, Recolor, QuickShape, ColorDrop, colour harmonies, tracing image,
-palm rejection and pen hover.
+Added in this version:
+- Web and iPad version that works offline, Apple Pencil pressure, tilt,
+  pressure calibration, palm rejection and pen hover
+- One-tap timelapse as GIF or MP4
+- Opens .procreate files; imports MyPaint, Procreate, Photoshop, Krita and
+  GIMP brushes, and Procreate and Photoshop patterns
+- Pixel pen with pixel perfect lines, brushes from a selection, text along
+  an arc, ColorDrop fill of a whole shape, QuickShape, Liquify
+- Colour harmonies, Recolor, colour lookup (.cube), tilt-shift, tracing image
+- Grayscale view, recent colours and brushes, adjustable interface size
+- 15 languages, colour themes, light mode for old computers
+
+Problems or ideas: https://github.com/Ebbur69/Paintsane/issues

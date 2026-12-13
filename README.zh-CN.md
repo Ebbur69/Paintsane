@@ -23,6 +23,7 @@ Paintsane 是 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MIT 许
 - 最近使用的颜色和笔刷栏。
 - 可打开 .procreate 文件；可导入 MyPaint、Procreate、Photoshop、Krita 和 GIMP 笔刷。
 - 支持 15 种语言，可自定义配色主题。
+- 其他：液化、QuickShape（把粗略的线条和形状变整齐）、替换颜色、配色和谐、颜色查找表（.cube）、移轴模糊、导入 Procreate 和 Photoshop 图案、防误触、笔悬停预览、压感校准、可调界面大小。
 
 ## 占用内存少
 

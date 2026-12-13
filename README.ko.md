@@ -23,6 +23,7 @@ Paintsane은 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10(MIT 라이
 - 최근 사용한 색과 브러시 줄.
 - .procreate 파일 열기. MyPaint, Procreate, Photoshop, Krita, GIMP 브러시 가져오기.
 - 15개 언어 지원, 나만의 색상 테마.
+- 그 밖에: 리퀴파이, QuickShape(대충 그린 선과 도형을 깔끔하게), 색 바꾸기, 색상 조화, 컬러 룩업(.cube), 틸트 시프트, Procreate·Photoshop 패턴 가져오기, 손바닥 인식 방지, 펜 호버 표시, 필압 보정, 화면 크기 조절.
 
 ## 메모리를 적게 사용
 

@@ -28,6 +28,10 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 **Runs in the browser and on iPad**
 - The whole program is built for WebAssembly: same brushes, layers and files as on the PC.
 - Apple Pencil pressure and tilt; finger panning and zooming.
+- **Pen calibration**: set how hard you need to press for thin and thick lines.
+- **Palm rejection**, so your hand on the screen does not paint.
+- **Pen hover**: the brush outline follows the Pencil before it touches the screen
+  (on iPads that support hover).
 - Finger gestures (two-finger undo, hold for a quick menu) are **off by default** and can be
   turned on in Settings.
 - Works offline once opened.
@@ -37,8 +41,17 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 - Ribbon brushes, a clone tool, and **your own brush from a selection on the canvas**.
 - MyPaint `.myb` brush import, plus Procreate, Photoshop, Krita and GIMP brushes.
 - ColorDrop fill of a **whole shape** in one tap.
+- **QuickShape**: hold at the end of a stroke and a rough line or shape becomes a clean one.
+- **Liquify**: push and pull parts of the picture like wet paint.
+- Procreate and Photoshop **patterns** as paper textures for layers and brushes.
 - Text that **bends along an arc**.
 - Gradient Map filter and Clouds / Billows / Ridges noise.
+
+**Colour and effects**
+- **Colour harmonies** on the colour wheel (complementary, triadic and more).
+- **Recolor**: swap one colour for another across the layer.
+- **Colour lookup** (`.cube` LUT files) for a film or photo look.
+- **Tilt-shift** blur.
 
 **Seeing your picture**
 - **Grayscale view** (the B/W button) to check light and dark. The picture itself is not changed.
@@ -59,6 +72,7 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 - English interface by default, **15 languages**: English, Swedish, German, French,
   Spanish, Portuguese, Italian, Polish, Turkish, Indonesian, Russian, Ukrainian, Japanese,
   Chinese and Korean.
+- **Adjustable interface size** (menus, icons and text), useful on a big iPad or a small laptop.
 - Colour themes, including your own. There is a theme code you can share, and *Hot Dog Stand*
   for fans of Windows 3.1.
 

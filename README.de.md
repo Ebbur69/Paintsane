@@ -23,6 +23,7 @@ Paintsane ist eine **veränderte Version von [GrazySAI](https://github.com/grazy
 - Eine Leiste mit deinen zuletzt benutzten Farben und Pinseln.
 - Öffnet .procreate-Dateien. Importiert Pinsel aus MyPaint, Procreate, Photoshop, Krita und GIMP.
 - 15 Sprachen und eigene Farbthemen.
+- Außerdem: Verflüssigen, QuickShape (macht krumme Linien und Formen sauber), eine Farbe durch eine andere ersetzen, Farbharmonien, Farb-Lookup (.cube), Tilt-Shift, Muster aus Procreate und Photoshop, Handballenerkennung, Pencil-Vorschau beim Schweben, Druckkalibrierung und einstellbare Größe der Oberfläche.
 
 ## Braucht wenig Speicher
 
