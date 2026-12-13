@@ -220,6 +220,13 @@ impl PaintApp {
                     if sai_ui::icon_button(ui, ub, false, self.doc.can_redo(), &keys::hint(tr("Повторить (Ctrl+Y)")), |p, r, c| sai_ui::glyph(p, r, c, "redo")).clicked() {
                         self.redo();
                     }
+                    // pen pressure of the last stroke, as the pen reported it: shows at a glance
+                    // that the Pencil's pressure arrives
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(col_w, 6.0), egui::Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(r, 3.0, sai_ui::gray(215));
+                    let level = self.last_raw.clamp(0.0, 1.0);
+                    p.rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width() * level, r.height())), 3.0, sai_ui::select_edge());
                 });
             });
         let _ = side;

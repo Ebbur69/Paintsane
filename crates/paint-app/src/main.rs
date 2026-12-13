@@ -12560,33 +12560,81 @@ app.open_canvas_dialog(d == "resolution")
             middle = true;
             pressed = false;
         }
-        // two fingers turn the canvas around the point between them (touch screens, iPad)
-        if self.opts.finger_rotate && self.live.is_none() {
-            if let Some(mt) = ui.input(|i| i.multi_touch()).filter(|m| m.num_touches >= 2 && rect.contains(m.start_pos)) {
-                let free = self.finger_turn + mt.rotation_delta;
-                self.finger_turn = free;
+        // Two fingers move, zoom and turn the canvas at once around the point between them, as in
+        // Procreate: the spot under the fingers stays under them. Turning is part of it in the
+        // tablet layout, and with Options → turn with two fingers in the desktop one.
+        let fingers_id = egui::Id::new("canvas_fingers");
+        let mut fingers: std::collections::BTreeMap<u64, Pos2> = ui.ctx().data(|d| d.get_temp(fingers_id)).unwrap_or_default();
+        ui.input(|i| {
+            for e in &i.events {
+                if let egui::Event::Touch { id, phase, pos, .. } = e {
+                    match phase {
+                        egui::TouchPhase::Start | egui::TouchPhase::Move => {
+                            fingers.insert(id.0, *pos);
+                        }
+                        egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                            fingers.remove(&id.0);
+                        }
+                    }
+                }
+            }
+        });
+        let center = (fingers.len() >= 2).then(|| fingers.values().fold(Vec2::ZERO, |a, p| a + p.to_vec2()) / fingers.len() as f32);
+        let prev_id = egui::Id::new("canvas_fingers_center");
+        let prev: Option<(Vec2, usize)> = ui.ctx().data(|d| d.get_temp(prev_id));
+        let turn = self.opts.finger_rotate || self.touch_layout(ui.ctx());
+        let mt = ui.input(|i| i.multi_touch()).filter(|m| m.num_touches >= 2);
+        // the first finger of a pinch landed a moment before the second and began a stroke: take
+        // it back (not a stroke of the pen: a second finger then belongs to QuickShape)
+        let pen_drawing = self.pen.lock().is_ok_and(|s| s.at.is_some_and(|t| t.elapsed() < Duration::from_millis(250)));
+        if fingers.len() >= 2 && self.live.is_some() && self.stroke_by_touch && !pen_drawing {
+            self.end_stroke();
+            self.undo();
+        }
+        let pinching = match (center, mt) {
+            (Some(c), Some(mt)) if self.live.is_none() && (rect.contains(c.to_pos2()) || prev.is_some()) => {
                 let xf = |s: &Self| ViewXf::new(rect, s.zoom, s.offset, s.view_angle, s.view_flip);
-                let anchor = xf(self).to_canvas(mt.start_pos);
-                // a light snap to the straight angles, as Procreate does
-                let mut deg = (self.finger_base + free).to_degrees();
-                let near = (deg / 90.0).round() * 90.0;
-                if (deg - near).abs() < 4.0 {
-                    deg = near;
+                // a finger more or less: start again from here, without a jump
+                let before = match prev {
+                    Some((p, n)) if n == fingers.len() => p,
+                    _ => c,
+                };
+                let anchor = xf(self).to_canvas(before.to_pos2());
+                self.zoom = (self.zoom * mt.zoom_delta).clamp(0.02, 32.0);
+                if turn {
+                    let free = self.finger_turn + mt.rotation_delta;
+                    self.finger_turn = free;
+                    // a light snap to the straight angles, as Procreate does
+                    let mut deg = (self.finger_base + free).to_degrees();
+                    let near = (deg / 90.0).round() * 90.0;
+                    if (deg - near).abs() < 4.0 {
+                        deg = near;
+                    }
+                    self.view_angle = deg.rem_euclid(360.0).to_radians();
+                    if self.view_angle > std::f32::consts::PI {
+                        self.view_angle -= std::f32::consts::TAU;
+                    }
                 }
-                self.view_angle = deg.rem_euclid(360.0).to_radians();
-                if self.view_angle > std::f32::consts::PI {
-                    self.view_angle -= std::f32::consts::TAU;
-                }
-                // keep the point between the fingers where it was
                 for _ in 0..3 {
-                    let now = xf(self).to_canvas(mt.start_pos);
+                    let now = xf(self).to_canvas(c.to_pos2());
                     self.offset += anchor - now;
                 }
-            } else {
-                self.finger_base = self.view_angle;
-                self.finger_turn = 0.0;
+                ui.ctx().data_mut(|d| d.insert_temp(prev_id, (c, fingers.len())));
+                true
             }
+            _ => false,
+        };
+        if pinching {
+            // the pinch is done here: not again by egui's zoom, by the moving pointer or as a stroke
+            zoom_delta = 1.0;
+            middle = false;
+            pressed = false;
+        } else {
+            ui.ctx().data_mut(|d| d.remove::<(Vec2, usize)>(prev_id));
+            self.finger_base = self.view_angle;
+            self.finger_turn = 0.0;
         }
+        ui.ctx().data_mut(|d| d.insert_temp(fingers_id, fingers));
         // iPad: one finger held still picks the colour under it (web.rs)
         #[cfg(target_arch = "wasm32")]
         if let Some(web::Gesture::Pick(x, y)) = web::peek_pick() {

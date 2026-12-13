@@ -42,6 +42,8 @@ thread_local! {
     static TAPS: RefCell<Taps> = RefCell::new(Taps::default());
     static CTX: RefCell<Option<eframe::egui::Context>> = const { RefCell::new(None) };
     static STYLUS_SEEN: Cell<bool> = const { Cell::new(false) };
+    /// The Pencil's touch events have carried a force: they give the pressure, not its pointer events.
+    static TOUCH_FORCE: Cell<bool> = const { Cell::new(false) };
     static STYLUS_DOWN: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
     static FINGERS_DOWN: RefCell<HashSet<i32>> = RefCell::new(HashSet::new());
     /// Touches kept from egui (palm rejection), and the large ones (a resting hand) among them.
@@ -80,6 +82,13 @@ fn install_hover(feed: pen::PenFeed) {
         let kind = e.type_();
         // the Apple Pencil is read from its touch events (force, altitude), see install_pencil
         let apple = feed.lock().is_ok_and(|s| s.api == "Apple Pencil");
+        // some browsers give the Apple Pencil's touches no force: then its pointer events carry it
+        if apple && !TOUCH_FORCE.get() && e.buttons() != 0 && e.pressure() > 0.0 {
+            if let Ok(mut s) = feed.lock() {
+                s.pressure = (e.pressure() as f32).clamp(0.0, 1.0);
+                s.at = Some(web_time::Instant::now());
+            }
+        }
         if !apple {
             let down = e.buttons() != 0 && kind != "pointerup" && kind != "pointercancel";
             if down {
@@ -414,6 +423,7 @@ fn install_pencil(feed: pen::PenFeed) {
             let heading = prop_f64(js, "azimuthAngle").unwrap_or(0.0) as f32;
             if let Ok(mut s) = feed.lock() {
                 if force > 0.0 {
+                    TOUCH_FORCE.set(true);
                     s.pressure = force.clamp(0.0, 1.0);
                 }
                 s.eraser = false;
