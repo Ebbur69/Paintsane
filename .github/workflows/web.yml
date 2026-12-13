@@ -1,5 +1,5 @@
 # Builds the browser version and publishes it on GitHub Pages (branch gh-pages)
-# every time the program changes on main. The CJK fonts and the Windows zip already
+# every time the program changes on main. Pull requests are only test-built. The CJK fonts and the Windows zip already
 # on gh-pages are kept.
 name: Web version
 
@@ -7,13 +7,16 @@ on:
   push:
     branches: [main]
     paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+  # proposals (pull requests) are test-built only: nothing is published
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: pages
+  group: web-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -30,6 +33,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: web
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Install trunk
         run: |
@@ -41,6 +45,7 @@ jobs:
         run: trunk build --release --public-url /Paintsane/ --dist "$GITHUB_WORKSPACE/dist"
 
       - name: Publish to gh-pages
+        if: github.event_name != 'pull_request'
         run: |
           git clone --depth 1 --branch gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" site
           cd site

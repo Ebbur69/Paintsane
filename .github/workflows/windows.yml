@@ -1,10 +1,14 @@
 # Builds Paintsane.exe on every change to main (download it under the run's "Artifacts").
+# Pull requests are test-built the same way.
 # When a release is published on GitHub, Paintsane-windows.zip is attached to it.
 name: Windows program
 
 on:
   push:
     branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+  # proposals (pull requests) are test-built only: nothing is published
+  pull_request:
     paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
   release:
     types: [published]
@@ -25,6 +29,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Build
         run: cargo build --release -p paint-app
