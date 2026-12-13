@@ -1,0 +1,35 @@
+[English](README.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · **한국어** · [Español](README.es.md) · [Português](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Русский](README.ru.md) · [Svenska](README.sv.md)
+
+# Paintsane
+
+**무료 그림 프로그램 — Windows, 브라우저, iPad(Apple Pencil 지원)**
+
+Paintsane은 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10(MIT 라이선스)의 **수정판**으로, PaintTool SAI 2와 비슷한 느낌의 브러시 엔진을 갖추고 있습니다. GrazySAI 제작자나 SYSTEMAX(PaintTool SAI)와는 관계가 없습니다.
+
+[![Paintsane](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+
+**[▶ 브라우저에서 Paintsane 열기](https://ebbur69.github.io/Paintsane/)** 설치할 필요가 없습니다.
+
+## 받는 방법
+
+- **브라우저 / iPad:** https://ebbur69.github.io/Paintsane/ 을 엽니다. iPad에서는 「공유 → 홈 화면에 추가」를 누르면 앱처럼 전체 화면으로 실행되고 오프라인에서도 쓸 수 있습니다.
+- **Windows:** [Releases](https://github.com/Ebbur69/Paintsane/releases/latest)에서 `Paintsane-windows.zip`을 내려받아 압축을 풀고 `Paintsane.exe`를 실행합니다.
+
+## Paintsane의 새 기능
+
+- 브라우저와 iPad에서 실행(Apple Pencil 필압·기울기 지원). 오프라인에서도 사용 가능.
+- 한 번 탭으로 타임랩스(PC는 GIF/MP4, 브라우저는 GIF).
+- 흑백 보기, 픽셀 퍼펙트 도트 펜, 선택 영역으로 브러시 만들기, 호를 따라 휘는 글자, 도형 전체 채우기.
+- 최근 사용한 색과 브러시 줄.
+- .procreate 파일 열기. MyPaint, Procreate, Photoshop, Krita, GIMP 브러시 가져오기.
+- 15개 언어 지원, 나만의 색상 테마.
+
+## 메모리를 적게 사용
+
+- 실행 취소용 메모리가 컴퓨터의 RAM에 맞게 조절됩니다.
+- 오래된 컴퓨터를 위한 가벼운 모드.
+- 브라우저 타임랩스는 바뀐 부분만 작게 압축해 저장합니다.
+
+---
+
+MIT 라이선스. 자세한 내용은 [English README](README.md)를 보세요.

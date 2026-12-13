@@ -1,3 +1,5 @@
+**English** · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [Русский](README.ru.md) · [Svenska](README.sv.md)
+
 # Paintsane
 
 **A free painting program for Windows, the browser and iPad (with Apple Pencil).**

@@ -9,7 +9,14 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Paintsane">
     <meta name="theme-color" content="#2b2b2b">
-    <title>Paintsane</title>
+    <title>Paintsane: free painting app for the browser, iPad and Windows</title>
+    <meta name="description" content="Free painting program in the browser, on iPad with Apple Pencil and on Windows. Feels like PaintTool SAI, opens .procreate files, nothing to install.">
+    <meta property="og:title" content="Paintsane: free painting app">
+    <meta property="og:description" content="Free painting program in the browser, on iPad with Apple Pencil and on Windows. Feels like PaintTool SAI, opens .procreate files, nothing to install.">
+    <meta property="og:image" content="https://ebbur69.github.io/Paintsane/paintsane-social.png">
+    <meta property="og:url" content="https://ebbur69.github.io/Paintsane/">
+    <meta name="twitter:card" content="summary_large_image">
+    <link data-trunk rel="copy-file" href="../../docs/paintsane-social.png" />
     <link data-trunk rel="rust" href="Cargo.toml" data-bin="Paintsane" data-cargo-profile="web" data-wasm-opt="3" data-wasm-opt-params="--enable-bulk-memory --enable-bulk-memory-opt --enable-simd --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals --enable-reference-types --enable-multivalue" />
     <link data-trunk rel="copy-file" href="../../assets/paintsane-512.png" />
     <link data-trunk rel="copy-file" href="../../assets/paintsane-180.png" />
@@ -54,11 +61,22 @@
             position: fixed;
             inset: 0;
             display: flex;
+            flex-direction: column;
+            text-align: center;
+            gap: 14px;
             align-items: center;
             justify-content: center;
             color: #ccc;
             font: 16px -apple-system, system-ui, sans-serif;
             pointer-events: none;
+        }
+        #loading ul {
+            list-style: none;
+            margin: 0;
+            padding: 0 16px;
+            font-size: 12px;
+            line-height: 1.6;
+            color: #8a8a8a;
         }
         #diag {
             position: fixed;
@@ -196,7 +214,21 @@
 </head>
 <body>
     <canvas id="grazysai_canvas"></canvas>
-    <div id="loading">Loading Paintsane…</div>
+    <div id="loading">
+        <div>Loading Paintsane…</div>
+        <ul>
+            <li lang="en">Free painting program for the browser, iPad and Windows. Feels like PaintTool SAI, opens .procreate files.</li>
+            <li lang="ja">無料のお絵かきソフト。ブラウザ・iPad・Windowsで使えて、SAIに近い描き心地。.procreateファイルも開けます。</li>
+            <li lang="zh-CN">免费绘画软件，可在浏览器、iPad 和 Windows 上使用，手感接近 SAI，可打开 .procreate 文件。</li>
+            <li lang="ko">무료 그림 프로그램. 브라우저, iPad, Windows에서 쓸 수 있고 SAI와 비슷한 느낌이며 .procreate 파일도 열 수 있습니다.</li>
+            <li lang="es">Programa de dibujo gratis para el navegador, iPad y Windows. Se siente como SAI y abre archivos .procreate.</li>
+            <li lang="pt-BR">Programa de desenho grátis para navegador, iPad e Windows. Parecido com o SAI e abre arquivos .procreate.</li>
+            <li lang="de">Kostenloses Malprogramm für Browser, iPad und Windows. Fühlt sich an wie SAI und öffnet .procreate-Dateien.</li>
+            <li lang="fr">Logiciel de dessin gratuit pour le navigateur, l’iPad et Windows. Comme SAI, et il ouvre les fichiers .procreate.</li>
+            <li lang="ru">Бесплатная программа для рисования в браузере, на iPad и Windows. Похожа на SAI, открывает файлы .procreate.</li>
+            <li lang="sv">Gratis ritprogram för webbläsaren, iPad och Windows. Känns som SAI och öppnar .procreate-filer.</li>
+        </ul>
+    </div>
     <div id="diag"><button>Hide</button><b>Paintsane diagnostics</b> (take a screenshot of this)<pre></pre></div>
 </body>
 </html>

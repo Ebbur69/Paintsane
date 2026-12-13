@@ -1,6 +1,6 @@
 # GrazySAI
 
-**English** | [Русский](README.ru.md)
+**English** | [Русский](README.grazysai.ru.md)
 
 **A free painting program for drawing and animation, with a feel and a brush engine modelled
 on PaintTool SAI 2.** It runs on Windows and Linux (and FreeBSD), works with graphics tablets and opens

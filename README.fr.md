@@ -1,0 +1,35 @@
+[English](README.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Português](README.pt-BR.md) · [Deutsch](README.de.md) · **Français** · [Русский](README.ru.md) · [Svenska](README.sv.md)
+
+# Paintsane
+
+**Logiciel de dessin gratuit pour Windows, le navigateur et l’iPad (avec Apple Pencil)**
+
+Paintsane est une **version modifiée de [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10** (licence MIT), avec un moteur de pinceaux qui rappelle PaintTool SAI 2. Il n’est ni fait par l’auteur de GrazySAI ni par SYSTEMAX (PaintTool SAI), et n’a aucun lien avec eux.
+
+[![Paintsane](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+
+**[▶ Ouvrir Paintsane dans le navigateur](https://ebbur69.github.io/Paintsane/)** Rien à installer.
+
+## L’obtenir
+
+- **Navigateur / iPad :** ouvrez https://ebbur69.github.io/Paintsane/. Sur iPad, touchez *Partager → Sur l’écran d’accueil* : il s’ouvre en plein écran comme une app et fonctionne hors ligne.
+- **Windows :** téléchargez `Paintsane-windows.zip` dans [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), décompressez-le et lancez `Paintsane.exe`.
+
+## Les nouveautés de Paintsane
+
+- Fonctionne dans le navigateur et sur iPad, avec la pression et l’inclinaison de l’Apple Pencil. Fonctionne hors ligne.
+- Timelapse en un geste (GIF/MP4 sur PC, GIF dans le navigateur).
+- Vue en niveaux de gris, crayon pixel « pixel perfect », pinceau créé à partir d’une sélection, texte en arc, remplissage d’une forme entière.
+- Une rangée avec vos couleurs et pinceaux récents.
+- Ouvre les fichiers .procreate. Importe les pinceaux de MyPaint, Procreate, Photoshop, Krita et GIMP.
+- 15 langues et vos propres thèmes de couleurs.
+
+## Léger en mémoire
+
+- La mémoire d’annulation s’adapte à la RAM de votre ordinateur.
+- Mode léger pour les vieux ordinateurs.
+- Le timelapse du navigateur ne garde que de petites images compressées de ce qui a changé.
+
+---
+
+Licence MIT. Plus de détails dans le [README en anglais](README.md).
