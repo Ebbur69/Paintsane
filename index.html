@@ -19,9 +19,9 @@
     
     
 <script type="module">
-import init, * as bindings from '/Paintsane/Paintsane-db7ccd37bec801da.js';
+import init, * as bindings from '/Paintsane/Paintsane-e0ed6fad52ef06e9.js';
 
-const wasm = await init({ module_or_path: '/Paintsane/Paintsane-fed9036d2b6ce97_bg.wasm' });
+const wasm = await init({ module_or_path: '/Paintsane/Paintsane-7a353106fc258be6_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -40,7 +40,8 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
     <script>
       // offline: needs a secure page (https, or localhost); over plain http on the home
       // network the browser does not allow it
-      if ("serviceWorker" in navigator && window.isSecureContext) {
+      // (the Android app carries its files itself and needs no offline helper)
+      if ("serviceWorker" in navigator && window.isSecureContext && !window.PaintsaneAndroid) {
         navigator.serviceWorker.register("sw.js").catch(function (e) { console.warn("offline mode not available", e); });
       }
     </script>
@@ -223,7 +224,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         };
       })();
     </script>
-<link rel="modulepreload" href="/Paintsane/Paintsane-db7ccd37bec801da.js" crossorigin="anonymous" integrity="sha384-hPO0E4PGgdmCCxE6ipV8Ro3rJY1EeN0WkV49qu6+SYG+D4Ui7oWOJhHPb4u7M7rl"><link rel="preload" href="/Paintsane/Paintsane-fed9036d2b6ce97_bg.wasm" crossorigin="anonymous" integrity="sha384-mpUeUkNtz4JxYuUwJn/yj/oZDMpeZ5oiKBprMyvb3Z+axr57xhYC00qDxJ1RCVwR" as="fetch" type="application/wasm"></head>
+<link rel="modulepreload" href="/Paintsane/Paintsane-e0ed6fad52ef06e9.js" crossorigin="anonymous" integrity="sha384-ccs/1eNnoskoVNDEcuwLZpAiPgHiSMvDxmHQv1kOBjet7yB/SDVbEag4zor3eWDM"><link rel="preload" href="/Paintsane/Paintsane-7a353106fc258be6_bg.wasm" crossorigin="anonymous" integrity="sha384-ZhAPU/+3P/OV8gQtFcld8883TuVtrJSzwgn4lnjtJQx9IAFDRJ/fdmLNjf1BaUCg" as="fetch" type="application/wasm"></head>
 <body>
     <canvas id="grazysai_canvas"></canvas>
     <div id="loading">
