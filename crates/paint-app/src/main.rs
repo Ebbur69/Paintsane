@@ -16427,6 +16427,9 @@ impl eframe::App for PaintApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.last_title = title;
         }
+        // the panel colour under everything (painted first, so panels draw on top of it): space a
+        // panel's contents take beyond its width is never left dark
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.screen_rect(), 0.0, ctx.style().visuals.panel_fill);
         egui::TopBottomPanel::top("menu").show(ctx, |ui| self.menu_bar(ui));
         egui::TopBottomPanel::bottom("status").show_animated(ctx, self.win.show[6], |ui| {
             ui.horizontal(|ui| {
@@ -16485,6 +16488,10 @@ impl eframe::App for PaintApp {
             ctx.set_zoom_factor(self.win.ui_scale);
         }
         let side = |right: bool, id: &'static str| if right { egui::SidePanel::right(id) } else { egui::SidePanel::left(id) };
+        // Panel width: bigger buttons (Touch, on an iPad) need wider panels. Contents still wider
+        // than that scroll sideways in the tools panel; under everything the panel colour is
+        // laid down, so no space beside a panel is ever left dark.
+        let k = 1.0 + (self.win.touch_scale - 1.0) * 0.6;
         let docked = self.win.dock && !self.win.panels_hidden;
         if !self.win.panels_hidden {
             let full = self.win.show;
@@ -16498,12 +16505,12 @@ impl eframe::App for PaintApp {
             if docked {
                 // колонки — вкладками в общей области, см. dock_area ниже
             } else if sh[0] || sh[1] {
-                side(self.win.layers_right, "layers").exact_width(186.0).resizable(false).show(ctx, |ui| self.right_panel(ui, sh[0], sh[1]));
+                side(self.win.layers_right, "layers").exact_width(186.0 * k).resizable(false).show(ctx, |ui| self.right_panel(ui, sh[0], sh[1]));
             }
             if !docked && (sh[2] || sh[3]) {
-                side(self.win.tools_right, "tools").exact_width(236.0).resizable(false).show(ctx, |ui| {
+                side(self.win.tools_right, "tools").exact_width(236.0 * k).resizable(false).show(ctx, |ui| {
                     // настройки кисти бывают выше окна: прокрутка, как у отделённой панели
-                    egui::ScrollArea::vertical().id_salt("tools_scroll").auto_shrink([false, true]).show(ui, |ui| self.left_panel(ui, sh[2], sh[3]));
+                    egui::ScrollArea::both().id_salt("tools_scroll").auto_shrink([false, true]).show(ui, |ui| self.left_panel(ui, sh[2], sh[3]));
                 });
             }
             if sh[4] {
