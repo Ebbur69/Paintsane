@@ -1546,3 +1546,9 @@ SOsai → GrazySAI: скачать новую версию… = SOsai → GrazyS
 Удалить набор «{0}» ({1} кистей) из библиотеки? = “{0}” seti ({1} fırça) kitaplıktan silinsin mi?
 Для перемещения текста сначала снимите выделение = Metni taşımak için önce seçimi kaldırın
 Двигать можно видимый обычный или текстовый слой без запрета перемещения = Taşımaya karşı korunmayan görünür normal veya metin katmanını taşıyabilirsiniz
+
+# Tablet layout
+Меню = Menü
+Автоматически (по экрану и вводу) = Otomatik (ekrana ve girişe göre)
+Компьютер = Masaüstü
+Планшет (как на iPad) = Tablet (iPad'deki gibi)

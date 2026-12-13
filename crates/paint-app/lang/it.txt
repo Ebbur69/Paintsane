@@ -1546,3 +1546,9 @@ SOsai → GrazySAI: скачать новую версию… = SOsai → GrazyS
 Удалить набор «{0}» ({1} кистей) из библиотеки? = Eliminare il set «{0}» ({1} pennelli) dalla libreria?
 Для перемещения текста сначала снимите выделение = Per spostare il testo, rimuovi prima la selezione
 Двигать можно видимый обычный или текстовый слой без запрета перемещения = Puoi spostare un livello normale o di testo visibile non protetto dallo spostamento
+
+# Tablet layout
+Меню = Menu
+Автоматически (по экрану и вводу) = Automatico (in base a schermo e input)
+Компьютер = Desktop
+Планшет (как на iPad) = Tablet (come su iPad)

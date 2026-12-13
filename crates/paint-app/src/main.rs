@@ -46,6 +46,7 @@ mod customize;
 mod lassofill;
 mod layer_style;
 mod quickshape;
+mod touch;
 
 /// This build is a modified GrazySAI: it credits the original and never installs the
 /// original's releases over itself.
@@ -994,11 +995,13 @@ struct WindowOpts {
     separate: [bool; 4],
     /// Стыкуемые панели (как в Clip Studio) вместо двух колонок SAI.
     dock: bool,
+    /// Window → Layout: automatic, desktop or tablet (`touch::LAYOUT_*`).
+    layout: u8,
 }
 
 impl Default for WindowOpts {
     fn default() -> Self {
-        Self { ui_scale: 1.0, text_scale: 1.0, icon_scale: 1.0, touch_scale: 1.0, tools_right: false, layers_right: false, fullscreen: false, panels_hidden: false, dot_cursor: false, brush_circle: true, size_numbers: false, size_list_top: false, hsv_mode: 0, swatch_size: 2, show: [true; 7], separate: [false; 4], dock: false }
+        Self { ui_scale: 1.0, text_scale: 1.0, icon_scale: 1.0, touch_scale: 1.0, tools_right: false, layers_right: false, fullscreen: false, panels_hidden: false, dot_cursor: false, brush_circle: true, size_numbers: false, size_list_top: false, hsv_mode: 0, swatch_size: 2, show: [true; 7], separate: [false; 4], dock: false, layout: touch::LAYOUT_AUTO }
     }
 }
 
@@ -2569,6 +2572,9 @@ app.open_canvas_dialog(d == "resolution")
         sai_ui::set_scales(self.win.text_scale, self.win.icon_scale);
         sai_ui::set_touch(self.win.touch_scale);
         s.read_bool("tools_right", &mut self.win.tools_right);
+        if let Some(v) = s.f32("ui_layout") {
+            self.win.layout = (v as u8).min(touch::LAYOUT_TABLET);
+        }
         for (i, k) in SHOW_KEYS.iter().enumerate() {
             s.read_bool(k, &mut self.win.show[i]);
         }
@@ -2839,6 +2845,7 @@ app.open_canvas_dialog(d == "resolution")
         s.set("ui_icon_scale", w.icon_scale);
         s.set("ui_touch", w.touch_scale);
         s.set("tools_right", w.tools_right as u8);
+        s.set("ui_layout", w.layout);
         for (i, k) in SHOW_KEYS.iter().enumerate() {
             s.set(k, w.show[i] as u8);
         }
@@ -9975,6 +9982,14 @@ app.open_canvas_dialog(d == "resolution")
                 if sides && w.dock {
                     self.dock = dock::default_layout(w.tools_right, w.layers_right);
                 }
+                ui.menu_button(menu_icons::label("Раскладка"), |ui| {
+                    for (m, name) in [(touch::LAYOUT_AUTO, tr("Автоматически (по экрану и вводу)")), (touch::LAYOUT_DESKTOP, tr("Компьютер")), (touch::LAYOUT_TABLET, tr("Планшет (как на iPad)"))] {
+                        if sai_ui::menu_radio(ui, w.layout == m, name).clicked() {
+                            w.layout = m;
+                            ui.close_menu();
+                        }
+                    }
+                });
                 sai_ui::menu_checkbox(ui, &mut w.dock, tr("Стыкуемые панели")).on_hover_text(tr("Панель можно схватить за вкладку, оторвать в окно и пристыковать к любому краю"));
                 if w.dock && ui.button(tr("Сбросить раскладку панелей")).clicked() {
                     self.dock = dock::default_layout(w.tools_right, w.layers_right);
@@ -16430,8 +16445,18 @@ impl eframe::App for PaintApp {
         // the panel colour under everything (painted first, so panels draw on top of it): space a
         // panel's contents take beyond its width is never left dark
         ctx.layer_painter(egui::LayerId::background()).rect_filled(ctx.screen_rect(), 0.0, ctx.style().visuals.panel_fill);
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| self.menu_bar(ui));
-        egui::TopBottomPanel::bottom("status").show_animated(ctx, self.win.show[6], |ui| {
+        // tablet layout (iPad): its own bar on top and panels over the canvas, see touch.rs
+        let tablet = self.touch_layout(ctx);
+        // switching layouts changes the room for the canvas: fit the picture into it again
+        let was = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("was_tablet")));
+        if was.is_some_and(|w| w != tablet) {
+            self.fit_pending = true;
+        }
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("was_tablet"), tablet));
+        if !tablet {
+            egui::TopBottomPanel::top("menu").show(ctx, |ui| self.menu_bar(ui));
+        }
+        egui::TopBottomPanel::bottom("status").show_animated(ctx, !tablet && self.win.show[6], |ui| {
             ui.horizontal(|ui| {
                 if let Some(r) = &self.rec {
                     ui.colored_label(Color32::from_rgb(220, 50, 50), format!("● REC {}", recording::size_text(r.bytes()))).on_hover_text(r.path.display().to_string());
@@ -16492,8 +16517,10 @@ impl eframe::App for PaintApp {
         // than that scroll sideways in the tools panel; under everything the panel colour is
         // laid down, so no space beside a panel is ever left dark.
         let k = 1.0 + (self.win.touch_scale - 1.0) * 0.6;
-        let docked = self.win.dock && !self.win.panels_hidden;
-        if !self.win.panels_hidden {
+        let docked = !tablet && self.win.dock && !self.win.panels_hidden;
+        if tablet {
+            self.touch_ui(ctx);
+        } else if !self.win.panels_hidden {
             let full = self.win.show;
             // отделённые панели — в своих окнах, в главном их место освобождается
             self.separate_panels(ctx);
@@ -16519,7 +16546,7 @@ impl eframe::App for PaintApp {
         }
         let mut tab_click = None;
         let mut tab_close = None;
-        egui::TopBottomPanel::bottom("tabs").show_animated(ctx, !self.win.panels_hidden && self.win.show[5], |ui| {
+        egui::TopBottomPanel::bottom("tabs").show_animated(ctx, !self.win.panels_hidden && self.win.show[5] && (!tablet || self.views.len() > 1), |ui| {
             ui.horizontal(|ui| {
                 for i in 0..self.views.len() {
                     let active = i == self.active_view;

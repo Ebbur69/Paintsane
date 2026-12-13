@@ -1546,3 +1546,9 @@ SOsai → GrazySAI: скачать новую версию… = SOsai → GrazyS
 Удалить набор «{0}» ({1} кистей) из библиотеки? = Hapus set “{0}” ({1} kuas) dari pustaka?
 Для перемещения текста сначала снимите выделение = Untuk memindahkan teks, hapus seleksi dulu
 Двигать можно видимый обычный или текстовый слой без запрета перемещения = Anda dapat memindahkan lapisan normal atau teks yang terlihat dan tidak dilindungi dari pemindahan
+
+# Tablet layout
+Меню = Menu
+Автоматически (по экрану и вводу) = Otomatis (menurut layar dan input)
+Компьютер = Desktop
+Планшет (как на iPad) = Tablet (seperti di iPad)

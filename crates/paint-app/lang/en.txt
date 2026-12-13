@@ -1546,3 +1546,9 @@ SOsai → GrazySAI: скачать новую версию… = SOsai → GrazyS
 Удалить набор «{0}» ({1} кистей) из библиотеки? = Delete set “{0}” ({1} brushes) from library?
 Для перемещения текста сначала снимите выделение = To move text, clear the selection first
 Двигать можно видимый обычный или текстовый слой без запрета перемещения = You can move a visible normal or text layer that is not protected from moving
+
+# Tablet layout
+Меню = Menu
+Автоматически (по экрану и вводу) = Automatic (by screen and input)
+Компьютер = Desktop
+Планшет (как на iPad) = Tablet (as on an iPad)
