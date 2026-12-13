@@ -25,6 +25,8 @@ Paintsane är en **ändrad version av [GrazySAI](https://github.com/grazyping/Gr
 - 15 språk och egna färgteman.
 - Dessutom: Liquify (flytta delar av bilden som våt färg), QuickShape (slarviga linjer och former blir raka), byt en färg mot en annan, färgharmonier, färgtabeller (.cube), tilt-shift, mönster från Procreate och Photoshop, handflateskydd, penselns kontur när pennan svävar, kalibrering av trycket och ändringsbar storlek på gränssnittet.
 
+**→ [Allt som är nytt](CHANGES.sv.md)**
+
 ## Drar lite minne
 
 - Ångra-minnet anpassas efter datorns RAM.

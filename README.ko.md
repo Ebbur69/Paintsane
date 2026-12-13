@@ -25,6 +25,8 @@ Paintsane은 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10(MIT 라이
 - 15개 언어 지원, 나만의 색상 테마.
 - 그 밖에: 리퀴파이, QuickShape(대충 그린 선과 도형을 깔끔하게), 색 바꾸기, 색상 조화, 컬러 룩업(.cube), 틸트 시프트, Procreate·Photoshop 패턴 가져오기, 손바닥 인식 방지, 펜 호버 표시, 필압 보정, 화면 크기 조절.
 
+**→ [모든 새 기능(영어)](CHANGES.md)**
+
 ## 메모리를 적게 사용
 
 - 실행 취소용 메모리가 컴퓨터의 RAM에 맞게 조절됩니다.

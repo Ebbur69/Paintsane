@@ -25,6 +25,8 @@ Paintsane é uma **versão modificada do [GrazySAI](https://github.com/grazyping
 - 15 idiomas e temas de cores próprios.
 - E também: Liquefazer, QuickShape (deixa linhas e formas feitas à mão certinhas), trocar uma cor por outra, harmonias de cores, tabelas de cor (.cube), desfoque tilt-shift, padrões do Procreate e do Photoshop, rejeição da palma, prévia do Pencil ao passar por cima, calibração da pressão e tamanho da interface ajustável.
 
+**→ [Todas as novidades (em inglês)](CHANGES.md)**
+
 ## Usa pouca memória
 
 - A memória para desfazer se ajusta à RAM do seu computador.

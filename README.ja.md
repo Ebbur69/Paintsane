@@ -25,6 +25,8 @@ Paintsane は [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MITラ�
 - 15 言語に対応。自分だけのカラーテーマも作れます。
 - そのほか：Liquify（ゆがみ）、QuickShape（線や図形をきれいに整える）、色の置き換え、カラーハーモニー、カラールックアップ（.cube）、ティルトシフト、Procreate・Photoshop のパターン読み込み、パームリジェクション、ペンのホバー表示、筆圧の調整、画面の文字サイズの調整。
 
+**→ [新機能の一覧（英語）](CHANGES.md)**
+
 ## メモリにやさしい
 
 - 元に戻す用のメモリはパソコンの RAM に合わせて自動調整。

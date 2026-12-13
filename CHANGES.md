@@ -1,0 +1,137 @@
+**English** · [Svenska](CHANGES.sv.md)
+
+# Everything new in Paintsane
+
+Paintsane 1.0 is based on [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10 (MIT licence).
+This page lists everything Paintsane adds or changes. Everything GrazySAI already had (the SAI-like
+brushes, layers, selections, rulers, 3D reference, plugins and so on) is still there. See the
+[GrazySAI README](README.grazysai.md) for that.
+
+## Browser and iPad
+
+- **The whole program runs in the browser** (WebAssembly and WebGL), at
+  https://ebbur69.github.io/Paintsane/. Nothing to install, no account.
+- **Works like an app on iPad:** *Share → Add to Home Screen* starts it full screen. It
+  **works offline** after the first visit.
+- **Apple Pencil:** pressure and tilt.
+- **Pen hover:** the brush outline shows where the Pencil will land before it touches the
+  screen (on iPads that support hover).
+- **Palm rejection:** a hand resting on the screen does not paint or move the canvas.
+- **Fingers:** one finger moves the canvas once the Pencil has been used, two fingers zoom and
+  turn it.
+- **Finger gestures are off by default** and can be turned on in Settings: two-finger tap to
+  undo, three-finger tap to redo, and holding one finger still for a **quick menu** with colours
+  and brushes.
+- **Saving and opening** use the browser's downloads and file picker. Pictures stay on your
+  device and are never uploaded.
+- If the program cannot start, a **diagnostics box** explains why.
+- Not in the browser version: FBX 3D models and Clip Studio files (`.clip`, `.sut`, `.bfps`),
+  because the C libraries they need are not built for the browser. Everything else works.
+
+## Pen and touch
+
+- **Pen calibration** (Help → Pen calibration): draw a few strokes and Paintsane sets how hard you
+  need to press. A curve you can drag, plus *Minimum pressure* and *Sensitivity*.
+- **Touch size** setting for telling a finger from the pen.
+
+## New brushes and tools
+
+- **Retro tools:** spray can, Oekaki pen, screentones (tone dots), dither, and pixel pens.
+- **Pixel perfect** for pixel pens: no double pixels in the corners of lines, as in Aseprite.
+- **Ribbon brushes:** flat calligraphy nibs whose band twists as the stroke turns.
+- **Clone tool:** tap (or Alt+click) the place to copy from, then paint it somewhere else.
+- **Brush from selection:** the selected part of a layer becomes a brush shape.
+- **QuickShape:** hold the pen still at the end of a stroke and it snaps to a clean line, arc,
+  circle, ellipse, triangle, square or other shape. *Edit Shape* lets you adjust it after.
+- **ColorDrop:** drag a colour onto an area and let go to fill it. Keep the pen down to change
+  the threshold, shown at the top of the canvas.
+  *Whole shape* recolours the whole drawn shape it lands on, even when it is not closed.
+- **Text that bends** along a circle (Text tool → Bend).
+- **Liquify:** push, twirl, pinch and bloat parts of the picture like wet paint.
+
+## Filters and effects
+
+- **Gradient Map**
+- **Noise:** Clouds, Billows and Ridges
+- **Bloom**
+- **Glitch** (several styles)
+- **Halftone** (newspaper, screen print and more)
+- **Tilt-shift** blur
+- **Colour lookup** with `.cube` LUT files, for a film or photo look
+- **Recolor:** swap one colour for another, with tolerance and soft edges
+
+## Colours
+
+- **Colour harmonies** on the colour wheel: complementary, analogous, triadic, split
+  complementary, tetradic and square.
+- **Import palettes** from Procreate (`.swatches`), Adobe (`.ase`), GIMP (`.gpl`) and Krita
+  (`.kpl`).
+- **Colours from a picture:** the main colours of a picture, or of the canvas, become a new
+  swatch set.
+- A row of your **recent colours** in the toolbar.
+
+## Seeing your picture
+
+- **Grayscale view** (the B/W button): check light and dark. The picture itself is not changed.
+- **Whole-canvas reference window:** a floating window with the whole picture, to check it while
+  zoomed in.
+- **Tracing image:** a picture laid over the canvas to draw over, which is not part of the
+  painting.
+
+## Brushes and files
+
+- **Import brushes** from Procreate (`.brushset`, `.brush`), Photoshop (`.abr`), Krita, GIMP,
+  SAI and **MyPaint** (`.myb`).
+- **Import patterns** from Procreate and Photoshop (`.pat`) as paper textures for layers and
+  brushes.
+- **Opens `.procreate` pictures** with their layers, blend modes and background colour.
+- A row of your **recent brushes** in the toolbar.
+
+## Timelapse
+
+- **One tap gives a timelapse** of how the picture was drawn.
+- **PC:** GIF or MP4 (MP4 needs ffmpeg). It can also record every drawing automatically. The
+  recording goes to a file, not memory.
+- **Browser and iPad:** the timelapse is kept while you draw and saved as a GIF.
+
+## Looks
+
+- **Interface size:** make menus, icons and text bigger or smaller, for a big iPad or a small
+  laptop.
+- **Colour themes:** Standard, Light (SAI), Midnight blue, Neon magenta, Coffee, Forest, Ocean, Sakura,
+  Pastel, High contrast, Paintsane purple, and *Hot Dog Stand* (red around the canvas, yellow
+  menus).
+- **Your own theme**, with a **theme code** you can copy and share.
+- **Around the canvas:** choose the colour around the picture, or let the theme choose.
+- A Paintsane icon for the program and the Home Screen.
+
+## Languages
+
+- **English is the default.** Five new languages: **Swedish, Italian, Polish, Turkish and
+  Indonesian.** With GrazySAI's own ten, that is 15: English, Swedish, German, French, Spanish,
+  Portuguese, Italian, Polish, Turkish, Indonesian, Russian, Ukrainian, Japanese, Chinese and
+  Korean.
+- In the browser, **Japanese, Chinese and Korean fonts** are downloaded only when you pick one of
+  those languages.
+
+## Memory and speed
+
+- **Undo memory follows your computer:** an eighth of the RAM, between 128 MB and 1 GB. Older
+  steps move to disk.
+- **Light mode for old computers** (Help → Settings): keeps far less of the canvas ready on
+  screen, caps undo at 128 MB and turns the timelapse off.
+- The browser timelapse stores small packed frames and never grows without end.
+- Languages are packed inside the program. Only the one you use is unpacked.
+
+## Help and feedback
+
+- **Help → Report a problem or suggest an idea** opens a form on GitHub. You can write in any
+  language.
+- Links in the Help menu open in a new tab in the browser version.
+- The Help menu credits the original GrazySAI.
+
+## For developers
+
+- The web version is built with [trunk](https://trunkrs.dev) from `crates/paint-app/index.html`.
+- GitHub Actions build the web version and publish it on every change. They also build the
+  Windows program and attach it to new releases. Pull requests are test-built only.

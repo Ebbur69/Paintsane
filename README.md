@@ -25,6 +25,8 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 
 ## What Paintsane adds to GrazySAI
 
+The highlights are below. **Everything that is new is listed in [CHANGES.md](CHANGES.md).**
+
 **Runs in the browser and on iPad**
 - The whole program is built for WebAssembly: same brushes, layers and files as on the PC.
 - Apple Pencil pressure and tilt; finger panning and zooming.
@@ -66,7 +68,8 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 **Files**
 - Opens **`.procreate`** pictures with their layers, plus PSD, PNG, JPEG and TIFF. That is
   what Procreate exports.
-- All of GrazySAI's formats: `.sai2`, `.sai`, `.clip`, `.psd`, `.ora`.
+- All of GrazySAI's formats: `.sai2`, `.sai`, `.psd`, `.ora`, and `.clip` (Clip Studio files
+  only in the Windows version).
 
 **Looks and languages**
 - English interface by default, **15 languages**: English, Swedish, German, French,

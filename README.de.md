@@ -25,6 +25,8 @@ Paintsane ist eine **veränderte Version von [GrazySAI](https://github.com/grazy
 - 15 Sprachen und eigene Farbthemen.
 - Außerdem: Verflüssigen, QuickShape (macht krumme Linien und Formen sauber), eine Farbe durch eine andere ersetzen, Farbharmonien, Farb-Lookup (.cube), Tilt-Shift, Muster aus Procreate und Photoshop, Handballenerkennung, Pencil-Vorschau beim Schweben, Druckkalibrierung und einstellbare Größe der Oberfläche.
 
+**→ [Alle Neuerungen (auf Englisch)](CHANGES.md)**
+
 ## Braucht wenig Speicher
 
 - Der Speicher fürs Rückgängigmachen richtet sich nach dem RAM deines Computers.

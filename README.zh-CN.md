@@ -25,6 +25,8 @@ Paintsane 是 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MIT 许
 - 支持 15 种语言，可自定义配色主题。
 - 其他：液化、QuickShape（把粗略的线条和形状变整齐）、替换颜色、配色和谐、颜色查找表（.cube）、移轴模糊、导入 Procreate 和 Photoshop 图案、防误触、笔悬停预览、压感校准、可调界面大小。
 
+**→ [全部新功能（英文）](CHANGES.md)**
+
 ## 占用内存少
 
 - 撤销所用内存会根据电脑的内存大小自动调整。
