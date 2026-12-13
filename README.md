@@ -7,6 +7,10 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 
 [På svenska ↓](#på-svenska)
 
+[![Paintsane in the browser: a painting with the brush, colour wheel, layers and tools](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+
+**[▶ Open Paintsane in your browser](https://ebbur69.github.io/Paintsane/)**. Nothing to install.
+
 ## Get it
 
 - **In the browser / on iPad:** open **https://ebbur69.github.io/Paintsane/**. On iPad, tap
