@@ -1,0 +1,14 @@
+{
+  "name": "Paintsane",
+  "short_name": "Paintsane",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#2b2b2b",
+  "theme_color": "#2b2b2b",
+  "icons": [
+    { "src": "paintsane-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "paintsane-180.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}
