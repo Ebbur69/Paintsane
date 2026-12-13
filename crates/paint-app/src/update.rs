@@ -106,7 +106,9 @@ fn run(mut c: Command) -> Result<Vec<u8>, String> {
 pub fn open_url(url: &str) {
     // in the browser there are no programs to start: open a new tab instead
     #[cfg(target_arch = "wasm32")]
-    if let Some(w) = web_sys::window() {
+    if crate::web::android_call("openUrl", &[url.into()]) {
+        // the Android app opens it in the user's browser
+    } else if let Some(w) = web_sys::window() {
         let _ = w.open_with_url_and_target(url, "_blank");
     }
     #[cfg(not(target_arch = "wasm32"))]

@@ -1,0 +1,100 @@
+# Builds the Android app (Paintsane-android.apk): the browser version inside a WebView.
+# Every change to main gives an APK under the run's "Artifacts"; a published release gets it
+# attached. Pull requests are test-built only. Signed with the release key from the
+# repository secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS;
+# without them (e.g. in a fork) it is signed with a throwaway test key.
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**', '.github/ISSUE_TEMPLATE/**']
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Install trunk
+        run: |
+          curl -sSL https://github.com/trunk-rs/trunk/releases/download/v0.22.2/trunk-x86_64-unknown-linux-gnu.tar.gz | tar xz -C /usr/local/bin
+          trunk --version
+
+      - name: Build the web version into the app
+        working-directory: crates/paint-app
+        run: trunk build --release --public-url /www/ --dist "$GITHUB_WORKSPACE/android/app/src/main/assets/www"
+
+      - name: Japanese, Chinese and Korean fonts
+        run: |
+          mkdir -p android/app/src/main/assets/www/fonts
+          cd android/app/src/main/assets/www/fonts
+          for f in NotoSansJP-Light.otf NotoSansSC-Light.otf NotoSansKR-Light.otf LICENSE-OFL.txt; do
+            curl -sSfLO "https://ebbur69.github.io/Paintsane/fonts/$f"
+          done
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Signing key
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
+              echo "KEYSTORE_PASSWORD=$PW"
+              echo "KEY_PASSWORD=$PW"
+              echo "KEY_ALIAS=$ALIAS"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the release key"
+          else
+            echo "::warning::No release key in the repository secrets: the APK is signed with a test key"
+          fi
+
+      - name: Build the APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          VERSION_NAME: ${{ github.event_name == 'release' && github.event.release.tag_name || format('1.0.{0}', github.run_number) }}
+        run: |
+          gradle -p android assembleRelease --no-daemon
+          cp android/app/build/outputs/apk/release/app-release.apk Paintsane-android.apk
+          ls -l Paintsane-android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Paintsane-android
+          path: Paintsane-android.apk
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" Paintsane-android.apk --clobber --repo "${{ github.repository }}"

@@ -1,0 +1,48 @@
+// Paintsane for Android: the browser version (built by trunk into src/main/assets/www) inside a
+// full-screen WebView. The release key comes from the environment (GitHub secrets); without
+// it the APK is signed with a throwaway debug key, fine for testing only.
+plugins {
+    id 'com.android.application'
+}
+
+def env = System.getenv()
+
+android {
+    namespace 'io.github.ebbur69.paintsane'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.ebbur69.paintsane'
+        minSdk 29
+        targetSdk 35
+        versionCode((env.VERSION_CODE ?: '1') as int)
+        versionName env.VERSION_NAME ?: '1.0'
+    }
+
+    signingConfigs {
+        release {
+            if (env.KEYSTORE_FILE) {
+                storeFile file(env.KEYSTORE_FILE)
+                storePassword env.KEYSTORE_PASSWORD
+                keyAlias env.KEY_ALIAS
+                keyPassword env.KEY_PASSWORD
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig env.KEYSTORE_FILE ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

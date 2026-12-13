@@ -28,7 +28,8 @@
     <script>
       // offline: needs a secure page (https, or localhost); over plain http on the home
       // network the browser does not allow it
-      if ("serviceWorker" in navigator && window.isSecureContext) {
+      // (the Android app carries its files itself and needs no offline helper)
+      if ("serviceWorker" in navigator && window.isSecureContext && !window.PaintsaneAndroid) {
         navigator.serviceWorker.register("sw.js").catch(function (e) { console.warn("offline mode not available", e); });
       }
     </script>

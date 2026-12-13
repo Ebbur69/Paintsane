@@ -446,8 +446,42 @@ fn browser_lang() -> Option<String> {
 }
 
 /// Offer `bytes` to the user as a file named after `path`.
+/// `window.PaintsaneAndroid`: present when the program runs inside the Android app.
+pub(crate) fn android() -> Option<JsValue> {
+    let w = web_sys::window()?;
+    js_sys::Reflect::get(&w, &"PaintsaneAndroid".into()).ok().filter(|v| v.is_object())
+}
+
+/// Call `PaintsaneAndroid.<method>(args…)`; false outside the Android app.
+pub(crate) fn android_call(method: &str, args: &[JsValue]) -> bool {
+    let Some(app) = android() else { return false };
+    let Some(f) = js_sys::Reflect::get(&app, &method.into()).ok().and_then(|f| f.dyn_into::<js_sys::Function>().ok()) else { return false };
+    let a = js_sys::Array::new();
+    for v in args {
+        a.push(v);
+    }
+    f.apply(&app, &a).is_ok()
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
 pub(crate) fn download(path: &Path, bytes: &[u8]) {
     let name = path.file_name().map_or_else(|| "picture".to_string(), |n| n.to_string_lossy().into_owned());
+    // the Android app saves into Downloads/Paintsane itself (a WebView has no downloads)
+    if android_call("save", &[name.as_str().into(), base64(bytes).into()]) {
+        return;
+    }
     let result = (|| -> Option<()> {
         let window = web_sys::window()?;
         let document = window.document()?;
