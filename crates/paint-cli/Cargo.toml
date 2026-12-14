@@ -7,6 +7,8 @@ license.workspace = true
 [dependencies]
 paint-core = { path = "../paint-core" }
 paint-formats = { path = "../paint-formats" }
+paint-brush = { path = "../paint-brush" }
+paint-painter = { path = "../paint-painter" }
 
 [lints]
 workspace = true

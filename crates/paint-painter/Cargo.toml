@@ -1,0 +1,12 @@
+[package]
+name = "paint-painter"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+paint-core = { path = "../paint-core" }
+paint-brush = { path = "../paint-brush" }
+
+[lints]
+workspace = true

@@ -188,8 +188,52 @@ fn hard_lines_sheet(out: &str, dx: f32, dy: f32) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
+/// `paint-cli paint <reference> <new.png> [oil|water|pencil] [detail 0..1] [width] [seed]` — the
+/// painter (paint-painter) paints the reference with the brush engine, as the app would; also
+/// writes `<new>-pass<N>.png` after each pass.
+fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    use paint_painter::{Options, Painter, Style};
+    let src = args.get(2).ok_or("reference needed")?;
+    let out = args.get(3).ok_or("output .png needed")?;
+    let style = match args.get(4).map(String::as_str) {
+        Some("water") => Style::Watercolor,
+        Some("pencil") => Style::Pencil,
+        _ => Style::Oil,
+    };
+    let detail = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(0.5);
+    let (rw, rh, rgba) = paint_core::io::load_image(Path::new(src))?;
+    let cw = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(rw.min(1400));
+    let ch = (cw as f32 * rh as f32 / rw as f32).round() as u32;
+    let seed = args.get(7).and_then(|s| s.parse().ok()).unwrap_or(7);
+    let mut painter = Painter::new(&rgba, rw as usize, rh as usize, cw as usize, ch as usize, Options { style, detail, seed });
+    let mut doc = Document::new(cw, ch);
+    let started = std::time::Instant::now();
+    let mut n = 0;
+    loop {
+        let canvas = doc.flatten();
+        let Some(pass) = painter.next_pass(&canvas) else { break };
+        let brush = pass.brush(style);
+        for s in &pass.strokes {
+            let mut st = brush.stroke(None);
+            for p in &s.points {
+                st.add_point(*p);
+            }
+            doc.live_finish(paint_core::LiveStroke::new(vec![0], st, s.rgb));
+        }
+        n += 1;
+        println!("pass {n}/{} {:?} {:?} size {:.1}: {} strokes, {:.1} s", painter.passes(), pass.step, pass.kind, pass.size, pass.strokes.len(), started.elapsed().as_secs_f32());
+        let stem = out.trim_end_matches(".png");
+        io::save_png(Path::new(&format!("{stem}-pass{n}.png")), cw, ch, &doc.flatten())?;
+    }
+    io::save_png(Path::new(out), cw, ch, &doc.flatten())?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("paint") {
+        return paint(&args);
+    }
     if args.get(1).map(String::as_str) == Some("alpha") {
         // `paint-cli alpha <файл.sai2> <номер слоя сверху> [шаг]` — альфа слоя цифрами 0..9 (и # для 100%).
         let loaded = paint_formats::sai2_doc::load(Path::new(args.get(2).ok_or("нужен файл")?))?;

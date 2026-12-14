@@ -16,6 +16,7 @@ paint-formats = { path = "../paint-formats" }
 paint-3d = { path = "../paint-3d" }
 glam = "0.34"
 paint-brush = { path = "../paint-brush" }
+paint-painter = { path = "../paint-painter" }
 paint-plugin = { path = "../paint-plugin" }
 egui-phosphor = "0.7.3"
 egui_dock = { version = "0.14.0", features = ["serde"] }

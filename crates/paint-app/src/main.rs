@@ -47,6 +47,7 @@ mod lassofill;
 mod layer_style;
 mod quickshape;
 mod touch;
+mod autopaint;
 
 /// This build is a modified GrazySAI: it credits the original and never installs the
 /// original's releases over itself.
@@ -1936,6 +1937,9 @@ struct PaintApp {
     wrap_around: bool,
     /// Опорные картинки поверх холста.
     refs: Vec<RefImage>,
+    /// Filter → Paint from a reference: the window, and the painting under way.
+    autopaint_ui: autopaint::Dialog,
+    autopaint: Option<autopaint::Run>,
     next_ref: u64,
     trace: Option<Trace>,
     show_trace: bool,
@@ -2257,6 +2261,8 @@ impl PaintApp {
             pixel_grid: false,
             wrap_around: false,
             refs: Vec::new(),
+            autopaint_ui: Default::default(),
+            autopaint: None,
             next_ref: 0,
             trace: None,
             show_trace: false,
@@ -9665,6 +9671,11 @@ app.open_canvas_dialog(d == "resolution")
                 }
             });
             touch::top_menu(ui, keys::hint(tr("Фильтр(T)")), |ui| {
+                if ui.add(menu_icons::button("Нарисовать по образцу…")).clicked() {
+                    self.autopaint_ui.open = true;
+                    ui.close_menu();
+                }
+                ui.separator();
                 for (item, key, kind) in [("Тон и насыщенность…", "Ctrl+U", FilterKind::HueSaturation), ("Яркость и контраст…", "", FilterKind::BrightnessContrast), ("Уровни…", "", FilterKind::Levels), ("Кривые…", "", FilterKind::Curves)] {
                     if ui.add(menu_item(item, key)).clicked() {
                         self.open_filter(kind);
@@ -14832,6 +14843,7 @@ impl PaintApp {
             });
             self.show_save_as &= open;
         }
+        self.autopaint_frame(ctx);
         if self.show_about {
             let mut open = true;
             egui::Window::new(tr("О программе")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {

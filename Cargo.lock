@@ -2373,6 +2373,7 @@ dependencies = [
  "paint-brush",
  "paint-core",
  "paint-formats",
+ "paint-painter",
  "paint-plugin",
  "pollster 0.3.0",
  "raw-window-handle",
@@ -2402,8 +2403,10 @@ dependencies = [
 name = "paint-cli"
 version = "1.4.10"
 dependencies = [
+ "paint-brush",
  "paint-core",
  "paint-formats",
+ "paint-painter",
 ]
 
 [[package]]
@@ -2450,6 +2453,14 @@ dependencies = [
  "web-time",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "paint-painter"
+version = "1.4.10"
+dependencies = [
+ "paint-brush",
+ "paint-core",
 ]
 
 [[package]]
