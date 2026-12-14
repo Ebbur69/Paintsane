@@ -5963,7 +5963,14 @@ app.open_canvas_dialog(d == "resolution")
             self.open_viewer(file_viewer::Mode::Save);
             return;
         }
-        if !self.native_dialog(files::Ask::SaveAs, &suggested) {
+        // the browser has no save dialog of its own: the window asks name and format, and the
+        // file goes to the downloads
+        if cfg!(target_arch = "wasm32") {
+            if let Some(n) = suggested.file_name() {
+                self.save_path = std::path::Path::new(paint_core::fs::DOWNLOADS).join(n).display().to_string();
+            }
+        }
+        if cfg!(target_arch = "wasm32") || !self.native_dialog(files::Ask::SaveAs, &suggested) {
             self.show_save_as = true;
         }
     }
@@ -14820,8 +14827,34 @@ impl PaintApp {
         if self.show_save_as {
             let mut open = true;
             egui::Window::new(tr("Сохранить как")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-                ui.label(tr("Путь к файлу .sai2:"));
-                ui.add(egui::TextEdit::singleline(&mut self.save_path).desired_width(460.0));
+                // the format: a layered one (the file keeps its layers) or a flat picture (exported)
+                let now = PathBuf::from(self.save_path.trim()).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                let formats: Vec<(&str, &'static str)> = std::iter::once(("SAI 2 (.sai2, со слоями)", "sai2")).chain(EXPORTS.iter().copied()).collect();
+                let label = formats.iter().find(|(_, e)| *e == now || (now == "jpeg" && *e == "jpg") || (now == "tif" && *e == "tiff")).map_or("SAI 2 (.sai2, со слоями)", |(l, _)| *l);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Формат"));
+                    egui::ComboBox::from_id_salt("save_as_format").selected_text(tr(label)).width(260.0).show_ui(ui, |ui| {
+                        for (l, e) in &formats {
+                            if *e == "png" || *e == "psd" {
+                                ui.separator();
+                            }
+                            if ui.selectable_label(tr(l) == tr(label), tr(l)).clicked() {
+                                self.save_path = PathBuf::from(self.save_path.trim()).with_extension(e).display().to_string();
+                            }
+                        }
+                    });
+                });
+                if cfg!(target_arch = "wasm32") {
+                    // in the browser the file goes to the downloads: only its name matters
+                    ui.label(tr("Имя файла:"));
+                    let mut name = PathBuf::from(self.save_path.trim()).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    if ui.add(egui::TextEdit::singleline(&mut name).desired_width(320.0)).changed() {
+                        self.save_path = std::path::Path::new(paint_core::fs::DOWNLOADS).join(name.trim()).display().to_string();
+                    }
+                } else {
+                    ui.label(tr("Путь к файлу:"));
+                    ui.add(egui::TextEdit::singleline(&mut self.save_path).desired_width(460.0));
+                }
                 if self.had_vectors {
                     ui.colored_label(egui::Color32::from_rgb(170, 60, 20), tr("В открытом файле есть слои контура или фигур: их кривые пока сохраняются\nрастром. Поэтому предложен новый файл — исходный останется нетронутым."));
                 }
@@ -14832,8 +14865,15 @@ impl PaintApp {
                 }
                 ui.horizontal(|ui| {
                     if ui.button(if exists { tr("Заменить") } else { tr("Сохранить") }).clicked() && !self.save_path.trim().is_empty() {
-                        let ext = layered_ext(&path).unwrap_or("sai2");
-                        self.save_to(path.with_extension(ext));
+                        let e = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                        match EXPORTS.iter().find(|(_, x)| *x == e || (e == "jpeg" && *x == "jpg") || (e == "tif" && *x == "tiff")) {
+                            // a flat picture (and PSD, PSB, ORA): written as an export, the canvas keeps its own file
+                            Some((_, x)) if layered_ext(&path).is_none() => self.export_to(path.clone(), x),
+                            _ => {
+                                let ext = layered_ext(&path).unwrap_or("sai2");
+                                self.save_to(path.with_extension(ext));
+                            }
+                        }
                         self.show_save_as = false;
                     }
                     if ui.button(tr("Отмена")).clicked() {

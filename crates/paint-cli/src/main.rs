@@ -200,6 +200,8 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         Some("pencil") => Style::Pencil,
         Some("pixel") => Style::Pixel,
         Some("anime") => Style::Anime,
+        Some("impression") => Style::Impressionism,
+        Some("dots") => Style::Pointillism,
         _ => Style::Oil,
     };
     let detail = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(0.5);
@@ -207,7 +209,24 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let cw = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(rw.min(1400));
     let ch = (cw as f32 * rh as f32 / rw as f32).round() as u32;
     let seed = args.get(7).and_then(|s| s.parse().ok()).unwrap_or(7);
-    let mut painter = Painter::new(&rgba, rw as usize, rh as usize, cw as usize, ch as usize, Options { style, detail, seed });
+    // finer options: PAINT_OPTS="focus=0.7,simplify=0.5,edges=0,brush=1,length=1,jitter=1"
+    let mut opts = Options { style, detail, seed, ..Default::default() };
+    for kv in std::env::var("PAINT_OPTS").unwrap_or_default().split(',') {
+        let Some((k, v)) = kv.split_once('=') else { continue };
+        let v: f32 = v.trim().parse().unwrap_or(1.0);
+        match k.trim() {
+            "focus" => opts.focus = v,
+            "simplify" => opts.simplify = v,
+            "edges" => opts.edges = v != 0.0,
+            "brush" => opts.brush_scale = v,
+            "length" => opts.stroke_length = v,
+            "jitter" => opts.color_jitter = v,
+            "freedom" => opts.freedom = v,
+            "harmony" => opts.harmony = [paint_painter::Harmony::Original, paint_painter::Harmony::Warm, paint_painter::Harmony::Cool, paint_painter::Harmony::Vivid][(v as usize).min(3)],
+            _ => {}
+        }
+    }
+    let mut painter = Painter::new(&rgba, rw as usize, rh as usize, cw as usize, ch as usize, opts);;
     let mut doc = Document::new(cw, ch);
     let started = std::time::Instant::now();
     let mut n = 0;
