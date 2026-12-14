@@ -213,6 +213,16 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let seed = args.get(7).and_then(|s| s.parse().ok()).unwrap_or(7);
     // finer options: PAINT_OPTS="focus=0.7,simplify=0.5,edges=0,brush=1,length=1,jitter=1"
     let mut opts = Options { style, detail, seed, ..Default::default() };
+    // STYLE=path: a second picture whose colours and stroke character are borrowed
+    let style_pic = std::env::var("STYLE").ok().and_then(|p| paint_core::io::load_image(Path::new(&p)).ok());
+    if let Some((sw, sh, srgba)) = &style_pic {
+        let hints = paint_painter::style_hints(srgba, *sw as usize, *sh as usize);
+        eprintln!("style hints: {hints:?}");
+        opts.detail = hints.detail;
+        opts.stroke_length = hints.stroke_length;
+        opts.color_jitter = hints.color_jitter;
+        opts.freedom = hints.freedom;
+    }
     for kv in std::env::var("PAINT_OPTS").unwrap_or_default().split(',') {
         let Some((k, v)) = kv.split_once('=') else { continue };
         let v: f32 = v.trim().parse().unwrap_or(1.0);
@@ -239,6 +249,10 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         c
     } else {
         rgba
+    };
+    let rgba = match &style_pic {
+        Some((sw, sh, srgba)) => paint_painter::borrow_colours(&rgba, rw as usize, rh as usize, srgba, *sw as usize, *sh as usize, 0.85),
+        None => rgba,
     };
     let mut painter = Painter::new(&rgba, rw as usize, rh as usize, cw as usize, ch as usize, opts);
     let mut doc = Document::new(cw, ch);

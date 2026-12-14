@@ -1659,3 +1659,6 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, katmanlı)
 Растр: серые тона точками разного размера, как скринтон в манге. = Tram: griler farklı boyutta noktalar olarak, mangadaki gibi.
 Обдумывать каждый мазок = Her darbeyi düşün
 Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Her darbe birkaç biçimde denenir (kısa, döndürülmüş, başka renk) ve örneğe en yakını kalır. Daha doğru ve genelde daha hızlı.
+Стиль с картинки = Resimden stil
+Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = Renkleri ve darbeleri ödünç alınan ikinci resim: paleti örneğe aktarılır, darbe uzunluğu, ayrıntı ve renk çeşitliliği ona göre ayarlanır.
+Открыть картинку стиля… = Stil resmini aç…

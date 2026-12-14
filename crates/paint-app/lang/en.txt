@@ -1659,3 +1659,6 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, with layers)
 Растр: серые тона точками разного размера, как скринтон в манге. = Screentone: the greys as dots of different sizes, as in manga.
 Обдумывать каждый мазок = Think through each stroke
 Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Each stroke is tried in a few variants (shorter, turned, another colour) and the one nearest the reference is kept. More accurate, and usually faster.
+Стиль с картинки = Style from picture
+Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = A second picture whose colours and strokes are borrowed: its palette is moved onto the reference, and stroke length, detail and colour variation are set from it.
+Открыть картинку стиля… = Open style picture…

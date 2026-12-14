@@ -1659,3 +1659,6 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, med lager)
 Растр: серые тона точками разного размера, как скринтон в манге. = Raster: gråtonerna som prickar i olika storlek, som i manga.
 Обдумывать каждый мазок = Planera varje drag
 Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Varje drag provas i några varianter (kortare, vridet, annan färg) och den som ligger närmast förlagan behålls. Noggrannare och oftast snabbare.
+Стиль с картинки = Stil från bild
+Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = En andra bild vars färger och drag lånas: dess palett förs över på förlagan, och draglängd, detaljer och färgvariation ställs in efter den.
+Открыть картинку стиля… = Öppna stilbild…

@@ -176,6 +176,8 @@ enum Stage {
     Detail,
     /// Manga: screentone dots for the greys.
     Tones,
+    /// Watercolour: pigment settling in the paper's hollows.
+    Granulate,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -560,6 +562,7 @@ impl Painter {
                     p.push(Stage::Soften);
                 }
                 if opts.style == Style::Watercolor {
+                    p.push(Stage::Granulate);
                     // the dark rims where each wash dried (Curtis et al. 1997)
                     p.push(Stage::Lines);
                 } else if opts.edges && opts.style != Style::Pointillism {
@@ -602,6 +605,7 @@ impl Painter {
                 Stage::Soften => Step::Soften,
                 Stage::Detail => Step::Refine,
                 Stage::Tones => Step::Tones,
+                Stage::Granulate => Step::Refine,
             })
             .collect()
     }
@@ -641,6 +645,7 @@ impl Painter {
             Stage::Flat(k) => self.flat_pass(k, &canvas),
             Stage::Lines => self.lines(),
             Stage::Soften => self.soften(&canvas),
+            Stage::Granulate => self.granulate(&canvas),
             Stage::Detail => self.detail_pass(&canvas),
             Stage::Tones => self.tones(),
         };
@@ -650,6 +655,32 @@ impl Painter {
 
     /// Soften: a smudging brush drawn along the forms where the eye does not go, so edges
     /// there are lost in the paint and the centre of interest keeps its hard ones.
+    /// Watercolour granulation: over every wash, a thin glaze of its own colour, deepened, that
+    /// the paper's texture lets only into its hollows (the brush's grain, `Pass::stroke`).
+    fn granulate(&mut self, canvas: &Img) -> Pass {
+        let (w, h) = (canvas.w as f32, canvas.h as f32);
+        let r = (w.max(h) / 45.0).max(4.0);
+        let mut strokes = Vec::new();
+        let mut y = r * 0.5;
+        while y < h {
+            let mut x = r * 0.5;
+            while x < w {
+                let (jx, jy) = ((x + self.rng.s() * r * 0.4).clamp(0.0, w - 1.0), (y + self.rng.s() * r * 0.4).clamp(0.0, h - 1.0));
+                let c = canvas.at(jx, jy);
+                // bare paper has no pigment to settle
+                if luma(c) < 0.9 {
+                    let c = [c[0] * 0.8, c[1] * 0.78, c[2] * 0.84];
+                    let a = self.slant + self.rng.s() * 0.3;
+                    let pts = [(jx, jy), (jx + a.cos() * r * 1.2, jy + a.sin() * r * 1.2)];
+                    strokes.push(PlannedStroke { points: pressure_along(&pts, r), rgb: to_rgb(c) });
+                }
+                x += r * 1.3;
+            }
+            y += r * 1.3;
+        }
+        Pass { blend: 1.0, step: Step::Refine, kind: ToolKind::Pencil, size: r * 2.4, density: 0.45, strokes }
+    }
+
     fn soften(&mut self, canvas: &Img) -> Pass {
         let r = self.radii.get(1).or(self.radii.first()).copied().unwrap_or(8.0);
         let seen = self.reference.blur((r * 0.5).round() as usize);
@@ -1471,11 +1502,22 @@ impl Pass {
                 tip: Some(paint_core::Tip { stamp: std::sync::Arc::new(square), angle: 0.0, ratio: 1.0, follow: false, more: Vec::new(), random: false }),
             }));
         }
+        if style == Style::Watercolor && self.kind == ToolKind::Pencil && self.step == Step::Refine && self.size >= 8.0 {
+            // granulation: pigment only in the hollows (the texture turned over)
+            st.set_grain(Some(paint_core::stroke::Grain {
+                blot: None,
+                texture: Some((cold_press(), 1.0, 100)),
+                paper: true,
+                by_min_density: false,
+                bristle: None,
+                tip: None,
+            }));
+        }
         if style == Style::Watercolor && self.kind == ToolKind::Water {
             // the paper's tooth: pigment settles in its hollows (granulation)
             st.set_grain(Some(paint_core::stroke::Grain {
                 blot: None,
-                texture: Some((cold_press(), 0.9, 100)),
+                texture: Some((cold_press(), 0.8, 100)),
                 paper: false,
                 by_min_density: false,
                 bristle: None,
@@ -2056,7 +2098,8 @@ fn cold_press() -> std::sync::Arc<paint_core::paper::PaperTexture> {
                     }
                 }
             }
-            let gray = v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect();
+            // mostly the paper's top (white: paint stays), its hollows darker (less paint takes)
+            let gray = v.iter().map(|x| ((0.78 + (x - 0.5) * 1.9).clamp(0.0, 1.0) * 255.0) as u8).collect();
             std::sync::Arc::new(paint_core::paper::PaperTexture { width: N, height: N, gray })
         })
         .clone()
@@ -2241,4 +2284,114 @@ mod tests {
         }
         assert_eq!(n, p.passes());
     }
+}
+
+/// The look of a style picture, read as a painter would: how much fine drawing it has, how far
+/// its strokes run one way, how broken its colour is. Settings to start from, not rules.
+#[derive(Clone, Copy, Debug)]
+pub struct StyleHints {
+    pub detail: f32,
+    pub stroke_length: f32,
+    pub color_jitter: f32,
+    pub freedom: f32,
+}
+
+/// Reads `StyleHints` from a picture (RGBA, `w`×`h`), at about 256 px across.
+pub fn style_hints(rgba: &[u8], w: usize, h: usize) -> StyleHints {
+    let img = Img::fit(rgba, w, h, 256.min(w).max(1), (256 * h / w.max(1)).min(h).max(1));
+    let (w, h) = (img.w, img.h);
+    let grad = img.gradient();
+    // the structure tensor, smoothed: how much the strokes nearby run the same way (coherence)
+    let mut t = Img { w, h, px: grad.iter().map(|g| [g[0] * g[0], g[0] * g[1], g[1] * g[1]]).collect() };
+    t = t.blur(3);
+    let (mut m_sum, mut c_sum, mut wsum) = (0.0f32, 0.0f32, 0.0f32);
+    for (g, j) in grad.iter().zip(&t.px) {
+        let m = g[0].hypot(g[1]);
+        m_sum += m;
+        let (a, b, c) = (j[0], j[1], j[2]);
+        let tr = a + c;
+        if tr > 1e-6 {
+            let d = ((a - c).powi(2) + 4.0 * b * b).sqrt();
+            c_sum += d / tr * m;
+            wsum += m;
+        }
+    }
+    let n = (w * h).max(1) as f32;
+    let mean_grad = m_sum / n;
+    let coherence = if wsum > 0.0 { c_sum / wsum } else { 0.5 };
+    // broken colour: how far each pixel's colour strays from its neighbours' mean
+    let soft = img.blur(1);
+    let noise = img.px.iter().zip(&soft.px).map(|(a, b)| dist(*a, *b)).sum::<f32>() / n;
+    StyleHints {
+        // (calibrated on photographs, flat art and paintings: mean gradient 0.015–0.03,
+        // coherence 0.65–0.9)
+        detail: ((mean_grad - 0.012) / 0.025).clamp(0.2, 1.0),
+        stroke_length: (0.7 + (coherence - 0.65) / 0.25 * 0.9).clamp(0.6, 1.7),
+        color_jitter: (noise / 0.025).clamp(0.5, 1.6),
+        freedom: ((0.85 - coherence) * 2.0).clamp(0.0, 0.5),
+    }
+}
+
+/// The reference recoloured with a style picture's colours, after Pitié, Kokaram & Dahyot's
+/// iterative distribution transfer (2005, the sliced optimal transport of colour): the colours
+/// are seen along a few random directions in turn, and along each one the reference's spread
+/// is matched to the style's, quantile for quantile, until the whole colour distribution is
+/// the style's. `strength` blends back toward the original. RGBA in, RGBA out.
+pub fn borrow_colours(reference: &[u8], rw: usize, rh: usize, style: &[u8], sw: usize, sh: usize, strength: f32) -> Vec<u8> {
+    let small = |rgba: &[u8], w: usize, h: usize| Img::fit(rgba, w, h, 240.min(w).max(1), (240 * h / w.max(1)).min(h).max(1)).px;
+    let mut src = small(reference, rw, rh);
+    let dst = small(style, sw, sh);
+    if src.is_empty() || dst.is_empty() {
+        return reference.to_vec();
+    }
+    let mut all: Vec<[f32; 3]> = reference.chunks(4).take(rw * rh).map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]).collect();
+    let original = all.clone();
+    let mut rng = Rng(0xC0105_7AA5);
+    const Q: usize = 64;
+    let quantiles = |mut v: Vec<f32>| {
+        v.sort_by(f32::total_cmp);
+        (0..=Q).map(|i| v[(i * (v.len() - 1)) / Q]).collect::<Vec<f32>>()
+    };
+    for _ in 0..12 {
+        // a random orthonormal frame (Gram–Schmidt)
+        let mut axes: Vec<[f32; 3]> = Vec::new();
+        while axes.len() < 3 {
+            let mut v = [rng.s(), rng.s(), rng.s()];
+            for a in &axes {
+                let d = v[0] * a[0] + v[1] * a[1] + v[2] * a[2];
+                v = [v[0] - d * a[0], v[1] - d * a[1], v[2] - d * a[2]];
+            }
+            let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if n > 0.1 {
+                axes.push(v.map(|x| x / n));
+            }
+        }
+        for a in &axes {
+            let proj = |c: &[f32; 3]| c[0] * a[0] + c[1] * a[1] + c[2] * a[2];
+            let qs = quantiles(src.iter().map(proj).collect());
+            let qd = quantiles(dst.iter().map(proj).collect());
+            // the move along this axis for a projection t: from its place among the reference's
+            // quantiles to the same place among the style's (piecewise linear)
+            let shift = |t: f32| -> f32 {
+                let i = qs.partition_point(|&q| q < t).clamp(1, Q);
+                let (a0, a1) = (qs[i - 1], qs[i]);
+                let f = if a1 > a0 { ((t - a0) / (a1 - a0)).clamp(0.0, 1.0) } else { 0.5 };
+                qd[i - 1] + (qd[i] - qd[i - 1]) * f - t
+            };
+            for c in src.iter_mut().chain(all.iter_mut()) {
+                let d = shift(proj(c));
+                for j in 0..3 {
+                    c[j] += d * a[j];
+                }
+            }
+        }
+    }
+    let s = strength.clamp(0.0, 1.0);
+    let mut out = reference.to_vec();
+    for ((o, c), c0) in out.chunks_mut(4).zip(&all).zip(&original) {
+        for j in 0..3 {
+            o[j] = ((c0[j] + (c[j] - c0[j]) * s).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+    }
+    out
 }

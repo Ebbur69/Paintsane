@@ -1659,3 +1659,6 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, z warstwami)
 Растр: серые тона точками разного размера, как скринтон в манге. = Raster: szarości jako kropki różnej wielkości, jak w mandze.
 Обдумывать каждый мазок = Przemyśl każde pociągnięcie
 Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Każde pociągnięcie próbowane jest w kilku wariantach (krótsze, obrócone, inny kolor) i zostaje najbliższe wzorowi. Dokładniej i zwykle szybciej.
+Стиль с картинки = Styl z obrazu
+Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = Drugi obraz, z którego bierze się kolory i pociągnięcia: jego paleta przechodzi na wzór, a długość pociągnięć, szczegóły i rozrzut koloru są dobierane według niego.
+Открыть картинку стиля… = Otwórz obraz stylu…

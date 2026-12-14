@@ -28,6 +28,13 @@ pub(crate) struct Dialog {
     known_refs: usize,
     /// A tracing image was there already.
     trace_seen: bool,
+    /// A second picture (a reference image's id) whose colours and stroke character are
+    /// borrowed.
+    style_pic: Option<u64>,
+    /// How much of the style picture's colours (0: none, 1: all).
+    style_strength: f32,
+    /// The next reference opened is the style picture, not the one to paint.
+    picking_style: bool,
     opts: Options,
     /// Milliseconds of painting a frame: how fast it is watched.
     speed: u32,
@@ -142,7 +149,7 @@ fn default_opts() -> Options {
 
 impl Default for Dialog {
     fn default() -> Self {
-        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None }
+        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, style_pic: None, style_strength: 0.85, picking_style: false, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None }
     }
 }
 
@@ -368,7 +375,19 @@ impl PaintApp {
         let mut start = false;
         let mut stop = false;
         let mut pick = false;
-        egui::Window::new(tr("Нарисовать по образцу")).open(&mut open).collapsible(false).resizable(false).default_width(320.0).show(ctx, |ui| {
+        let mut style_chosen = false;
+        egui::Window::new(tr("Нарисовать по образцу"))
+            .id(egui::Id::new("autopaint_dialog"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(320.0)
+            // near the top, and never taller than the screen: a long dialog scrolls instead of
+            // being pushed up and down as its sections open and close
+            .default_pos(ctx.screen_rect().left_top() + egui::vec2(ctx.screen_rect().width() * 0.5 - 170.0, 60.0))
+            .max_height(ctx.screen_rect().height() - 100.0)
+            .vscroll(true)
+            .show(ctx, |ui| {
             ui.label(tr("Рисует на новом слое кистями программы, как художник: грунт, крупные формы, всё более мелкие кисти, акценты."));
             ui.add_space(6.0);
             let running = self.autopaint.is_some();
@@ -396,6 +415,32 @@ impl PaintApp {
                         });
                         if ui.button(tr("Открыть картинку…")).clicked() {
                             pick = true;
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(tr("Стиль с картинки")).on_hover_text(tr("Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней."));
+                    ui.vertical(|ui| {
+                        let d = &mut self.autopaint_ui;
+                        let before = d.style_pic;
+                        let name = d.style_pic.and_then(|id| self.refs.iter().find(|r| r.id == id)).map_or_else(|| tr("Нет").to_string(), |r| r.name.clone());
+                        egui::ComboBox::from_id_salt("autopaint_style_pic").selected_text(name).width(200.0).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut d.style_pic, None, tr("Нет"));
+                            for r in &self.refs {
+                                ui.selectable_value(&mut d.style_pic, Some(r.id), &r.name);
+                            }
+                        });
+                        if ui.button(tr("Открыть картинку стиля…")).clicked() {
+                            d.picking_style = true;
+                            pick = true;
+                        }
+                        if d.style_pic.is_some() {
+                            ui.horizontal(|ui| {
+                                ui.label(tr("Цвета"));
+                                ui.add(egui::Slider::new(&mut d.style_strength, 0.0..=1.0).fixed_decimals(2));
+                            });
+                        }
+                        if d.style_pic != before {
+                            style_chosen = true;
                         }
                     });
                     ui.end_row();
@@ -500,10 +545,28 @@ impl PaintApp {
                 self.status = String::from(tr("Перетащите картинку в окно с Ctrl"));
             }
         }
-        // a reference just opened becomes the picture to paint; with only a tracing image, that
+        // a reference just opened becomes the picture to paint (or the style picture, when that
+        // was asked for); with only a tracing image, that
         if self.refs.len() > self.autopaint_ui.known_refs {
             if let Some(r) = self.refs.last() {
-                self.autopaint_ui.source = Source::Ref(r.id);
+                if self.autopaint_ui.picking_style {
+                    self.autopaint_ui.style_pic = Some(r.id);
+                    style_chosen = true;
+                } else {
+                    self.autopaint_ui.source = Source::Ref(r.id);
+                }
+            }
+            self.autopaint_ui.picking_style = false;
+        }
+        if style_chosen {
+            // the style picture's stroke character, as settings to start from
+            if let Some(r) = self.autopaint_ui.style_pic.and_then(|id| self.refs.iter().find(|r| r.id == id)) {
+                let h = paint_painter::style_hints(&r.rgba, r.size[0], r.size[1]);
+                let o = &mut self.autopaint_ui.opts;
+                o.detail = h.detail;
+                o.stroke_length = h.stroke_length;
+                o.color_jitter = h.color_jitter;
+                o.freedom = h.freedom;
             }
         }
         self.autopaint_ui.known_refs = self.refs.len();
@@ -542,6 +605,11 @@ impl PaintApp {
         if rw == 0 || rh == 0 {
             return;
         }
+        // a style picture's colours on the reference
+        let rgba = match self.autopaint_ui.style_pic.and_then(|id| self.refs.iter().find(|r| r.id == id)) {
+            Some(s) if self.autopaint_ui.style_strength > 0.0 => paint_painter::borrow_colours(&rgba, rw, rh, &s.rgba, s.size[0], s.size[1], self.autopaint_ui.style_strength),
+            _ => rgba,
+        };
         let d = &mut self.autopaint_ui;
         let mut opts = d.opts;
         opts.focus_point = d.focus_pick;

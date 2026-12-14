@@ -1659,3 +1659,6 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, dengan lapisan)
 Растр: серые тона точками разного размера, как скринтон в манге. = Raster: abu-abu sebagai titik berbagai ukuran, seperti manga.
 Обдумывать каждый мазок = Pikirkan tiap goresan
 Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Tiap goresan dicoba dalam beberapa varian (lebih pendek, diputar, warna lain) dan yang paling mirip acuan dipakai. Lebih tepat dan biasanya lebih cepat.
+Стиль с картинки = Gaya dari gambar
+Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = Gambar kedua yang warna dan goresannya dipinjam: paletnya dipindah ke acuan, panjang goresan, detail dan variasi warna diatur darinya.
+Открыть картинку стиля… = Buka gambar gaya…

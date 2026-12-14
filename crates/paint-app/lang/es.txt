@@ -1658,3 +1658,6 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, con capas)
 Растр: серые тона точками разного размера, как скринтон в манге. = Trama: los grises como puntos de distinto tamaño, como en el manga.
 Обдумывать каждый мазок = Pensar cada trazo
 Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Cada trazo se prueba en varias variantes (más corto, girado, otro color) y se queda el más cercano al modelo. Más preciso y normalmente más rápido.
+Стиль с картинки = Estilo de imagen
+Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = Una segunda imagen cuyos colores y trazos se toman: su paleta pasa al modelo, y la longitud de trazo, el detalle y la variación de color se ajustan según ella.
+Открыть картинку стиля… = Abrir imagen de estilo…
