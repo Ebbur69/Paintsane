@@ -178,6 +178,9 @@ enum Stage {
     Tones,
     /// Watercolour: pigment settling in the paper's hollows.
     Granulate,
+    /// Oil: the flat block-in blended, along the forms and inside each area, as a painter
+    /// softens the joins of the first colours with a dry brush or a finger.
+    Blend,
     /// Pencil: one layer of hatching (0: the lightest tones, at 45°; each next layer at another
     /// angle, only where it is darker still).
     Hatch(usize),
@@ -230,6 +233,9 @@ pub struct Options {
     /// and the one that brings the painting nearest the picture is kept; a stroke that would
     /// make it worse is left out.
     pub search: bool,
+    /// Paint the picture area by area (sky, then mountain, then water…), big background areas
+    /// first, the centre of interest last, instead of strokes all over at once.
+    pub by_region: bool,
 }
 
 impl Default for Options {
@@ -257,6 +263,7 @@ impl Default for Options {
             palette_paints: Palette::Free,
             focus_point: None,
             search: true,
+            by_region: true,
         }
     }
 }
@@ -463,6 +470,9 @@ pub struct Painter {
     poster_fine: Option<Img>,
     /// How much fine drawing each place has (eyes, hair strands, fingers), 0..1.
     fine: Vec<f32>,
+    /// The picture's areas of one colour (`regions`): each pixel's area, and each area's turn.
+    region: Vec<u32>,
+    region_turn: Vec<f32>,
     /// How much each place matters, 0..1: high at the centre of interest (detail, hard edges),
     /// low away from it (big strokes, lost edges).
     focus: Vec<f32>,
@@ -567,7 +577,13 @@ impl Painter {
                 if ground_tone(&opts, &reference).is_some() {
                     p.push(Stage::Ground);
                 }
-                p.extend((0..radii.len()).map(Stage::Paint));
+                for k in 0..radii.len() {
+                    p.push(Stage::Paint(k));
+                    // after the flat colours of the first two brushes: blend them (oil)
+                    if k == 1 && opts.style == Style::Oil && radii.len() > 2 {
+                        p.push(Stage::Blend);
+                    }
+                }
                 if opts.style != Style::Pointillism {
                     p.push(Stage::Detail);
                 }
@@ -600,7 +616,8 @@ impl Painter {
             None => (None, None),
         };
         let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
-        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, focus, coarse, mixes, rng, slant }
+        let (region, region_turn) = regions(&reference, &focus);
+        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, focus, coarse, mixes, rng, slant }
     }
 
     /// The steps of the painting, pass by pass.
@@ -619,6 +636,7 @@ impl Painter {
                 Stage::Detail => Step::Refine,
                 Stage::Tones => Step::Tones,
                 Stage::Granulate => Step::Refine,
+                Stage::Blend => Step::Soften,
                 Stage::Hatch(0) => Step::BlockIn,
                 Stage::Hatch(_) => Step::Refine,
             })
@@ -661,6 +679,7 @@ impl Painter {
             Stage::Lines => self.lines(),
             Stage::Soften => self.soften(&canvas),
             Stage::Granulate => self.granulate(&canvas),
+            Stage::Blend => self.blend(&canvas),
             Stage::Hatch(k) => self.hatch(k),
             Stage::Detail => self.detail_pass(&canvas),
             Stage::Tones => self.tones(),
@@ -783,6 +802,44 @@ impl Painter {
         }
         let step = if k == 0 { Step::BlockIn } else { Step::Refine };
         Pass { blend: 1.0, step, kind: ToolKind::Pencil, size: gap * 0.5, density: 0.7, strokes }
+    }
+
+    /// Blending the block-in (after the stroke reconstruction work that models paint laid flat,
+    /// then smudged): short drags along the forms, only in smooth places, never across an
+    /// edge or out of the area they start in; the finest drawing and the centre of interest
+    /// keep their crisp paint.
+    fn blend(&mut self, canvas: &Img) -> Pass {
+        let r = self.radii.get(1).copied().unwrap_or(8.0);
+        let seen = self.reference.blur((r * 0.5).round() as usize);
+        let grad = seen.gradient();
+        let (w, h) = (seen.w, seen.h);
+        let mut strokes = Vec::new();
+        let grid = r * 1.3;
+        let mut y = grid * 0.5;
+        while y < h as f32 {
+            let mut x = grid * 0.5;
+            while x < w as f32 {
+                let jx = (x + self.rng.s() * grid * 0.4).clamp(0.0, w as f32 - 1.0);
+                let jy = (y + self.rng.s() * grid * 0.4).clamp(0.0, h as f32 - 1.0);
+                let i = jy as usize * w + jx as usize;
+                let edge = grad[i][0].hypot(grad[i][1]);
+                if self.fine[i] < 0.35 && edge < 0.02 && self.focus_at(jx, jy) < 0.85 {
+                    if let Some(mut s) = self.curved_stroke(jx, jy, r, &seen, &grad, canvas, 0.0) {
+                        // cut where the drag would leave its area
+                        let home = self.region_at(jx, jy).0;
+                        if let Some(cut) = s.points.iter().position(|p| self.region_at(p.x, p.y).0 != home) {
+                            s.points.truncate(cut);
+                        }
+                        if s.points.len() >= 2 {
+                            strokes.push(s);
+                        }
+                    }
+                }
+                x += grid;
+            }
+            y += grid;
+        }
+        Pass { blend: 1.0, step: Step::Soften, kind: ToolKind::Smudge, size: r * 1.8, density: 0.5, strokes }
     }
 
     fn soften(&mut self, canvas: &Img) -> Pass {
@@ -1001,6 +1058,7 @@ impl Painter {
                 (key, s)
             })
             .collect();
+        self.order_by_region(&mut keyed);
         keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
         let strokes = keyed.into_iter().map(|(_, s)| s).collect();
         let (kind, density) = match self.opts.style {
@@ -1243,6 +1301,7 @@ impl Painter {
             gy += grid;
         }
         let mut keyed: Vec<(f32, PlannedStroke)> = strokes.into_iter().map(|s| (self.rng.f(), s)).collect();
+        self.order_by_region(&mut keyed);
         keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
         let kind = if self.opts.style == Style::Oekaki { ToolKind::Binary } else { ToolKind::Pencil };
         Pass { blend: 1.0, step: Step::Flat, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
@@ -1463,6 +1522,26 @@ impl Painter {
             }
         }
         Pass { blend: 1.0, step: Step::Pixels, kind: ToolKind::Pencil, size: cell + 1.0, density: 1.0, strokes }
+    }
+
+    /// The area at a point and its turn (0 first … 1 last).
+    fn region_at(&self, x: f32, y: f32) -> (u32, f32) {
+        let (w, h) = (self.reference.w, self.reference.h);
+        let id = self.region[(y.max(0.0) as usize).min(h - 1) * w + (x.max(0.0) as usize).min(w - 1)];
+        (id, self.region_turn.get(id as usize).copied().unwrap_or(1.0))
+    }
+
+    /// A pass's strokes in the order areas are painted, each area's strokes keeping `key`'s
+    /// order among themselves.
+    fn order_by_region(&self, keyed: &mut [(f32, PlannedStroke)]) {
+        if !self.opts.by_region {
+            return;
+        }
+        for (k, s) in keyed.iter_mut() {
+            let p = s.points[0];
+            // turns step by whole numbers; the stroke's own key (0..~1.4) stays inside its area
+            *k = (self.region_at(p.x, p.y).1 * 24.0).floor() + *k / 1.5;
+        }
     }
 
     fn focus_at(&self, x: f32, y: f32) -> f32 {
@@ -2355,6 +2434,69 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
         out.push(*l);
     }
     out
+}
+
+/// The picture's areas, as a painter sees them: colours found by k-means on the softened
+/// picture, each connected patch of one colour an area. Each area's turn (0..1): big areas
+/// first, and those far from the centre of interest before those near it (background before
+/// subject, after region-by-region painting order as in recent stroke-ordering work).
+fn regions(reference: &Img, focus: &[f32]) -> (Vec<u32>, Vec<f32>) {
+    let (w, h) = (reference.w, reference.h);
+    let soft = reference.blur((w.max(h) / 160).max(1));
+    let centres = kmeans(&soft.px, 8);
+    let label: Vec<u8> = soft
+        .px
+        .iter()
+        .map(|c| centres.iter().enumerate().min_by(|a, b| dist(*c, *a.1).total_cmp(&dist(*c, *b.1))).map_or(0, |(i, _)| i as u8))
+        .collect();
+    let mut id = vec![u32::MAX; w * h];
+    let mut sizes: Vec<usize> = Vec::new();
+    let mut focus_sum: Vec<f32> = Vec::new();
+    let mut stack = Vec::new();
+    for start in 0..w * h {
+        if id[start] != u32::MAX {
+            continue;
+        }
+        let n = sizes.len() as u32;
+        let (mut size, mut f) = (0usize, 0.0f32);
+        id[start] = n;
+        stack.push(start);
+        while let Some(i) = stack.pop() {
+            size += 1;
+            f += focus[i];
+            let (x, y) = (i % w, i / w);
+            let mut visit = |j: usize| {
+                if id[j] == u32::MAX && label[j] == label[i] {
+                    id[j] = n;
+                    stack.push(j);
+                }
+            };
+            if x > 0 {
+                visit(i - 1);
+            }
+            if x + 1 < w {
+                visit(i + 1);
+            }
+            if y > 0 {
+                visit(i - w);
+            }
+            if y + 1 < h {
+                visit(i + w);
+            }
+        }
+        sizes.push(size);
+        focus_sum.push(f / size as f32);
+    }
+    // the order: big and far from the focus first; specks last
+    let mut order: Vec<usize> = (0..sizes.len()).collect();
+    let score = |i: usize| (sizes[i] as f32).sqrt() * (1.3 - focus_sum[i]);
+    order.sort_by(|&a, &b| score(b).total_cmp(&score(a)));
+    let mut turn = vec![1.0f32; sizes.len()];
+    let n = order.len().max(2) as f32 - 1.0;
+    for (rank, &i) in order.iter().enumerate() {
+        turn[i] = rank as f32 / n;
+    }
+    (id, turn)
 }
 
 /// The colour turned `a` radians about the grey axis (its hue rotated, lightness kept).

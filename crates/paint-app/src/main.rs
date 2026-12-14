@@ -1907,6 +1907,9 @@ struct PaintApp {
     recovery_job: Option<crate::bg::Handle<()>>,
     recovery_dirty: bool,
     recovery_found: Option<(PathBuf, String)>,
+    /// Last pointer or key input: in the browser the copy is written only when the hand has
+    /// rested a moment (writing it stops drawing for a moment there).
+    input_at: Instant,
     /// Поворот вида (радианы) и зеркало вида по горизонтали — только показ, рисунок не меняется.
     view_angle: f32,
     view_flip: bool,
@@ -2239,6 +2242,7 @@ impl PaintApp {
             ui_size_drag: None,
             key_capture: None,
             recovery_at: Instant::now(),
+            input_at: Instant::now(),
             recovery_busy: Default::default(),
             recovery_job: None,
             recovery_dirty: false,
@@ -2776,13 +2780,23 @@ app.open_canvas_dialog(d == "resolution")
 
     /// Раз в 3 минуты, если были правки, записать копию холста в фоне (`recovery.sai2`).
     fn autosave(&mut self) {
+        self.autosave_when(false);
+    }
+
+    /// `now`: write the copy at once if anything changed (the browser page is being hidden or
+    /// closed), without waiting for the interval or a resting hand.
+    fn autosave_when(&mut self, now: bool) {
         use std::sync::atomic::Ordering;
         if self.dirty {
             self.recovery_dirty = true;
         }
         // PAINT_AUTOSAVE_SECS — другой промежуток (для проверок)
         let every = std::env::var("PAINT_AUTOSAVE_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(self.opts.recovery_min.max(1) as u64 * 60);
-        if !self.recovery_dirty || self.recovery_at.elapsed() < Duration::from_secs(every) {
+        if !self.recovery_dirty || (!now && self.recovery_at.elapsed() < Duration::from_secs(every)) {
+            return;
+        }
+        // browser: one thread, so not while the hand is moving
+        if cfg!(target_arch = "wasm32") && !now && self.input_at.elapsed() < Duration::from_secs(3) {
             return;
         }
         if self.live.is_some() || self.transform.is_some() || self.filter.is_some() || self.move_drag.is_some() {
@@ -12213,6 +12227,7 @@ app.open_canvas_dialog(d == "resolution")
             None => tr("[ Нет ]"),
             Some(Effect::Fringe { .. }) => tr("Кайма"),
             Some(Effect::Binary { .. }) => tr("Двухцветный"),
+            Some(Effect::Impasto { .. }) => tr("Импасто"),
         };
         sai_ui::row(ui, tr("   Эффект"), lw + 10.0, enabled, |ui| {
             egui::ComboBox::from_id_salt("effect").selected_text(current).width(100.0).show_ui(ui, |ui| {
@@ -12220,6 +12235,7 @@ app.open_canvas_dialog(d == "resolution")
                     (tr("[ Нет ]"), None),
                     (tr("Кайма"), Some(Effect::Fringe { kind: *b"watr", width: 2, strength: 100 })),
                     (tr("Двухцветный"), Some(Effect::Binary { threshold: 50, rest: 0 })),
+                    (tr("Импасто"), Some(Effect::Impasto { depth: 50, light: 135 })),
                 ];
                 for (name, e) in choices {
                     if ui.selectable_label(current == name, name).clicked() && current != name {
@@ -12245,6 +12261,10 @@ app.open_canvas_dialog(d == "resolution")
                 bar(ui, tr("   Сила"), strength, 0, 100);
             }
             Some(Effect::Binary { threshold, .. }) => bar(ui, tr("   Порог"), threshold, 0, 100),
+            Some(Effect::Impasto { depth, light }) => {
+                bar(ui, tr("   Толщина"), depth, 0, 100);
+                bar(ui, tr("   Свет, °"), light, 0, 359);
+            }
             None => {}
         }
         changed
@@ -15924,11 +15944,8 @@ fn first_raster(layers: &[Layer]) -> Option<Vec<usize>> {
 
 /// Файлы восстановления: копия холста и путь исходного файла.
 fn recovery_files() -> Option<(PathBuf, PathBuf)> {
-    // browser: saving the whole picture every few minutes would freeze drawing (one thread),
-    // and browser storage is too small for it
-    if cfg!(target_arch = "wasm32") {
-        return None;
-    }
+    // browser: the settings folder is kept in IndexedDB (web.rs), roomy enough for a copy;
+    // it is written only when the hand rests or the page is hidden (`autosave_when`)
     settings::dir().map(|d| (d.join("recovery.sai2"), d.join("recovery.txt")))
 }
 
@@ -15944,6 +15961,16 @@ impl eframe::App for PaintApp {
     #[cfg(target_arch = "wasm32")]
     fn save(&mut self, _storage: &mut dyn eframe::Storage) {
         self.save_settings();
+        // the page is being hidden (another app, the tab closed): keep the picture now, the
+        // page may never come back
+        let hidden = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| js_sys::Reflect::get(&d, &"hidden".into()).ok())
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if hidden {
+            self.autosave_when(true);
+        }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -16090,6 +16117,9 @@ impl eframe::App for PaintApp {
         self.ctx = Some(ctx.clone());
         self.poll_file_dialog();
         self.check_exit(ctx);
+        if ctx.input(|i| i.pointer.any_down() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Touch { .. } | egui::Event::PointerButton { .. }))) {
+            self.input_at = Instant::now();
+        }
         self.autosave();
         self.check_studio(ctx);
         self.recording_tick(ctx);

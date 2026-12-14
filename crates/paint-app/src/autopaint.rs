@@ -35,6 +35,8 @@ pub(crate) struct Dialog {
     style_strength: f32,
     /// The next reference opened is the style picture, not the one to paint.
     picking_style: bool,
+    /// Oil and impressionism: the paint layers in relief (the Impasto layer effect).
+    impasto: bool,
     opts: Options,
     /// Milliseconds of painting a frame: how fast it is watched.
     speed: u32,
@@ -149,7 +151,7 @@ fn default_opts() -> Options {
 
 impl Default for Dialog {
     fn default() -> Self {
-        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, style_pic: None, style_strength: 0.85, picking_style: false, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None }
+        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, style_pic: None, style_strength: 0.85, picking_style: false, impasto: true, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None }
     }
 }
 
@@ -253,6 +255,12 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             ui.label(tr("Упрощение"))
                 .on_hover_text(tr("Тона собраны в несколько ступеней, цвета — ближе к небольшой палитре, как при прищуре."));
             ui.add(egui::Slider::new(&mut o.simplify, 0.0..=1.0).fixed_decimals(2));
+            ui.end_row();
+        }
+        if matches!(o.style, Style::Oil | Style::Impressionism) {
+            ui.label("");
+            ui.checkbox(&mut d.impasto, tr("Импасто"))
+                .on_hover_text(tr("Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом."));
             ui.end_row();
         }
         if painterly && o.style != Style::Pointillism {
@@ -615,6 +623,7 @@ impl PaintApp {
         opts.focus_point = d.focus_pick;
         // each painting a new variant
         d.opts.seed = d.opts.seed.wrapping_add(1);
+        let painter_style = opts.style;
         let painter = Painter::new(&rgba, rw, rh, w, h, opts);
         // the steps' layers, in order from below; steps that share a layer share it
         let mut kinds: Vec<Sheet> = Vec::new();
@@ -656,6 +665,19 @@ impl PaintApp {
                 sheets.push((Sheet::Paint, l.uid));
             }
             self.selected = path;
+        }
+        // thick paint in relief on the paint layers
+        if self.autopaint_ui.impasto && matches!(painter_style, Style::Oil | Style::Impressionism) {
+            for (k, uid) in &sheets {
+                if matches!(k, Sheet::Under | Sheet::Paint | Sheet::Accents) {
+                    let mut p = Vec::new();
+                    if find_uid(&self.doc.layers, *uid, &mut p) {
+                        if let Some(l) = self.doc.layer_mut(&p) {
+                            l.effect = Some(paint_core::effects::Effect::Impasto { depth: 45, light: 135 });
+                        }
+                    }
+                }
+            }
         }
         self.after_structure(Vec::new());
         self.thumbs.clear();

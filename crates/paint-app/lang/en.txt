@@ -1662,3 +1662,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, with layers)
 Стиль с картинки = Style from picture
 Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = A second picture whose colours and strokes are borrowed: its palette is moved onto the reference, and stroke length, detail and colour variation are set from it.
 Открыть картинку стиля… = Open style picture…
+Импасто = Impasto
+   Толщина =    Thickness
+   Свет, ° =    Light, °
+Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Thick paint in relief: strokes cast shadows and shine like oil. A layer effect you can change later.

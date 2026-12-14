@@ -1662,3 +1662,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, katmanlı)
 Стиль с картинки = Resimden stil
 Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = Renkleri ve darbeleri ödünç alınan ikinci resim: paleti örneğe aktarılır, darbe uzunluğu, ayrıntı ve renk çeşitliliği ona göre ayarlanır.
 Открыть картинку стиля… = Stil resmini aç…
+Импасто = Empaste
+   Толщина =    Kalınlık
+   Свет, ° =    Işık, °
+Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Kalın boya kabartması: darbeler gölge düşürür ve yağlı boya gibi parlar. Katman efekti, sonra değiştirilebilir.

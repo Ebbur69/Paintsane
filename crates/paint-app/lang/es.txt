@@ -1661,3 +1661,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, con capas)
 Стиль с картинки = Estilo de imagen
 Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = Una segunda imagen cuyos colores y trazos se toman: su paleta pasa al modelo, y la longitud de trazo, el detalle y la variación de color se ajustan según ella.
 Открыть картинку стиля… = Abrir imagen de estilo…
+Импасто = Impasto
+   Толщина =    Grosor
+   Свет, ° =    Luz, °
+Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Pintura gruesa en relieve: los trazos dan sombra y brillan como el óleo. Efecto de capa, se puede cambiar después.

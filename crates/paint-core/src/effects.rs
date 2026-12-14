@@ -12,6 +12,10 @@ pub enum Effect {
     Fringe { kind: [u8; 4], width: u16, strength: u16 },
     /// Двухцветный: порог 0–100; `rest` — второе число блока, как в файле.
     Binary { threshold: u16, rest: u32 },
+    /// Impasto (Paintsane's own, not SAI's): thick paint in relief, lit from one side — the
+    /// height comes from how much paint covers a point and from its brush texture; `depth`
+    /// 0–100, `light` the direction the light comes from, degrees (0 right, 90 top).
+    Impasto { depth: u16, light: u16 },
 }
 
 impl Effect {
@@ -30,6 +34,11 @@ impl Effect {
                 b.extend(rest.to_le_bytes());
                 (*b"ceff", b)
             }
+            Effect::Impasto { depth, light } => {
+                let mut b = depth.to_le_bytes().to_vec();
+                b.extend(light.to_le_bytes());
+                (*b"impa", b)
+            }
         }
     }
 
@@ -45,6 +54,7 @@ impl Effect {
                 }
                 Some(Effect::Fringe { kind, width: u16_at(4)?.clamp(1, 15), strength: u16_at(6)?.min(100) })
             }
+            b"impa" => Some(Effect::Impasto { depth: u16_at(0)?.min(100), light: u16_at(2)? % 360 }),
             b"ceff" if b.get(0..4)? == b"cbin" => {
                 Some(Effect::Binary { threshold: u32_at(4)?.min(100) as u16, rest: u32_at(8).unwrap_or(0) })
             }
@@ -165,10 +175,82 @@ pub fn apply(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), fx
                 *px = fringe_px(p, e, w, s2 / 2, fx).map(|v| v as f32 / 16384.0);
             }
         }
+        Effect::Impasto { depth, light } => impasto(layer, key, buf, size, *depth, *light),
         Effect::Binary { threshold, .. } => {
             let t = *threshold.min(&100) as i32 * 0x4000 / 100;
             for px in buf.iter_mut() {
                 *px = px.map(|v| if q(v) > t { 1.0 } else { 0.0 });
+            }
+        }
+    }
+}
+
+/// Impasto on one tile: a height from the paint (its cover, and a little of its lightness, so
+/// the brush's own texture and the edges of strokes stand up), smoothed, its slope lighting
+/// the paint (Lambert, from `light_deg`, 45° up) with a soft gloss on the lit ridges.
+fn impasto(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), depth: u16, light_deg: u16) {
+    if depth == 0 {
+        return;
+    }
+    const B: i32 = 2;
+    let n = TILE + 2 * B;
+    let (x0, y0) = (key.0 * TILE - B, key.1 * TILE - B);
+    let clamp = |v: i32, m: i32| v.clamp(0, (m - 1).max(0));
+    // height around the tile, with a border of two for the smoothing and the slope
+    let mut hgt = vec![0.0f32; (n * n) as usize];
+    let mut any = false;
+    for y in 0..n {
+        for x in 0..n {
+            let p = layer.pixels.get(clamp(x0 + x, size.0), clamp(y0 + y, size.1));
+            let a = p[3] as f32 / 32768.0;
+            if a > 0.0 {
+                any = true;
+                let l = (p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11) / 32768.0 / a.max(1e-3);
+                hgt[(y * n + x) as usize] = a * (0.45 + 0.55 * l);
+            }
+        }
+    }
+    if !any {
+        return;
+    }
+    // a 3×3 mean: the slope of single pixels would only be noise
+    let mut soft = vec![0.0f32; (n * n) as usize];
+    for y in 1..n - 1 {
+        for x in 1..n - 1 {
+            let mut s = 0.0;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    s += hgt[((y + dy) * n + x + dx) as usize];
+                }
+            }
+            soft[(y * n + x) as usize] = s / 9.0;
+        }
+    }
+    let k = depth.min(100) as f32 / 100.0 * 14.0;
+    let a = (light_deg as f32).to_radians();
+    let (lx, ly, lz) = (a.cos() * std::f32::consts::FRAC_1_SQRT_2, -a.sin() * std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
+    for ty in 0..TILE {
+        for tx in 0..TILE {
+            let i = (ty * TILE + tx) as usize;
+            let px = &mut buf[i];
+            if px[3] <= 0.0 {
+                continue;
+            }
+            let (x, y) = (tx + B, ty + B);
+            let at = |dx: i32, dy: i32| soft[((y + dy) * n + x + dx) as usize];
+            let gx = (at(1, 0) - at(-1, 0)) * 0.5 * k;
+            let gy = (at(0, 1) - at(0, -1)) * 0.5 * k;
+            let len = (gx * gx + gy * gy + 1.0).sqrt();
+            let (nx, ny, nz) = (-gx / len, -gy / len, 1.0 / len);
+            let lambert = (nx * lx + ny * ly + nz * lz).max(0.0);
+            // lit as a flat surface is: 1; facing the light more, brighter; away, darker
+            let shade = lambert / lz;
+            // gloss: the light's reflection toward the viewer (0,0,1)
+            let r = 2.0 * lambert * nz - lz;
+            let gloss = r.max(0.0).powi(24) * 0.3 * (k / 7.0).min(1.0);
+            let al = px[3];
+            for c in 0..3 {
+                px[c] = (px[c] * shade + gloss * al).clamp(0.0, al);
             }
         }
     }

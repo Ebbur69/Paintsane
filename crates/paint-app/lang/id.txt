@@ -1662,3 +1662,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, dengan lapisan)
 Стиль с картинки = Gaya dari gambar
 Вторая картинка, чьи цвета и мазки перенимаются: её палитра переносится на образец, а длина мазков, детали и разброс цвета подбираются по ней. = Gambar kedua yang warna dan goresannya dipinjam: paletnya dipindah ke acuan, panjang goresan, detail dan variasi warna diatur darinya.
 Открыть картинку стиля… = Buka gambar gaya…
+Импасто = Impasto
+   Толщина =    Ketebalan
+   Свет, ° =    Cahaya, °
+Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Cat tebal bertekstur: goresan berbayang dan berkilau seperti minyak. Efek layer, bisa diubah nanti.

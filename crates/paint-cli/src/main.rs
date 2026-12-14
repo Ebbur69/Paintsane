@@ -235,6 +235,7 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "jitter" => opts.color_jitter = v,
             "freedom" => opts.freedom = v,
             "search" => opts.search = v > 0.5,
+            "regions" => opts.by_region = v > 0.5,
             "palette" => opts.palette_paints = paint_painter::Palette::ALL[(v as usize).min(4)],
             "harmony" => opts.harmony = [paint_painter::Harmony::Original, paint_painter::Harmony::Warm, paint_painter::Harmony::Cool, paint_painter::Harmony::Vivid][(v as usize).min(3)],
             _ => {}
@@ -256,12 +257,24 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     };
     let mut painter = Painter::new(&rgba, rw as usize, rh as usize, cw as usize, ch as usize, opts);
     let mut doc = Document::new(cw, ch);
+    // IMPASTO=depth: the painting's layer in relief, lit from the upper left
+    if let Some(d) = std::env::var("IMPASTO").ok().and_then(|v| v.parse::<u16>().ok()) {
+        if let Some(l) = doc.layers.first_mut() {
+            l.effect = Some(paint_core::effects::Effect::Impasto { depth: d.min(100), light: 135 });
+        }
+    }
     let started = std::time::Instant::now();
     let mut n = 0;
     loop {
         let canvas = doc.flatten();
         let Some(pass) = painter.next_pass(&canvas) else { break };
-        for s in &pass.strokes {
+        // HALF=1: also save each pass half done (to see the order strokes come in)
+        let half = std::env::var("HALF").is_ok_and(|v| v == "1");
+        for (i, s) in pass.strokes.iter().enumerate() {
+            if half && i == pass.strokes.len() / 2 {
+                let stem = out.trim_end_matches(".png");
+                io::save_png(Path::new(&format!("{stem}-pass{}-half.png", n + 1)), cw, ch, &doc.flatten())?;
+            }
             let mut st = pass.stroke(style);
             for p in &s.points {
                 st.add_point(*p);
