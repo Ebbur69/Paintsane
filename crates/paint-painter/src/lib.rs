@@ -554,7 +554,10 @@ impl Painter {
                 if opts.soften && opts.style != Style::Pencil {
                     p.push(Stage::Soften);
                 }
-                if opts.edges && opts.style != Style::Pointillism {
+                if opts.style == Style::Watercolor {
+                    // the dark rims where each wash dried (Curtis et al. 1997)
+                    p.push(Stage::Lines);
+                } else if opts.edges && opts.style != Style::Pointillism {
                     p.push(Stage::Accents);
                 }
                 p
@@ -571,6 +574,8 @@ impl Painter {
             posterize(&reference, detail, colours, opts.style == Style::Anime)
         }) {
             Some((a, b)) => (Some(a), Some(b)),
+            // watercolour: the washes' shapes, for the rims they leave
+            None if opts.style == Style::Watercolor => (Some(posterize(&reference, detail, 0, false).0), None),
             None => (None, None),
         };
         let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
@@ -1012,6 +1017,7 @@ impl Painter {
         // a border pixel: its right or lower neighbour has another tone, and the picture has a
         // real edge there (not a smooth shading that the few tones cut into bands)
         let reference = self.reference.clone();
+        let ridges = self.opts.style != Style::Watercolor;
         // the edge's strength in colour, not only in lightness: red against a grey of the same
         // lightness is still an edge
         let soft = reference.blur(1);
@@ -1029,7 +1035,7 @@ impl Painter {
             for x in 0..w {
                 let c = poster.px[y * w + x];
                 let g = grad[y * w + x];
-                if g[0].hypot(g[1]) < 0.07 {
+                if g[0].hypot(g[1]) < if ridges { 0.07 } else { 0.02 } {
                     continue;
                 }
                 for (nx, ny) in [(x + 1, y), (x, y + 1)] {
@@ -1043,14 +1049,15 @@ impl Painter {
                 }
             }
         }
-        // the picture's own drawn lines: thin dark ridges, darker than around them
+        // the picture's own drawn lines: thin dark ridges, darker than around them (not for
+        // watercolour, whose rims are only where washes meet)
         let lum: Vec<f32> = reference.px.iter().map(|p| luma(*p)).collect();
         let around: Vec<f32> = reference.blur(3).px.iter().map(|p| luma(*p)).collect();
         for y in 1..h.saturating_sub(1) {
             for x in 1..w.saturating_sub(1) {
                 let i = y * w + x;
                 let l = lum[i];
-                if l > around[i] - 0.09 {
+                if !ridges || l > around[i] - 0.09 {
                     continue;
                 }
                 // the middle of the line, across it
@@ -1108,7 +1115,10 @@ impl Painter {
             let i = start;
             let (a, b) = (poster.px[i], other[i]);
             let base = if luma(a) < luma(b) { a } else { b };
-            let ink = if matches!(self.opts.style, Style::Oekaki | Style::Manga) {
+            let ink = if self.opts.style == Style::Watercolor {
+                // the wash's own colour, deepened: pigment gathered at its drying edge
+                [base[0] * 0.72, base[1] * 0.7, base[2] * 0.76]
+            } else if matches!(self.opts.style, Style::Oekaki | Style::Manga) {
                 // a plain black pen
                 [0.06, 0.05, 0.07]
             } else {
@@ -1128,6 +1138,10 @@ impl Painter {
         }
         // oekaki: an even pen of a few pixels, aliased
         let (kind, width) = if self.opts.style == Style::Oekaki { (ToolKind::Binary, (w.max(h) as f32 / 450.0).clamp(2.0, 6.0).round() * self.opts.line_width.clamp(0.3, 4.0)) } else { (ToolKind::Pencil, width) };
+        if self.opts.style == Style::Watercolor {
+            // a soft, thin, see-through rim, not a drawn line
+            return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width * 1.6, density: 0.4, strokes };
+        }
         Pass { blend: 1.0, step: Step::Lines, kind, size: width, density: 1.0, strokes }
     }
 
@@ -1292,6 +1306,16 @@ impl Pass {
             (Style::Watercolor, ToolKind::Water) => {
                 b.params.min_size = 0.6;
                 b.params.hardness = 0.5;
+                // glazes over glazes mix as pigment do
+                if let Some(m) = b.params.mix.as_mut() {
+                    m.pigment = true;
+                }
+            }
+            (Style::Watercolor, ToolKind::Pencil) if self.step == Step::Lines => {
+                b.params.hardness = 0.3;
+                b.params.min_size = 0.5;
+                b.params.density_by_pressure = true;
+                b.params.min_density = 0.3;
             }
             (_, ToolKind::AirBrush) => {
                 b.params.hardness = 0.0;
@@ -1360,6 +1384,17 @@ impl Pass {
                 by_min_density: false,
                 bristle: None,
                 tip: Some(paint_core::Tip { stamp: std::sync::Arc::new(square), angle: 0.0, ratio: 1.0, follow: false, more: Vec::new(), random: false }),
+            }));
+        }
+        if style == Style::Watercolor && self.kind == ToolKind::Water {
+            // the paper's tooth: pigment settles in its hollows (granulation)
+            st.set_grain(Some(paint_core::stroke::Grain {
+                blot: None,
+                texture: Some((cold_press(), 0.9, 100)),
+                paper: false,
+                by_min_density: false,
+                bristle: None,
+                tip: None,
             }));
         }
         if matches!(style, Style::Oil | Style::Impressionism) && self.kind == ToolKind::Brush {
@@ -1646,7 +1681,123 @@ fn kmeans(px: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
 
 /// Anime's flat tones: the reference a little smoothed, in a small palette, with the specks
 /// (areas of a few pixels) taken by the tone around them.
+/// The most common id around each pixel ((2r+1)², ids below 64).
+fn mode_filter(idx: &[u8], w: usize, h: usize, r: i32) -> Vec<u8> {
+    let mut out = idx.to_vec();
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let mut count = [0u8; 64];
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let (nx, ny) = ((x + dx).clamp(0, w as i32 - 1), (y + dy).clamp(0, h as i32 - 1));
+                    let v = idx[ny as usize * w + nx as usize] as usize;
+                    count[v.min(63)] = count[v.min(63)].saturating_add(1);
+                }
+            }
+            let best = count.iter().enumerate().max_by_key(|(_, c)| **c).map_or(0, |(i, _)| i);
+            out[y as usize * w + x as usize] = best as u8;
+        }
+    }
+    out
+}
+
+/// Anime cel shading: a few base colours (found by hue more than by lightness), and on each
+/// one shadow and one highlight, as an animator paints a character: lit colour, one shade, one
+/// shine. Where the picture is smooth shading (a sky) it stays smooth, as anime backgrounds.
+/// Returns the tidied cels and the untidied ones (every small shape kept).
+fn cel_shade(reference: &Img, detail: f32, colours: usize) -> (Img, Img) {
+    let (w, h) = (reference.w, reference.h);
+    let smooth = reference.blur(((w.max(h) as f32) / 500.0).round().max(1.0) as usize);
+    // base colours: hue and saturation count, lightness only a little
+    let feature = |c: [f32; 3]| {
+        let l = luma(c);
+        c.map(|v| (v - l) * 2.4 + l * 0.45)
+    };
+    let feats: Vec<[f32; 3]> = smooth.px.iter().map(|c| feature(*c)).collect();
+    let k = if colours > 0 { colours.min(16) } else { (4.0 + detail * 8.0) as usize };
+    let centres = kmeans(&feats, k);
+    let base = mode_filter(&feats.iter().map(|c| nearest(&centres, *c) as u8).collect::<Vec<_>>(), w, h, 2);
+    // the light: the picture's lightness, seen broadly (the shapes of shadow, not texture)
+    let light: Vec<f32> = reference.blur(((w.max(h) as f32) / 250.0).round().max(1.0) as usize).px.iter().map(|c| luma(*c)).collect();
+    let mut sum = vec![0.0f32; k];
+    let mut cnt = vec![0.0f32; k];
+    for (i, &b) in base.iter().enumerate() {
+        sum[b as usize] += light[i];
+        cnt[b as usize] += 1.0;
+    }
+    let mid: Vec<f32> = (0..k).map(|j| sum[j] / cnt[j].max(1.0)).collect();
+    // each pixel: shadow (0), lit (1) or shine (2) of its base colour
+    let tone: Vec<u8> = base
+        .iter()
+        .enumerate()
+        .map(|(i, &b)| {
+            let m = mid[b as usize];
+            let t = if light[i] < m - 0.06 { 0 } else if light[i] > m + 0.13 && light[i] > 0.55 { 2 } else { 1 };
+            b * 3 + t
+        })
+        .collect();
+    let tidy = mode_filter(&tone, w, h, 2);
+    // the colours: each cel the average of the picture under it; shadows cooler and a little
+    // deeper, shines lighter, so the three read as one colour lit
+    let mut acc = vec![([0.0f32; 3], 0.0f32); k * 3];
+    for (i, &t) in tidy.iter().enumerate() {
+        let a = &mut acc[t as usize];
+        for j in 0..3 {
+            a.0[j] += smooth.px[i][j];
+        }
+        a.1 += 1.0;
+    }
+    let lit: Vec<[f32; 3]> = (0..k)
+        .map(|j| {
+            let a = acc[j * 3 + 1];
+            if a.1 > 0.0 { a.0.map(|v| v / a.1) } else { drop_feature(centres[j]) }
+        })
+        .collect();
+    let cel: Vec<[f32; 3]> = (0..k * 3)
+        .map(|t| {
+            let (j, tn) = (t / 3, t % 3);
+            let a = acc[t];
+            let own = if a.1 > 0.0 { a.0.map(|v| v / a.1) } else { lit[j] };
+            match tn {
+                0 => {
+                    let l = lit[j];
+                    let deep = [l[0] * 0.74, l[1] * 0.72, l[2] * 0.84];
+                    [0, 1, 2].map(|c| (own[c] + deep[c]) * 0.5)
+                }
+                2 => own.map(|v| v + (1.0 - v) * 0.3),
+                _ => own,
+            }
+        })
+        .collect();
+    let grad = smooth.gradient();
+    let mag = Img { w, h, px: grad.iter().map(|g| { let m = g[0].hypot(g[1]); [m, m, m] }).collect() };
+    let busy = mag.blur(((w.max(h) as f32) / 60.0).round().max(2.0) as usize);
+    let paint = |ids: &[u8]| -> Img {
+        let px = ids
+            .iter()
+            .enumerate()
+            .map(|(i, &t)| {
+                let c = cel[t as usize];
+                let s = ((busy.px[i][0] - 0.006) / 0.012).clamp(0.0, 1.0);
+                let o = smooth.px[i];
+                [0, 1, 2].map(|j| o[j] + (c[j] - o[j]) * s)
+            })
+            .collect();
+        Img { w, h, px }
+    };
+    (paint(&tidy), paint(&tone))
+}
+
+/// Back from cel_shade's feature space to a colour, roughly.
+fn drop_feature(f: [f32; 3]) -> [f32; 3] {
+    let l = luma(f) / 0.45;
+    f.map(|v| (l + (v - luma(f)) / 2.4).clamp(0.0, 1.0))
+}
+
 fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> (Img, Img) {
+    if soft {
+        return cel_shade(reference, detail, colours);
+    }
     let (w, h) = (reference.w, reference.h);
     let smooth = reference.blur(((w.max(h) as f32) / 500.0).round().max(1.0) as usize);
     // colour counts more than lightness: a yellow and a white of the same lightness stay apart
@@ -1701,10 +1852,14 @@ fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> (Img, 
     (shade(&out), shade(&idx))
 }
 
-/// One's own sketch, coloured: the dark lines stay, and every shape they close is filled with
-/// the colour scribbled into it (its average); a shape with no colour in it stays paper white.
-/// RGBA in, RGBA out, the same size. The result is the picture the painter then paints from.
+/// One's own sketch, coloured: the dark lines stay, and the colours scribbled between them
+/// spread out until they meet a line or another colour (after LazyBrush, Sýkora et al. 2009:
+/// the boundary between colours goes along the lines). A small gap in a line does not let a
+/// colour run out: crossing near a line costs nearly as much as crossing it. Where no colour
+/// reaches without crossing a line, it stays paper white. RGBA in, RGBA out, the same size.
 pub fn colour_sketch(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
     let n = w * h;
     if rgba.len() < n * 4 || n == 0 {
         return rgba.to_vec();
@@ -1717,88 +1872,109 @@ pub fn colour_sketch(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
         })
         .collect();
     let chroma = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
-    // the lines: dark and not coloured; thickened by a pixel, so small gaps close
-    let thin: Vec<bool> = px.iter().map(|c| luma(*c) < 0.45 && chroma(*c) < 0.2).collect();
-    let mut line = thin.clone();
-    for y in 0..h {
-        for x in 0..w {
-            if thin[y * w + x] {
-                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
-                    if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
-                        line[ny as usize * w + nx as usize] = true;
+    // how much each pixel is line: dark and uncoloured
+    let ink: Vec<f32> = px.iter().map(|c| if chroma(*c) < 0.2 { ((0.6 - luma(*c)) / 0.4).clamp(0.0, 1.0) } else { 0.0 }).collect();
+    // ... and near a line: the ink spread a few pixels, so a gap of up to twice that still counts
+    let reach = (w.max(h) / 120).clamp(3, 10) as i32;
+    let mut wall = ink.clone();
+    for (r, keep) in [(1i32, 0.95f32), (reach, 0.8)] {
+        let src = wall.clone();
+        for y in 0..h as i32 {
+            for x in 0..w as i32 {
+                let mut m = src[(y * w as i32 + x) as usize];
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if nx >= 0 && ny >= 0 && nx < w as i32 && ny < h as i32 {
+                            m = m.max(src[(ny * w as i32 + nx) as usize] * keep);
+                        }
                     }
                 }
+                wall[(y * w as i32 + x) as usize] = m;
             }
         }
     }
-    // the shapes between the lines
-    let mut label = vec![u32::MAX; n];
-    let mut sums: Vec<([f32; 3], f32, usize)> = Vec::new();
-    // the colours scribbled into the shape, counted by kind: the most used one fills it, not a
-    // muddy average of all
-    let mut kinds: std::collections::HashMap<u16, ([f32; 3], f32)> = std::collections::HashMap::new();
-    let mut stack = Vec::new();
-    for start in 0..n {
-        if line[start] || label[start] != u32::MAX {
+    // the scribbles: coloured, or a grey that is neither paper nor line
+    let mut colour: Vec<Option<[f32; 3]>> = vec![None; n];
+    // cost: walls crossed first (×1000), then distance
+    let mut cost = vec![u32::MAX; n];
+    // how much real line the cheapest way here crosses (paper beyond a line stays paper)
+    let mut crossed = vec![0.0f32; n];
+    let mut heap = BinaryHeap::new();
+    for i in 0..n {
+        let c = px[i];
+        if ink[i] < 0.3 && (chroma(c) > 0.1 || luma(c) < 0.88) {
+            colour[i] = Some(c);
+            cost[i] = 0;
+            heap.push(Reverse((0u32, i as u32)));
+        }
+    }
+    while let Some(Reverse((d, i))) = heap.pop() {
+        let i = i as usize;
+        if d > cost[i] {
             continue;
         }
-        let id = sums.len() as u32;
-        let (mut size, mut hints) = (0usize, 0.0f32);
-        kinds.clear();
-        label[start] = id;
-        stack.push(start);
-        while let Some(i) = stack.pop() {
-            size += 1;
-            let c = px[i];
-            // a scribbled colour: coloured, or a grey that is not paper
-            if chroma(c) > 0.1 || (luma(c) < 0.88 && !thin[i]) {
-                let q = c.map(|v| (v * 7.99) as u16);
-                let e = kinds.entry(q[0] << 6 | q[1] << 3 | q[2]).or_insert(([0.0; 3], 0.0));
-                for k in 0..3 {
-                    e.0[k] += c[k];
-                }
-                e.1 += 1.0;
-                hints += 1.0;
-            }
-            let (x, y) = (i % w, i / w);
-            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
-                if nx < w && ny < h {
-                    let j = ny * w + nx;
-                    if !line[j] && label[j] == u32::MAX {
-                        label[j] = id;
-                        stack.push(j);
-                    }
+        let (x, y) = (i % w, i / w);
+        for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+            if nx < w && ny < h {
+                let j = ny * w + nx;
+                let nd = d + 1 + (wall[j] * 1000.0) as u32;
+                if nd < cost[j] {
+                    cost[j] = nd;
+                    colour[j] = colour[i];
+                    crossed[j] = crossed[i] + ink[j];
+                    heap.push(Reverse((nd, j as u32)));
                 }
             }
         }
-        let top = kinds.values().max_by(|a, b| a.1.total_cmp(&b.1)).copied().unwrap_or(([0.0; 3], 0.0));
-        let _ = hints;
-        sums.push((top.0, top.1, size));
     }
-    let fills: Vec<Option<[f32; 3]>> = sums.iter().map(|(sum, hints, size)| (*hints >= 3.0 && *hints / *size as f32 > 0.001).then(|| sum.map(|v| v / hints))).collect();
     let mut out = vec![255u8; n * 4];
     for i in 0..n {
-        let c = if thin[i] {
+        // a line keeps its own colour; a place reached only over a line stays paper
+        let c = if ink[i] > 0.5 {
             px[i]
-        } else if line[i] {
-            // the thickening: the shape beside it, so lines stay their own width
-            let (x, y) = (i % w, i / w);
-            [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)]
-                .iter()
-                .filter(|(nx, ny)| *nx < w && *ny < h)
-                .find_map(|(nx, ny)| {
-                    let l = label[ny * w + nx];
-                    (l != u32::MAX).then(|| fills[l as usize].unwrap_or([1.0; 3]))
-                })
-                .unwrap_or(px[i])
+        } else if crossed[i] > 2.0 || colour[i].is_none() {
+            [1.0; 3]
         } else {
-            fills[label[i] as usize].unwrap_or([1.0; 3])
+            let f = colour[i].unwrap_or([1.0; 3]);
+            // the line's soft edge over the fill
+            let k = ink[i];
+            [0, 1, 2].map(|j| f[j] + (px[i][j] - f[j]) * k)
         };
-        let b = to_rgb(c);
-        out[i * 4..i * 4 + 3].copy_from_slice(&b);
+        out[i * 4..i * 4 + 3].copy_from_slice(&to_rgb(c));
     }
     out
+}
+
+/// Cold-pressed watercolour paper: a tileable, bumpy grey texture (value noise, three octaves),
+/// made once.
+fn cold_press() -> std::sync::Arc<paint_core::paper::PaperTexture> {
+    static PAPER: std::sync::OnceLock<std::sync::Arc<paint_core::paper::PaperTexture>> = std::sync::OnceLock::new();
+    PAPER
+        .get_or_init(|| {
+            const N: usize = 256;
+            let mut rng = Rng(0x5EED_0F_FA9E5);
+            let mut v = vec![0.0f32; N * N];
+            for (cell, amp) in [(32usize, 0.55f32), (12, 0.3), (5, 0.15)] {
+                let g = N / cell;
+                let grid: Vec<f32> = (0..g * g).map(|_| rng.f()).collect();
+                let at = |x: usize, y: usize| grid[(y % g) * g + (x % g)];
+                for y in 0..N {
+                    for x in 0..N {
+                        let (fx, fy) = (x as f32 / cell as f32, y as f32 / cell as f32);
+                        let (x0, y0) = (fx as usize, fy as usize);
+                        let (tx, ty) = (fx - x0 as f32, fy - y0 as f32);
+                        let (sx, sy) = (tx * tx * (3.0 - 2.0 * tx), ty * ty * (3.0 - 2.0 * ty));
+                        let a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * sx;
+                        let b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * sx;
+                        v[y * N + x] += (a + (b - a) * sy) * amp;
+                    }
+                }
+            }
+            let gray = v.iter().map(|x| (x.clamp(0.0, 1.0) * 255.0) as u8).collect();
+            std::sync::Arc::new(paint_core::paper::PaperTexture { width: N, height: N, gray })
+        })
+        .clone()
 }
 
 /// Below this lightness, manga fills solid black.
