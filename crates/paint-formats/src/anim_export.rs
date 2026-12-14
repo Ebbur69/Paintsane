@@ -99,6 +99,64 @@ pub fn png_sequence(path: &Path, w: u32, h: u32, frames: impl Iterator<Item = Ve
     Ok(out)
 }
 
+/// Спрайт-лист для игровых движков: все кадры упаковываются в сеточный атлас (PNG), рядом
+/// пишется JSON с прямоугольниками кадров (имя, координаты, размер, длительность).
+/// `cols` — число колонок (0 — авто, близкое к квадрату); `padding` — зазор между кадрами
+/// в пикселях (по краям атласа зазора нет); `first` — номер первого кадра таймлайна (для имён
+/// в JSON. Возвращает размер атласа и число кадров.
+#[allow(clippy::too_many_arguments, reason = "формат экспорта: путь к PNG, путь к JSON, размер холста, сетка, зазор, fps, первый кадр, кадры")]
+pub fn sprite_sheet(png: &Path, json: &Path, w: u32, h: u32, cols: u32, padding: u32, fps: u16, first: u32, frames: impl Iterator<Item = Vec<u8>>) -> Res<(u32, u32, usize)> {
+    let frames: Vec<Vec<u8>> = frames.collect();
+    let n = frames.len();
+    if n == 0 {
+        return Err("Спрайт-лист: нет кадров".into());
+    }
+    let fw = w as usize;
+    let fh = h as usize;
+    if fw == 0 || fh == 0 {
+        return Err("Спрайт-лист: пустой холст".into());
+    }
+    for f in &frames {
+        if fw * fh * 4 != f.len() {
+            return Err("Спрайт-лист: неверный размер кадра".into());
+        }
+    }
+    let cols = if cols == 0 { ((n as f64).sqrt().ceil() as usize).max(1) } else { cols as usize };
+    let cols = cols.min(n);
+    let rows = n.div_ceil(cols);
+    let pad = padding as usize;
+    let cell_w = fw + pad;
+    let cell_h = fh + pad;
+    let atlas_w = (cols * cell_w - pad) as u32;
+    let atlas_h = (rows * cell_h - pad) as u32;
+    if (atlas_w as u64) * (atlas_h as u64) > (1u64 << 29) {
+        return Err("Спрайт-лист: атлас слишком велик (нужно больше 2 ГБ памяти разом)".into());
+    }
+    let mut atlas = vec![0u8; atlas_w as usize * atlas_h as usize * 4];
+    for (i, f) in frames.iter().enumerate() {
+        let ox = (i % cols) * cell_w;
+        let oy = (i / cols) * cell_h;
+        for y in 0..fh {
+            let src = &f[y * fw * 4..(y + 1) * fw * 4];
+            let start = ((oy + y) * atlas_w as usize + ox) * 4;
+            atlas[start..start + src.len()].copy_from_slice(src);
+        }
+    }
+    paint_core::io::save_png(png, atlas_w, atlas_h, &atlas).map_err(|e| e.to_string())?;
+    let dur = (1000.0 / fps.max(1) as f64).round() as u32;
+    let img = png.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "sheet.png".into());
+    let mut s = format!("{{\n  \"image\": \"{img}\",\n  \"size\": {{ \"width\": {atlas_w}, \"height\": {atlas_h} }},\n  \"fps\": {fps},\n  \"frame_count\": {n},\n  \"frames\": [\n");
+    for i in 0..n {
+        let x = (i % cols) * cell_w;
+        let y = (i / cols) * cell_h;
+        let comma = if i + 1 < n { "," } else { "" };
+        s.push_str(&format!("    {{ \"name\": \"frame_{:03}\", \"x\": {x}, \"y\": {y}, \"width\": {w}, \"height\": {h}, \"duration_ms\": {dur} }}{comma}\n", first + i as u32));
+    }
+    s.push_str("  ]\n}\n");
+    publish(json, |tmp| std::fs::write(tmp, s).map_err(|e| e.to_string()))?;
+    Ok((atlas_w, atlas_h, n))
+}
+
 /// Есть ли ffmpeg (для видео).
 pub fn has_ffmpeg() -> bool {
     std::process::Command::new("ffmpeg").arg("-version").stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
@@ -190,5 +248,38 @@ mod tests {
         assert_eq!(seq.len(), 3);
         assert!(seq[2].ends_with("k_0003.png"));
         paint_core::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn sprite_sheet_packs_grid_and_json() {
+        let dir = std::env::temp_dir().join(format!("gs-sheet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("sheet.png");
+        let json = dir.join("sheet.json");
+        // 5 кадров 16×8, 2 колонки → 3 ряда, зазор 1 px. Кадр k красный в пикселе (k, 0).
+        let (aw, ah, n) = sprite_sheet(&png, &json, 16, 8, 2, 1, 10, 3, frames(5).into_iter()).unwrap();
+        assert_eq!((aw, ah, n), (33, 26, 5)); // 2×16+1=33; 3×8+2=26
+        let (dw, dh, img) = paint_core::io::load_png(&png).unwrap();
+        assert_eq!((dw, dh), (33, 26));
+        let px = |x: u32, y: u32| &img[((y * aw + x) * 4) as usize..];
+        // Кадр 0 — ячейка (0,0): красный в (0,0); кадр 1 — ячейка (17,0): красный в (18,0);
+        // кадр 4 — ячейка (0,18): красный в (4,18).
+        assert_eq!(&px(0, 0)[..3], &[255u8, 0, 0]);
+        assert_eq!(&px(18, 0)[..3], &[255u8, 0, 0]);
+        assert_eq!(&px(4, 18)[..3], &[255u8, 0, 0]);
+        // Зазор между кадрами прозрачен.
+        assert_eq!(&px(16, 0)[..4], &[0u8, 0, 0, 0]);
+        // Фон ячеек — белый (кадры из frames() белые, кроме красного пикселя).
+        assert_eq!(&px(5, 0)[..3], &[255u8, 255, 255]);
+        // JSON: счётчик, имена от 3-го кадра таймлайна, координаты, длительность.
+        let text = std::fs::read_to_string(&json).unwrap();
+        assert!(text.contains("\"frame_count\": 5"));
+        assert!(text.contains("\"name\": \"frame_003\""));
+        assert!(text.contains("\"name\": \"frame_007\""));
+        assert!(text.contains("\"x\": 17"));
+        assert!(text.contains("\"y\": 18"));
+        assert!(text.contains("\"duration_ms\": 100"));
+        assert!(text.contains("\"image\": \"sheet.png\""));
+        std::fs::remove_dir_all(dir).ok();
     }
 }

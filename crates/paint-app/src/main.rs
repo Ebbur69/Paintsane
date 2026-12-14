@@ -67,6 +67,7 @@ use paint_core::{
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use paint_core::document::TransformSource;
 use web_time::{Duration, Instant};
 
 /// Диапазоны полоски размера кисти, как в SAI 2: имя, наименьший и наибольший размер.
@@ -328,7 +329,7 @@ enum ShapeTool {
 struct LineEdit {
     path: Vec<usize>,
     shapes: Vec<paint_formats::sai2_vector::Shape>,
-    orig_pixels: paint_core::tile::ColorMap,
+    orig_pixels: Option<paint_core::tile::ColorMap>,
     node: Option<(usize, usize, usize)>,
     start_y: f32,
     start_weight: f32,
@@ -1203,10 +1204,9 @@ enum Handle {
 /// «местные» края `l, r, t, b` (от центра источника), повёрнутый на `angle` и сдвинутый на `shift`.
 struct Transform {
     path: Vec<usize>,
-    original: paint_core::tile::ColorMap,
-    /// Маска слоя до трансформации — трансформируется вместе со слоем.
-    orig_mask: Option<paint_core::tile::MaskMap>,
-    orig_sel: paint_core::selection::Selection,
+    source: Arc<TransformSource>,
+    job: Option<std::sync::mpsc::Receiver<TransformSource>>,
+    shown: bool,
     src: [f64; 4],
     edges: [f64; 4],
     angle: f64,
@@ -1826,9 +1826,9 @@ struct PaintApp {
     rot_last: Option<Pos2>,
     /// Инструмент «Масштаб»: неподвижная точка экрана и масштаб в начале жеста.
     zoom_drag_anchor: Option<(Pos2, f32)>,
-    /// Прямой штрих: откуда и ластиком ли; последняя точка штриха и конец прошлого (Shift +
+    /// Прямой штрих: начало отрезка; последняя точка штриха и конец прошлого (Shift +
     /// нажатие ведёт прямую от него).
-    line_from: Option<(InputPoint, bool)>,
+    line_from: Option<InputPoint>,
     last_point: Option<InputPoint>,
     last_end: Option<InputPoint>,
     text_bold: bool,
@@ -3547,24 +3547,29 @@ app.open_canvas_dialog(d == "resolution")
     fn draw_line_nodes(&mut self, painter: &egui::Painter, xf: ViewXf) {
         let shap = self.doc.layer(&self.selected).and_then(|l| l.vector.as_ref()).is_some_and(|v| &v.kind == b"shap");
         let editing = if shap { self.shape_tool == ShapeTool::Edit } else { matches!(self.line_tool, LineTool::Edit | LineTool::Pressure) };
-        let live = self.line_edit.as_ref().filter(|e| e.path == self.selected).map(|e| e.shapes.clone()).or_else(|| self.shape_node.as_ref().map(|(_, sh)| sh.clone()));
-        let (hash, shapes) = match live {
-            Some(sh) => (None, sh),
-            None => match self.line_shapes() {
-                Some((h, sh)) => (Some(h), sh.to_vec()),
-                None => return,
-            },
+        if !editing && self.cp_sel.as_ref().is_none_or(|c| c.path != self.selected || c.nodes.is_empty()) {
+            return;
+        }
+        let using_live = self.line_edit.as_ref().is_some_and(|e| e.path == self.selected) || self.shape_node.is_some();
+        if !using_live && self.line_shapes().is_none() {
+            return;
+        }
+        let (hash, shapes) = if let Some(e) = self.line_edit.as_ref().filter(|e| e.path == self.selected) {
+            (None, &e.shapes)
+        } else if let Some((_, shapes)) = &self.shape_node {
+            (None, shapes)
+        } else if let Some((_, h, shapes)) = &self.line_view {
+            (Some(*h), shapes)
+        } else {
+            return;
         };
-        let sel: Vec<(usize, usize, usize)> = match &self.cp_sel {
-            Some(c) if c.path == self.selected && (hash.is_none() || hash == Some(c.raw)) => c.nodes.iter().copied().collect(),
-            _ => Vec::new(),
-        };
-        if !editing && sel.is_empty() {
+        let sel = self.cp_sel.as_ref().filter(|c| c.path == self.selected && hash.is_none_or(|h| h == c.raw));
+        if !editing && sel.is_none() {
             return;
         }
         let s = |p: [f64; 2]| xf.to_screen(Vec2::new(p[0] as f32, p[1] as f32));
         let curve = egui::Stroke::new(1.0_f32, Color32::from_rgb(220, 110, 210));
-        for sh in &shapes {
+        for sh in shapes {
             for p in &sh.paths {
                 let o = p.offset;
                 let at = |q: [f64; 2]| s([q[0] + o[0], q[1] + o[1]]);
@@ -3582,7 +3587,7 @@ app.open_canvas_dialog(d == "resolution")
                 let n = p.points.len();
                 for (ni, c) in p.points.iter().enumerate() {
                     let q = s([c.point[0] + p.offset[0], c.point[1] + p.offset[1]]);
-                    if sel.contains(&(si, pi, ni)) {
+                    if sel.is_some_and(|c| c.nodes.contains(&(si, pi, ni))) {
                         painter.circle_filled(q, 4.5, green);
                         painter.circle_stroke(q, 4.5, egui::Stroke::new(1.0_f32, Color32::from_gray(40)));
                     } else if !p.closed && (ni == 0 || ni + 1 == n) {
@@ -4021,8 +4026,11 @@ app.open_canvas_dialog(d == "resolution")
                             });
                         }
                         _ => {
+                            if update::update_mode() == update::UpdateMode::Package {
+                                ui.add(egui::Label::new(egui::RichText::new(tr("Программа из пакета обновляется пакетным менеджером (например, flatpak update)."))).wrap());
+                            }
                             ui.horizontal(|ui| {
-                                if r.asset.is_some() && update::can_install_in_place() && ui.button(tr("Скачать и установить")).clicked() {
+                                if update::installable_asset(r).is_some() && ui.button(tr("Скачать и установить")).clicked() {
                                     update::install(&self.update, r.clone(), ctx);
                                 }
                                 if ui.button(tr("Страница выпуска")).clicked() {
@@ -7085,7 +7093,7 @@ app.open_canvas_dialog(d == "resolution")
                     self.line_edit = Some(LineEdit {
                         path: self.selected.clone(),
                         shapes,
-                        orig_pixels: layer.pixels.clone(),
+                        orig_pixels: None,
                         node,
                         start_y: p.y,
                         start_weight,
@@ -7171,7 +7179,7 @@ app.open_canvas_dialog(d == "resolution")
             let tool_index = if eraser_end { self.eraser_index() } else { self.brush };
             self.attach_dynamics(&mut st, tool_index);
             st.add_point(self.smoother.push(p));
-            let keys = self.doc.mask_stroke_preview(&self.selected.clone(), &orig.hide, &st.mask, target);
+            let keys = self.doc.mask_stroke_delta(&self.selected, &orig.hide, &mut st, target);
             self.invalidate(keys);
             self.mask_stroke = Some((st, orig, target));
             return;
@@ -7262,8 +7270,8 @@ app.open_canvas_dialog(d == "resolution")
         // Shift + нажатие — прямая от конца прошлого штриха
         let shift = self.ctx.as_ref().is_some_and(|c| c.input(|i| i.modifiers.shift));
         self.line_from = match self.last_end {
-            Some(e) if shift => Some((e, eraser_end)),
-            _ if self.straight => Some((p, eraser_end)),
+            Some(e) if shift => Some(e),
+            _ if self.straight => Some(p),
             _ => None,
         };
         self.last_point = Some(p);
@@ -7272,7 +7280,6 @@ app.open_canvas_dialog(d == "resolution")
             let mut live = LiveStroke::new(self.selected.clone(), stroke, rgb);
             live.seconds = self.started.elapsed().as_secs_f64();
             self.live = Some(live);
-            self.straight_to(p);
             return;
         }
         let mut live = LiveStroke::new(self.selected.clone(), stroke, rgb);
@@ -7291,31 +7298,35 @@ app.open_canvas_dialog(d == "resolution")
         self.live = Some(live);
     }
 
-    /// Прямой штрих: убрать прежний вид и провести заново от начала до `p` (нажим — плавно от
-    /// нажима в начале к текущему).
-    fn straight_to(&mut self, p: InputPoint) {
-        let (Some((a, eraser)), Some(old)) = (self.line_from, self.live.take()) else { return };
-        let keys = self.doc.live_cancel(old);
-        self.invalidate(keys);
-        let mut params = self.brushes[if eraser { self.eraser_index() } else { self.brush }].params;
-        if self.transparent && !eraser {
-            params.erase = true;
-            params.mix = None;
+    /// Во время перетаскивания меняется только конец отрезка. Отпечатки
+    /// кисти, текстуру и смешивание рассчитываем один раз в end_stroke.
+    fn draw_straight_preview(&self, painter: &egui::Painter, screen: impl Fn(f32, f32) -> Pos2) {
+        let (Some(a), Some(b), Some(live)) = (self.line_from, self.last_point, &self.live) else { return };
+        let params = live.stroke.params;
+        let mirror = live.stroke.mirror;
+        let [r, g, blue] = live.rgb;
+        let alpha = (params.density_at((a.pressure + b.pressure) * 0.5) * 255.0).clamp(35.0, 255.0) as u8;
+        let color = if params.erase { Color32::from_white_alpha(140) } else { Color32::from_rgba_unmultiplied(r, g, blue, alpha) };
+        let outline = if params.erase { egui::Stroke::new(1.0_f32, Color32::GRAY) } else { egui::Stroke::NONE };
+        let radius = |p: InputPoint| (params.diameter_at(p.pressure) * self.zoom * 0.5).max(0.5);
+        for (from, to) in mirror.reflections(a).into_iter().zip(mirror.reflections(b)) {
+            let (u, v) = (screen(from.x, from.y), screen(to.x, to.y));
+            let (r0, r1) = (radius(from), radius(to));
+            if u.distance(v) <= (r0 - r1).abs().max(0.01) {
+                painter.circle(if r0 >= r1 { u } else { v }, r0.max(r1), color, outline);
+                continue;
+            }
+            // Общие касательные двух кругов учитывают изменение нажима.
+            let angle = (v - u).angle();
+            let half = ((r0 - r1) / u.distance(v)).clamp(-1.0, 1.0).acos();
+            let mut points = Vec::with_capacity(34);
+            for (center, radius, start, end) in [(v, r1, -half, half), (u, r0, half, std::f32::consts::TAU - half)] {
+                for i in 0..=16 {
+                    points.push(center + Vec2::angled(angle + start + (end - start) * i as f32 / 16.0) * radius);
+                }
+            }
+            painter.add(egui::Shape::convex_polygon(points, color, outline));
         }
-        let mut stroke = Stroke::new(params);
-        stroke.set_grain(self.grain_for(if eraser { self.eraser_index() } else { self.brush }));
-        let tool_index = if eraser { self.eraser_index() } else { self.brush };
-        self.attach_dynamics(&mut stroke, tool_index);
-        let rgb = self.stroke_color(&mut stroke);
-        let mut live = LiveStroke::new(self.selected.clone(), stroke, rgb);
-        live.seconds = self.started.elapsed().as_secs_f64();
-        live.stroke.add_point(a);
-        if (p.x - a.x).hypot(p.y - a.y) > 0.01 {
-            live.stroke.add_point(p);
-        }
-        let keys = self.doc.live_update(&mut live);
-        self.invalidate(keys);
-        self.live = Some(live);
     }
 
     /// QuickShape: the pen has rested long enough — redraw the stroke as the shape it resembles.
@@ -7599,8 +7610,7 @@ app.open_canvas_dialog(d == "resolution")
         }
         if let Some((st, orig, target)) = self.mask_stroke.as_mut() {
             st.add_point(self.smoother.push(p));
-            let path = self.selected.clone();
-            let keys = self.doc.mask_stroke_preview(&path, &orig.hide, &st.mask, *target);
+            let keys = self.doc.mask_stroke_delta(&self.selected, &orig.hide, st, *target);
             self.invalidate(keys);
             return;
         }
@@ -7608,7 +7618,6 @@ app.open_canvas_dialog(d == "resolution")
             self.last_point = Some(p);
         }
         if self.line_from.is_some() {
-            self.straight_to(p);
             return;
         }
         if self.live.is_none() {
@@ -7798,8 +7807,10 @@ app.open_canvas_dialog(d == "resolution")
         }
         if let Some(e) = self.line_edit.take() {
             // показ шёл без истории — вернуть исходные пиксели и записать правку одной записью
-            let keys = self.doc.set_layer_pixels(&e.path, e.orig_pixels);
-            self.invalidate(keys);
+            let preview = e.orig_pixels.and_then(|original| {
+                let layer = self.doc.layer_mut(&e.path)?;
+                Some(std::mem::replace(&mut layer.pixels, original))
+            });
             if let (Some(n), false, LineTool::Edit) = (e.node, e.moved, self.line_tool) {
                 // щелчок по узлу «Правкой» — выделить его или снять (как режим Select в SAI)
                 let raw = self.doc.layer(&e.path).and_then(|l| l.vector.as_ref()).map(|v| raw_hash(&v.raw)).unwrap_or(0);
@@ -7819,7 +7830,8 @@ app.open_canvas_dialog(d == "resolution")
                 if let Some(sel) = self.cp_sel.as_mut().filter(|s| s.path == e.path && matches!(self.line_tool, LineTool::Edit | LineTool::Pressure)) {
                     sel.raw = raw_hash(&raw);
                 }
-                let pixels = paint_formats::linework::render_shapes(&e.shapes);
+                // Не растрировать повторно уже показанные кривые.
+                let pixels = preview.filter(|_| !e.stale).unwrap_or_else(|| paint_formats::linework::render_shapes(&e.shapes));
                 let keys = self.doc.set_vector_layer(&e.path, paint_core::layer::VectorData { kind: *b"liwk", raw }, pixels);
                 self.invalidate(keys);
                 self.thumbs.clear();
@@ -7839,7 +7851,7 @@ app.open_canvas_dialog(d == "resolution")
                 st.add_point(q);
             }
             let path = self.selected.clone();
-            let keys = self.doc.mask_stroke_preview(&path, &orig.hide, &st.mask, target);
+            let keys = self.doc.mask_stroke_delta(&path, &orig.hide, &mut st, target);
             self.invalidate(keys);
             self.doc.mask_stroke_commit(&path, orig);
             self.thumbs.clear();
@@ -7879,7 +7891,19 @@ app.open_canvas_dialog(d == "resolution")
         self.qs_target = None;
         self.qs_pts.clear();
         self.qs_still = None;
-        if self.line_from.take().is_none() && !snapped {
+        // прямой штрих сглаживателю не отдавался
+        if let Some(a) = self.line_from.take() {
+            live.stroke.add_point(a);
+            if let Some(p) = self.last_point.filter(|p| (p.x - a.x).hypot(p.y - a.y) > 0.01) {
+                live.stroke.add_point(p);
+            }
+            // Обычной кисти достаточно live_finish. Смешивающей нужен
+            // промежуточный проход перед завершением мазка.
+            if live.stroke.is_mixing() {
+                let keys = self.doc.live_update(&mut live);
+                self.invalidate(keys);
+            }
+        } else if !snapped {
             for p in self.smoother.finish() {
                 live.stroke.add_point(p);
             }
@@ -7953,8 +7977,12 @@ app.open_canvas_dialog(d == "resolution")
         let Some(e) = self.line_edit.as_mut().filter(|e| e.stale) else { return };
         e.stale = false;
         let pixels = paint_formats::linework::render_shapes(&e.shapes);
-        let path = e.path.clone();
-        let keys = self.doc.set_layer_pixels(&path, pixels);
+        let Some(layer) = self.doc.layer_mut(&e.path) else { return };
+        let old = std::mem::replace(&mut layer.pixels, pixels);
+        let keys: Vec<_> = old.tiles.keys().chain(layer.pixels.tiles.keys()).copied().collect();
+        if e.orig_pixels.is_none() {
+            e.orig_pixels = Some(old);
+        }
         self.invalidate(keys);
     }
 
@@ -8153,10 +8181,9 @@ app.open_canvas_dialog(d == "resolution")
                 return;
             }
         };
-        let mut probe = layer.clone();
-        probe.vector = Some(paint_core::layer::VectorData { kind: *b"liwk", raw: raw.clone() });
-        match paint_formats::linework::render(&probe) {
-            Ok(pixels) => {
+        match paint_formats::sai2_vector::parse(&raw, true) {
+            Ok(shapes) => {
+                let pixels = paint_formats::linework::render_shapes(&shapes);
                 let keys = self.doc.set_vector_layer(&path, paint_core::layer::VectorData { kind: *b"liwk", raw }, pixels);
                 self.invalidate(keys);
                 self.thumbs.clear();
@@ -8374,11 +8401,16 @@ app.open_canvas_dialog(d == "resolution")
 
     /// Повернуть слой на 90° (`cw`) или отразить (`horizontal`) — из меню «Слой» и с панели.
     fn layer_turn(&mut self, cw: Option<bool>, horizontal: Option<bool>) {
-        self.rec(actions::Step::LayerTurn(cw, horizontal));
         if self.transform.is_some() {
             self.finish_transform(true);
         }
+        // Замок «перемещения» действует и на отражение/поворот — как на трансформацию.
         let path = self.selected.clone();
+        if !self.doc.layer(&path).is_some_and(|l| l.movable()) {
+            self.status = String::from(tr("Трансформировать можно видимый обычный слой без запрета перемещения"));
+            return;
+        }
+        self.rec(actions::Step::LayerTurn(cw, horizontal));
         let keys = match (cw, horizontal) {
             (Some(cw), _) => self.doc.rotate_layer(&path, cw),
             (_, Some(h)) => self.doc.flip_layer(&path, h),
@@ -8610,9 +8642,13 @@ app.open_canvas_dialog(d == "resolution")
         let (cx, cy) = ((src[0] + src[2]) / 2.0, (src[1] + src[3]) / 2.0);
         self.transform = Some(Transform {
             path: self.selected.clone(),
-            original: layer.pixels.clone(),
-            orig_mask: self.doc.mask_snapshot(&self.selected),
-            orig_sel: sel,
+            source: Arc::new(TransformSource {
+                pixels: layer.pixels.clone_parallel(),
+                mask: self.doc.mask_snapshot(&self.selected),
+                selection: sel,
+            }),
+            job: None,
+            shown: false,
             src,
             edges: [src[0] - cx, src[1] - cy, src[2] - cx, src[3] - cy],
             angle: 0.0,
@@ -8636,7 +8672,7 @@ app.open_canvas_dialog(d == "resolution")
         let Some(t) = self.transform.as_mut() else { return };
         match kind {
             None => {
-                if t.grid.take().is_some() {
+                if t.grid.is_some() {
                     // деформацию сеткой применить — дальше рамка работает с её итогом
                     self.finish_transform(true);
                     self.begin_transform();
@@ -8667,17 +8703,71 @@ app.open_canvas_dialog(d == "resolution")
         }
     }
 
-    /// Пересчитать показ трансформации (во время протяжки — быстрым билинейным способом).
-    fn update_transform(&mut self, fast: bool) {
+    /// Один расчёт на трансформацию. Промежуточные движения меняют рамку,
+    /// следующий расчёт использует только последнее положение ручек.
+    fn update_transform(&mut self, interactive: bool) {
         let Some(t) = self.transform.as_mut() else { return };
-        t.dirty = false;
-        let mode = if fast { paint_core::resample::Mode::Bilinear } else { t.mode };
-        let keys = match &t.grid {
-            Some(g) => self.doc.grid_preview(&t.path, &t.original, t.orig_mask.as_ref(), &t.orig_sel, g, mode),
-            None => self.doc.warp_preview(&t.path, &t.original, t.orig_mask.as_ref(), &t.orig_sel, t.warp(), mode),
-        };
-        self.sel_dirty = true;
-        self.invalidate(keys);
+        let mut changed = Vec::new();
+        let mut installed = false;
+        if let Some(rx) = t.job.take() {
+            let result = if interactive {
+                match rx.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        t.job = Some(rx);
+                        return;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+                }
+            } else {
+                rx.recv().ok()
+            };
+            if let Some(result) = result {
+                if !t.dirty || (interactive && t.drag.is_some()) {
+                    changed = self.doc.show_transform(&t.path, result);
+                    installed = true;
+                }
+            } else {
+                t.dirty = true;
+            }
+        }
+        if t.dirty {
+            t.dirty = false;
+            let warp = t.warp();
+            let mode = t.mode;
+            let [x0, y0, x1, y1] = t.src;
+            let large = (x1 - x0) * (y1 - y0) >= 256.0 * 256.0
+                || t.source.pixels.tiles.len() >= 128 || t.grid.is_some() || t.quad.is_some()
+                || (t.edges[2] - t.edges[0]).abs() * (t.edges[3] - t.edges[1]).abs() >= 256.0 * 256.0;
+            if interactive && large {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let source = Arc::clone(&t.source);
+                let grid = t.grid.clone();
+                let ctx = self.ctx.clone();
+                let job = std::thread::Builder::new().name("transform-preview".into()).spawn(move || {
+                    let result = source.render(warp, grid.as_ref(), mode);
+                    drop(source);
+                    if tx.send(result).is_ok() {
+                        if let Some(ctx) = ctx {
+                            ctx.request_repaint();
+                        }
+                    }
+                });
+                if job.is_ok() {
+                    t.job = Some(rx);
+                }
+            }
+            if t.job.is_none() {
+                let result = t.source.render(warp, t.grid.as_ref(), mode);
+                changed.extend(self.doc.show_transform(&t.path, result));
+                installed = true;
+            }
+        }
+        if installed {
+            t.shown = true;
+            self.sel_dirty = true;
+            self.invalidate(changed);
+        }
     }
 
     fn finish_transform(&mut self, apply: bool) {
@@ -8686,12 +8776,17 @@ app.open_canvas_dialog(d == "resolution")
         }
         let Some(t) = self.transform.take() else { return };
         if apply {
-            self.doc.move_commit(&t.path, t.original, t.orig_mask, t.orig_sel);
-            self.dirty = true;
+            if t.shown {
+                let source = Arc::unwrap_or_clone(t.source);
+                self.doc.move_commit(&t.path, source.pixels, source.mask, source.selection);
+                self.dirty = true;
+            }
             self.status = String::from(tr("Трансформация применена"));
         } else {
-            let keys = self.doc.move_preview(&t.path, &t.original, t.orig_mask.as_ref(), &t.orig_sel, 0, 0);
-            self.invalidate(keys);
+            if t.shown {
+                let keys = self.doc.show_transform(&t.path, Arc::unwrap_or_clone(t.source));
+                self.invalidate(keys);
+            }
             self.status = String::from(tr("Трансформация отменена"));
         }
         self.sel_dirty = true;
@@ -8800,7 +8895,7 @@ app.open_canvas_dialog(d == "resolution")
             fn_seed: 0.0,
             preview: true,
             path: self.selected.clone(),
-            original: Arc::new(layer.pixels.clone()),
+            original: Arc::new(layer.pixels.clone_parallel()),
             sel: Arc::new(self.doc.selection.clone()),
             dirty: true,
         });
@@ -8990,7 +9085,7 @@ app.open_canvas_dialog(d == "resolution")
         let Some(layer) = self.doc.layer(&self.selected) else { return };
         self.gradient = Some(GradientEdit {
             path: self.selected.clone(),
-            original: Arc::new(layer.pixels.clone()),
+            original: Arc::new(layer.pixels.clone_parallel()),
             g: self.make_gradient(p, p),
             shown: None,
             drag: Some(1),
@@ -9073,7 +9168,10 @@ app.open_canvas_dialog(d == "resolution")
                     _ => self.gradient_result(&e),
                 }
             } else {
-                (*e.original).clone()
+                if e.shown.is_none_or(|shown| shown.from == shown.to) {
+                    return;
+                }
+                e.original.clone_parallel()
             };
             let keys = self.doc.set_layer_pixels(&e.path, pixels);
             self.invalidate(keys);
@@ -9298,7 +9396,7 @@ app.open_canvas_dialog(d == "resolution")
     }
 
     fn fill_at(&mut self, x: f32, y: f32) {
-        let src = self.doc.pick_source(&self.selected);
+        let src = self.doc.pick_source_view(&self.selected);
         let area = paint_core::selection::magic_wand_closing(&src, self.doc.width, self.doc.height, x.floor() as i32, y.floor() as i32, paint_core::selection::WandOptions { tolerance: self.wand_tolerance, gap: self.fill_gap, expand: self.fill_expand, omissions: self.fill_omissions });
         self.fill_area(&area);
     }
@@ -9322,7 +9420,7 @@ app.open_canvas_dialog(d == "resolution")
 
     /// Волшебная палочка по текущему слою.
     fn wand_at(&mut self, x: f32, y: f32, mode: Combine) {
-        let src = self.doc.pick_source(&self.selected);
+        let src = self.doc.pick_source_view(&self.selected);
         let area = paint_core::selection::magic_wand_closing(&src, self.doc.width, self.doc.height, x.floor() as i32, y.floor() as i32, paint_core::selection::WandOptions { tolerance: self.wand_tolerance, gap: self.fill_gap, expand: self.fill_expand, omissions: self.fill_omissions });
         self.apply_selection(&area, mode);
     }
@@ -11205,8 +11303,8 @@ app.open_canvas_dialog(d == "resolution")
         }
         if let Some(apply) = finish {
             self.finish_transform(apply);
-        } else if self.transform.as_ref().is_some_and(|t| t.dirty && t.drag.is_none()) {
-            self.update_transform(false);
+        } else if self.transform.as_ref().is_some_and(|t| (t.dirty || t.job.is_some()) && t.drag.is_none()) {
+            self.update_transform(true);
         }
         if self.doc.layer(&self.selected).is_some_and(|l| l.vector.as_ref().is_some_and(|v| &v.kind == b"shap")) {
             use paint_formats::linework::ShapeKind;
@@ -13224,10 +13322,9 @@ app.open_canvas_dialog(d == "resolution")
             if released {
                 if let Some(t) = self.transform.as_mut() {
                     t.drag = None;
-                    t.dirty = true;
                 }
-                self.update_transform(false);
-            } else if self.transform.as_ref().is_some_and(|t| t.dirty) {
+            }
+            if self.transform.as_ref().is_some_and(|t| t.dirty || t.job.is_some()) {
                 self.update_transform(true);
             }
         } else if self.ruler_drag.is_some()
@@ -13505,6 +13602,8 @@ app.open_canvas_dialog(d == "resolution")
                 let stabilized = self.live.is_some() || self.sel_stroke.is_some() || self.mask_stroke.is_some() || self.line_stroke.is_some();
                 let dt = ui.input(|i| i.unstable_dt).clamp(0.0, 0.25);
                 let pts = match self.raw_last {
+                    // Прямая не проходит через стабилизатор. Важна только последняя точка кадра.
+                    _ if self.line_from.is_some() && self.live.is_some() => moves.last().map(|&p| (p, pressure)).into_iter().collect(),
                     Some(last) if stabilized && !moves.is_empty() => resample_moves(last, &moves, pressure, (dt * 240.0).ceil() as usize),
                     _ => moves.iter().map(|&p| (p, pressure)).collect(),
                 };
@@ -13843,6 +13942,14 @@ app.open_canvas_dialog(d == "resolution")
                 painter.circle_stroke(b, 5.0, egui::Stroke::new(w, c));
                 painter.circle_stroke(a, 2.5, egui::Stroke::new(w, c));
             }
+        }
+        if self.line_from.is_some() {
+            let clip = if self.wrap_around || vang != 0.0 {
+                painter.clip_rect()
+            } else {
+                egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(w, h))
+            };
+            self.draw_straight_preview(&painter.with_clip_rect(clip), to_screen);
         }
         // Мазок пера или ластика выделения — полупрозрачная полоса по пути.
         if let Some((s, path)) = &self.sel_stroke {
@@ -17837,6 +17944,45 @@ mod input_tests {
     }
 
     #[test]
+    fn move_lock_blocks_drag_nudge_and_transform() {
+        use paint_core::pixel::from_rgba8;
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(64, 64);
+        let red = from_rgba8([255, 0, 0, 255]);
+        app.doc.layers[0].pixels.set(10, 10, red);
+        app.selected = vec![0];
+
+        // «Запрет перемещения» блокирует перетаскивание (в том числе быстрый путь одного слоя).
+        app.doc.layers[0].lock_move = true;
+        app.begin_move(Vec2::ZERO);
+        assert!(app.move_drag.is_none(), "lock_move не блокирует begin_move");
+        app.nudge(3, 0, false);
+        assert_eq!(app.doc.layers[0].pixels.get(10, 10), red, "lock_move не блокирует nudge");
+
+        // «Запрет всего» блокирует то же.
+        app.doc.layers[0].lock_all = true;
+        app.begin_move(Vec2::ZERO);
+        assert!(app.move_drag.is_none(), "lock_all не блокирует begin_move");
+        app.nudge(3, 0, false);
+        assert_eq!(app.doc.layers[0].pixels.get(10, 10), red, "lock_all не блокирует nudge");
+
+        // Трансформация тоже под замком.
+        app.begin_transform();
+        assert!(app.transform.is_none(), "замок не блокирует begin_transform");
+
+        // Без замка перемещение работает: Ctrl+перетаскивание и nudge.
+        app.doc.layers[0].lock_move = false;
+        app.doc.layers[0].lock_all = false;
+        app.begin_move(Vec2::ZERO);
+        assert!(app.move_drag.is_some(), "без замка begin_move не начинается");
+        app.update_move(Vec2::new(4.0, 0.0));
+        app.end_move();
+        assert_eq!(app.doc.layers[0].pixels.get(14, 10), red, "перетаскивание не сдвинуло слой");
+        app.nudge(0, 2, false);
+        assert_eq!(app.doc.layers[0].pixels.get(14, 12), red, "nudge не сдвинул слой");
+    }
+
+    #[test]
     fn move_queue_keeps_view_and_evicts_stale_offscreen_tile() {
         let mut app = PaintApp::new(None, pen::new_feed());
         app.doc = Document::new(512, 512);
@@ -17897,6 +18043,305 @@ mod input_tests {
         let track = app.doc.layers[0].anim.as_ref().unwrap();
         assert_eq!(track.cel_at(0), Some("1"));
         assert_eq!(track.cel_at(1), Some("2"));
+    }
+
+    #[test]
+    fn straight_drag_only_commits_final_endpoint() {
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(512, 256);
+        app.selected = vec![0];
+        app.straight = true;
+        app.brushes[app.brush].params.size = 12.0;
+        let a = InputPoint { x: 30.0, y: 30.0, pressure: 0.5 };
+        let b = InputPoint { x: 450.0, y: 30.0, pressure: 1.0 };
+        app.begin_stroke(a, false);
+        app.continue_stroke(InputPoint { y: 200.0, ..b });
+        app.continue_stroke(b);
+        assert!(app.doc.layers[0].pixels.tiles.is_empty());
+        let live = app.live.as_ref().unwrap();
+        let mut reference = LiveStroke::new(vec![0], Stroke::new(live.stroke.params), live.rgb);
+        app.attach_dynamics(&mut reference.stroke, app.brush);
+        reference.stroke.set_grain(app.grain_for(app.brush));
+        app.stroke_color(&mut reference.stroke);
+        reference.stroke.add_point(a);
+        reference.stroke.add_point(b);
+        let mut expected = Document::new(512, 256);
+        expected.live_update(&mut reference);
+        expected.live_finish(reference);
+        app.end_stroke();
+        let result = app.doc.layers[0].pixels.read_rect(0, 0, 512, 256);
+        assert!(result == expected.layers[0].pixels.read_rect(0, 0, 512, 256));
+        assert_ne!(app.doc.layers[0].pixels.get(200, 30)[3], 0);
+        assert_eq!(app.doc.undo_steps(), 1);
+        app.doc.undo().unwrap();
+        assert!(app.doc.layers[0].pixels.tiles.is_empty());
+        app.doc.redo().unwrap();
+        assert!(result == app.doc.layers[0].pixels.read_rect(0, 0, 512, 256));
+    }
+
+    #[test]
+    fn straight_click_and_mirrored_eraser() {
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(256, 128);
+        app.selected = vec![0];
+        app.straight = true;
+        app.symmetry = 1;
+        let p = InputPoint { x: 32.5, y: 64.5, pressure: 1.0 };
+        app.begin_stroke(p, false);
+        app.end_stroke();
+        for x in [32, 223] {
+            assert_ne!(app.doc.layers[0].pixels.get(x, 64)[3], 0);
+        }
+        let before = [32, 223].map(|x| app.doc.layers[0].pixels.get(x, 64)[3]);
+        app.begin_stroke(InputPoint { x: 12.5, ..p }, true);
+        app.continue_stroke(InputPoint { x: 60.5, ..p });
+        app.end_stroke();
+        for (x, alpha) in [32, 223].into_iter().zip(before) {
+            assert!(app.doc.layers[0].pixels.get(x, 64)[3] < alpha);
+        }
+        assert_eq!(app.doc.undo_steps(), 2);
+    }
+
+    #[test]
+    fn mask_delta_matches_full_preview_and_undo() {
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(1024, 128);
+        app.selected = vec![0];
+        app.doc.new_mask(&[0]);
+        app.mask_edit = true;
+        for erase in [false, true] {
+            let before = app.doc.mask_snapshot(&[0]).unwrap();
+            let point = |x| InputPoint { x, y: 64.0, pressure: 1.0 };
+            app.begin_stroke(point(10.0), erase);
+            for x in [100.0, 200.0, 700.0, 800.0, 450.0] {
+                app.continue_stroke(point(x));
+                let (st, orig, target) = app.mask_stroke.as_ref().unwrap();
+                let mut expected = Document::new(1024, 128);
+                expected.set_mask(&[0], Some(orig.clone()));
+                expected.mask_stroke_preview(&[0], &orig.hide, &st.mask, *target);
+                assert!(app.doc.mask_snapshot(&[0]) == expected.mask_snapshot(&[0]));
+            }
+            app.end_stroke();
+            let result = app.doc.mask_snapshot(&[0]).unwrap();
+            assert!(result != before);
+            app.doc.undo().unwrap();
+            assert!(app.doc.mask_snapshot(&[0]).unwrap() == before);
+            app.doc.redo().unwrap();
+            assert!(app.doc.mask_snapshot(&[0]).unwrap() == result);
+        }
+    }
+
+    #[test]
+    fn transform_pending_job_uses_latest_position_and_can_cancel() {
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(512, 512);
+        app.selected = vec![0];
+        let red = paint_core::pixel::from_rgba8([255, 0, 0, 255]);
+        for x in [0, 300] {
+            app.doc.layers[0].pixels.set(x, x, red);
+        }
+        let original = app.doc.layers[0].pixels.clone();
+        for apply in [false, true] {
+            app.begin_transform();
+            for dx in [5.0, 17.0] {
+                let t = app.transform.as_mut().unwrap();
+                t.shift = [dx, 0.0];
+                t.dirty = true;
+                app.update_transform(true);
+                assert!(app.transform.as_ref().unwrap().job.is_some());
+            }
+            app.finish_transform(apply);
+            if apply {
+                assert_eq!(app.doc.layers[0].pixels.get(17, 0), red);
+                assert_eq!(app.doc.layers[0].pixels.get(5, 0), [0; 4]);
+                app.doc.undo().unwrap();
+            }
+            assert!(app.doc.layers[0].pixels == original);
+        }
+    }
+
+    #[test]
+    fn grid_preview_cancel_restores_mask_and_selection() {
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(128, 128);
+        app.selected = vec![0];
+        let red = paint_core::pixel::from_rgba8([255, 0, 0, 255]);
+        app.doc.layers[0].pixels.set(32, 32, red);
+        app.doc.new_mask(&[0]);
+        app.doc.layers[0].mask.as_mut().unwrap().hide.set(32, 32, 5000);
+        app.doc.selection.mask = paint_core::selection::rect(16.0, 16.0, 64.0, 64.0);
+        let before = (app.doc.layers[0].pixels.clone(), app.doc.mask_snapshot(&[0]), app.doc.selection.clone());
+        app.begin_transform();
+        let t = app.transform.as_mut().unwrap();
+        let mut grid = paint_core::gridwarp::GridWarp::new(t.src, 2, 2, paint_core::gridwarp::GridKind::Mesh);
+        for pt in &mut grid.points { pt[0] += 10.0; }
+        t.grid = Some(grid);
+        t.dirty = true;
+        app.update_transform(true);
+        app.update_transform(false);
+        assert_eq!(app.doc.layers[0].pixels.get(42, 32), red);
+        app.finish_transform(false);
+        assert!(app.doc.layers[0].pixels == before.0);
+        assert!(app.doc.mask_snapshot(&[0]) == before.1);
+        assert!(app.doc.selection == before.2);
+    }
+
+    #[test]
+    fn contour_preview_is_committed_once_and_undo_restores_nodes() {
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(256, 128);
+        app.selected = vec![0];
+        app.add_linework_layer();
+        let nodes = paint_formats::linework::plot_nodes(&[[32.0, 32.0], [200.0, 32.0]], false, false);
+        app.commit_nodes(&nodes, false);
+        let original = app.doc.layers[1].clone();
+        app.line_tool = LineTool::Edit;
+        app.begin_stroke(InputPoint { x: 32.0, y: 32.0, pressure: 1.0 }, false);
+        app.continue_stroke(InputPoint { x: 32.0, y: 90.0, pressure: 1.0 });
+        app.render_line_edit();
+        let preview = app.doc.layers[1].pixels.clone();
+        assert!(original.pixels != preview);
+        app.end_stroke();
+        assert!(app.doc.layers[1].pixels == preview);
+        app.doc.undo().unwrap();
+        assert!(app.doc.layers[1].pixels == original.pixels);
+        assert_eq!(app.doc.layers[1].vector.as_ref().unwrap().raw, original.vector.unwrap().raw);
+        app.doc.redo().unwrap();
+        assert!(app.doc.layers[1].pixels == preview);
+    }
+
+    #[test]
+    #[ignore = "manual brush and area tool benchmark"]
+    fn tool_palette_probe() {
+        use paint_core::{pixel::from_rgba8, tile::Tile};
+        let mut app = PaintApp::new(None, pen::new_feed());
+        for kind in ToolKind::ALL {
+            app.doc = Document::new(2048, 1536);
+            app.selected = vec![0];
+            app.brush = 0;
+            app.brushes[0] = kind.new_tool();
+            app.invalidate_all();
+            for y in 0..24 {
+                for x in 0..32 {
+                    app.doc.layers[0].pixels.tiles.insert((x, y), Tile::filled(from_rgba8([30 + (x % 2) as u8 * 70, 120, 55, 255])));
+                }
+            }
+            let t = Instant::now();
+            match kind {
+                ToolKind::Bucket => app.fill_at(50.0, 30.0),
+                ToolKind::Gradient => {
+                    app.gradient_press(Vec2::ZERO);
+                    app.gradient.as_mut().unwrap().g.to = [1500.0, 700.0];
+                    app.finish_gradient(true);
+                }
+                ToolKind::LassoFill => app.lasso_fill_points(&[Vec2::ZERO, Vec2::new(1500.0, 0.0), Vec2::new(1000.0, 900.0)]),
+                _ => {
+                    if app.sel_eraser() {
+                        app.doc.selection.mask = paint_core::selection::rect(0.0, 0.0, 1700.0, 250.0);
+                    }
+                    let point = |i: usize| InputPoint { x: 80.0 + i as f32 * 6.0, y: 120.0, pressure: 1.0 };
+                    app.begin_stroke(point(0), false);
+                    let mut frames = Vec::new();
+                    for frame in 0..60 {
+                        let start = Instant::now();
+                        for i in 1..=4 { app.continue_stroke(point(frame * 4 + i)); }
+                        app.drain_points(None);
+                        frames.push(start.elapsed());
+                    }
+                    frames.sort();
+                    let finish = Instant::now();
+                    app.end_stroke();
+                    println!("tool {} median {:?} p95 {:?} end {:?}", kind.key(), frames[30], frames[56], finish.elapsed());
+                    continue;
+                }
+            }
+            println!("tool {} total {:?}", kind.key(), t.elapsed());
+        }
+    }
+
+    #[test]
+    #[ignore = "manual tool drag benchmark"]
+    fn tool_drag_probe() {
+        use paint_core::{pixel::from_rgba8, tile::Tile};
+        let mut app = PaintApp::new(None, pen::new_feed());
+        app.doc = Document::new(7680, 4320);
+        app.selected = vec![0];
+        app.doc.new_mask(&[0]);
+        app.mask_edit = true;
+        app.brushes[app.brush].params.size = 96.0;
+        let point = |i: usize| InputPoint { x: 100.0 + i as f32 * 12.0, y: 200.0, pressure: 1.0 };
+        app.begin_stroke(point(0), false);
+        assert!(app.mask_stroke.is_some());
+        for k in 0..5 {
+            let t = Instant::now();
+            for j in 1..=100 {
+                app.continue_stroke(point(k * 100 + j));
+            }
+            println!("mask block {k}: {:?}", t.elapsed());
+        }
+        app.end_stroke();
+        app.mask_edit = false;
+        app.doc = Document::new(2048, 1536);
+        for y in 0..24 {
+            for x in 0..32 {
+                app.doc.layers[0].pixels.tiles.insert((x, y), Tile::filled(from_rgba8([50, 90, 120, 255])));
+            }
+        }
+        app.begin_transform();
+        for i in 1..=3 {
+            let tr = app.transform.as_mut().unwrap();
+            tr.shift = [i as f64 * 5.0, 0.0];
+            tr.dirty = true;
+            let t = Instant::now();
+            app.update_transform(true);
+            println!("transform {i}: {:?}", t.elapsed());
+        }
+        let t = Instant::now();
+        app.update_transform(true);
+        println!("release: {:?}", t.elapsed());
+        let t = Instant::now();
+        while app.transform.as_ref().unwrap().job.is_some() {
+            std::thread::sleep(Duration::from_millis(1));
+            app.update_transform(true);
+        }
+        println!("wait for final pixels: {:?}", t.elapsed());
+        let t = Instant::now();
+        app.finish_transform(true);
+        println!("apply: {:?}", t.elapsed());
+        assert_ne!(app.doc.layers[0].pixels.get(2050, 5)[3], 0);
+    }
+
+    #[test]
+    #[ignore = "manual straight line drag benchmark"]
+    fn straight_drag_probe() {
+        for (length, size) in [(200, 32), (6000, 32), (6000, 128)] {
+            let mut app = PaintApp::new(None, pen::new_feed());
+            app.doc = Document::new(7680, 4320);
+            app.selected = vec![0];
+            app.straight = true;
+            app.brushes[app.brush].params.size = size as f32;
+            let start = InputPoint { x: 100.0, y: 100.0, pressure: 1.0 };
+            app.begin_stroke(start, false);
+            assert!(app.line_from.is_some());
+            let ctx = egui::Context::default();
+            let mut times = Vec::new();
+            for n in 0..9 {
+                ctx.begin_pass(Default::default());
+                let painter = ctx.debug_painter();
+                let t = Instant::now();
+                app.continue_stroke(InputPoint { x: start.x + length as f32, y: start.y + n as f32 * 3.0, pressure: 1.0 });
+                app.draw_straight_preview(&painter, Pos2::new);
+                let output = ctx.end_pass();
+                let mesh = ctx.tessellate(output.shapes, output.pixels_per_point);
+                times.push(t.elapsed());
+                assert!(!mesh.is_empty());
+            }
+            times.sort();
+            let t = Instant::now();
+            app.end_stroke();
+            println!("length {length} width {size} median {:?} release {:?}", times[4], t.elapsed());
+            assert_eq!(app.doc.undo_steps(), 1);
+        }
     }
 
     #[test]

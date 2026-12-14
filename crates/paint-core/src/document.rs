@@ -166,6 +166,44 @@ pub struct Document {
     redo: Vec<HistoryEntry>,
 }
 
+/// Снимок слоя для независимого расчёта трансформации без блокировки документа.
+#[derive(Clone)]
+pub struct TransformSource {
+    pub pixels: ColorMap,
+    pub mask: Option<MaskMap>,
+    pub selection: Selection,
+}
+
+impl TransformSource {
+    pub fn render(&self, warp: crate::selection::Warp, grid: Option<&crate::gridwarp::GridWarp>, mode: crate::resample::Mode) -> Self {
+        // Целочисленный сдвиг всего слоя не требует плотных буферов
+        // ресэмплинга. Особенно важно для разреженных больших документов.
+        if let crate::selection::Warp::Affine([1.0, 0.0, dx, 0.0, 1.0, dy]) = warp {
+            if grid.is_none() && self.selection.mask.tiles.is_empty()
+                && matches!(mode, crate::resample::Mode::Nearest | crate::resample::Mode::Bilinear)
+                && dx == dx as i32 as f64 && dy == dy as i32 as f64
+            {
+                let (dx, dy) = (dx as i32, dy as i32);
+                return Self {
+                    pixels: crate::selection::shift_pixels(&self.pixels, &self.selection, dx, dy),
+                    mask: self.mask.as_ref().map(|m| crate::selection::shift_mask(m, dx, dy)),
+                    selection: Selection::default(),
+                };
+            }
+        }
+        Self::map(&self.pixels, self.mask.as_ref(), |pixels| match grid {
+            Some(g) => crate::gridwarp::warp_pixels(pixels, &self.selection, g, mode),
+            None => crate::selection::warp_pixels(pixels, &self.selection, warp, mode),
+        })
+    }
+
+    fn map(pixels: &ColorMap, mask: Option<&MaskMap>, transform: impl Fn(&ColorMap) -> (ColorMap, MaskMap)) -> Self {
+        let (pixels, sel) = transform(pixels);
+        let mask = mask.map(|m| color_as_mask(&transform(&mask_as_color(m)).0));
+        Self { pixels, mask, selection: Selection { mask: sel } }
+    }
+}
+
 impl Document {
     pub fn new(width: u32, height: u32) -> Self {
         Self {
@@ -883,7 +921,7 @@ impl Document {
 
     /// Соединяет область с выделением (`selection::Combine`) — одна запись истории.
     pub fn select(&mut self, area: &MaskMap, mode: Combine) {
-        let mut next = self.selection.clone();
+        let mut next = if mode == Combine::Replace { Selection::default() } else { self.selection.clone() };
         next.combine(area, mode);
         if next != self.selection {
             self.perform(vec![Op::Selection { mask: next.mask }]);
@@ -905,7 +943,7 @@ impl Document {
     /// (`original`, `orig_sel`) и сдвигаются на (`dx`, `dy`); маска слоя (`orig_mask` — какой она
     /// была до сдвига) едет вместе с ними. Возвращает плитки для перерисовки.
     pub fn move_preview(&mut self, path: &[usize], original: &ColorMap, orig_mask: Option<&MaskMap>, orig_sel: &Selection, dx: i32, dy: i32) -> Vec<Key> {
-        let previous = if orig_sel.mask.tiles.is_empty() && original.tiles.len() >= 256 && crate::threads() >= 2 {
+        let previous = if original.tiles.len() >= 256 && crate::threads() >= 2 {
             self.layer_mut(path).map(|layer| std::mem::take(&mut layer.pixels))
         } else {
             None
@@ -940,18 +978,19 @@ impl Document {
 
     /// Как `transform_preview`, но с любым отображением (в том числе перспективой).
     pub fn warp_preview(&mut self, path: &[usize], original: &ColorMap, orig_mask: Option<&MaskMap>, orig_sel: &Selection, warp: crate::selection::Warp, mode: crate::resample::Mode) -> Vec<Key> {
-        let (pixels, sel) = crate::selection::warp_pixels(original, orig_sel, warp, mode);
-        let mask = orig_mask.map(|m| color_as_mask(&crate::selection::warp_pixels(&mask_as_color(m), orig_sel, warp, mode).0));
-        self.selection.mask = sel;
-        self.replace_preview(path, pixels, mask)
+        let result = TransformSource::map(original, orig_mask, |pixels| crate::selection::warp_pixels(pixels, orig_sel, warp, mode));
+        self.show_transform(path, result)
     }
 
     /// Показ деформации сеткой (как `warp_preview`).
     pub fn grid_preview(&mut self, path: &[usize], original: &ColorMap, orig_mask: Option<&MaskMap>, orig_sel: &Selection, grid: &crate::gridwarp::GridWarp, mode: crate::resample::Mode) -> Vec<Key> {
-        let (pixels, sel) = crate::gridwarp::warp_pixels(original, orig_sel, grid, mode);
-        let mask = orig_mask.map(|m| color_as_mask(&crate::gridwarp::warp_pixels(&mask_as_color(m), orig_sel, grid, mode).0));
-        self.selection.mask = sel;
-        self.replace_preview(path, pixels, mask)
+        let result = TransformSource::map(original, orig_mask, |pixels| crate::gridwarp::warp_pixels(pixels, orig_sel, grid, mode));
+        self.show_transform(path, result)
+    }
+
+    pub fn show_transform(&mut self, path: &[usize], result: TransformSource) -> Vec<Key> {
+        self.selection = result.selection;
+        self.replace_preview(path, result.pixels, result.mask)
     }
 
     /// Поставить слою пиксели (и маску, если есть) без записи в историю; плитки для перерисовки.
@@ -1286,7 +1325,14 @@ impl Document {
         }
         let mut tiles: TileBackup = Vec::new();
         for (key, a) in &area.tiles {
-            let sel = if clip { self.selection.tile(*key) } else { None };
+            let sel = if clip && !self.selection.mask.tiles.is_empty() {
+                let Some(tile) = self.selection.mask.tiles.get(key) else { continue };
+                Some(tile)
+            } else { None };
+            if sel.is_none() && !layer.preserve_opacity && a.0.iter().all(|&v| v as u32 == ONE) {
+                tiles.push((*key, Some(Tile::filled(blend_paint([0; 4], rgb, ONE, false)))));
+                continue;
+            }
             let mut t = layer.pixels.tiles.get(key).cloned().unwrap_or_else(|| Tile::filled([0; 4]));
             let mut any = false;
             for (i, px) in t.0.iter_mut().enumerate() {
@@ -1314,36 +1360,32 @@ impl Document {
     /// Откуда палочка и заливка берут цвет: сведённые слои с «Источником выбора», а если таких
     /// нет — пиксели слоя `path`.
     pub fn pick_source(&self, path: &[usize]) -> ColorMap {
-        fn only_sources(layers: &[Layer]) -> (Vec<Layer>, bool) {
-            let mut any = false;
-            let out = layers
-                .iter()
-                .map(|l| {
-                    let mut c = l.clone();
-                    match &l.children {
-                        Some(ch) => {
-                            let (inner, a) = only_sources(ch);
-                            any |= a || l.selection_source;
-                            if !l.selection_source {
-                                c.children = Some(inner);
-                            }
-                        }
-                        None => {
-                            any |= l.selection_source;
-                            if !l.selection_source {
-                                c.visible = false;
-                            }
-                        }
-                    }
-                    c
-                })
-                .collect();
-            (out, any)
+        self.pick_source_view(path).into_owned()
+    }
+
+    /// Без отмеченных источников читаем текущий слой напрямую.
+    pub fn pick_source_view(&self, path: &[usize]) -> std::borrow::Cow<'_, ColorMap> {
+        use std::borrow::Cow;
+        fn marked(layers: &[Layer]) -> bool {
+            layers.iter().any(|l| l.selection_source || l.children.as_deref().is_some_and(marked))
         }
-        let (layers, any) = only_sources(&self.layers);
-        if !any {
-            return self.layer(path).map(|l| l.pixels.clone()).unwrap_or_default();
+        if !marked(&self.layers) {
+            return self.layer(path).map(|l| Cow::Borrowed(&l.pixels)).unwrap_or_default();
         }
+        fn hide_others(layers: &mut [Layer]) {
+            for layer in layers {
+                if layer.selection_source {
+                    continue;
+                }
+                if let Some(children) = &mut layer.children {
+                    hide_others(children);
+                } else {
+                    layer.visible = false;
+                }
+            }
+        }
+        let mut layers = self.layers.clone();
+        hide_others(&mut layers);
         let mut out = ColorMap::new();
         let (tw, th) = ((self.width as i32 + TILE - 1) / TILE, (self.height as i32 + TILE - 1) / TILE);
         for ty in 0..th {
@@ -1355,7 +1397,7 @@ impl Document {
                 }
             }
         }
-        out
+        Cow::Owned(out)
     }
 
     /// Сведённое изображение всех видимых слоёв (без фона холста) — плитками.
@@ -1416,13 +1458,13 @@ impl Document {
     }
 
     /// Новые кривые слоя и их пиксели — одна запись истории.
-    pub fn set_vector_layer(&mut self, path: &[usize], vector: crate::layer::VectorData, pixels: ColorMap) -> Vec<Key> {
+    pub fn set_vector_layer(&mut self, path: &[usize], vector: crate::layer::VectorData, mut pixels: ColorMap) -> Vec<Key> {
         let Some(layer) = self.layer(path) else { return Vec::new() };
         let mut keys: Vec<Key> = layer.pixels.tiles.keys().copied().collect();
         keys.extend(pixels.tiles.keys().copied());
         keys.sort_unstable();
         keys.dedup();
-        let tiles: TileBackup = keys.iter().map(|k| (*k, pixels.tiles.get(k).cloned())).collect();
+        let tiles: TileBackup = keys.into_iter().map(|k| (k, pixels.tiles.remove(&k))).collect();
         self.perform(vec![Op::Vector { path: path.to_vec(), vector: Some(vector) }, Op::Tiles { path: path.to_vec(), tiles }])
     }
 
@@ -1780,17 +1822,28 @@ impl Document {
     /// `cover` — покрытие мазка (0..=ONE), `target` — значение маски, к которому ведёт мазок
     /// (0 — показать, 16384 — скрыть). Возвращает изменившиеся плитки.
     pub fn mask_stroke_preview(&mut self, path: &[usize], orig: &MaskMap, cover: &MaskMap, target: u16) -> Vec<Key> {
+        self.mask_stroke_tiles(path, orig, cover, target, cover.tiles.keys().copied())
+    }
+
+    /// При продолжении штриха меняются только плитки новых отпечатков.
+    pub fn mask_stroke_delta(&mut self, path: &[usize], orig: &MaskMap, stroke: &mut Stroke, target: u16) -> Vec<Key> {
+        let touched = stroke.take_touched();
+        self.mask_stroke_tiles(path, orig, &stroke.mask, target, touched)
+    }
+
+    fn mask_stroke_tiles(&mut self, path: &[usize], orig: &MaskMap, cover: &MaskMap, target: u16, changed: impl IntoIterator<Item = Key>) -> Vec<Key> {
         let Some(mask) = self.layer_mut(path).and_then(|l| l.mask.as_mut()) else { return Vec::new() };
         let target = target.min(0x4000) as i32;
         let mut keys = Vec::new();
-        for (key, c) in &cover.tiles {
-            let base = orig.tiles.get(key);
-            let tile = mask.hide.tile_mut(*key);
+        for key in changed {
+            let Some(c) = cover.tiles.get(&key) else { continue };
+            let base = orig.tiles.get(&key);
+            let tile = mask.hide.tile_mut(key);
             for (i, &cv) in c.0.iter().enumerate() {
                 let o = base.map_or(0, |t| t.0[i]) as i32;
                 tile.0[i] = (o + ((target - o) * cv as i32 + (ONE as i32) / 2) / ONE as i32).clamp(0, 0x4000) as u16;
             }
-            keys.push(*key);
+            keys.push(key);
         }
         keys
     }

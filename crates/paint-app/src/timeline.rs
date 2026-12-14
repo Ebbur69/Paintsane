@@ -65,7 +65,7 @@ fn anim_folders(layers: &[Layer], prefix: &mut Vec<usize>, out: &mut Vec<Vec<usi
     }
 }
 
-const EXPORTS: [(&str, &str); 4] = [("GIF…", "gif"), ("APNG…", "png"), ("PNG-кадры…", "png"), ("Видео MP4 (ffmpeg)…", "mp4")];
+const EXPORTS: [(&str, &str); 5] = [("GIF…", "gif"), ("APNG…", "png"), ("PNG-кадры…", "png"), ("Видео MP4 (ffmpeg)…", "mp4"), ("Спрайт-лист…", "png")];
 
 impl PaintApp {
     /// Папка анимации, в которой выбранный слой (или она сама).
@@ -295,7 +295,7 @@ impl PaintApp {
     }
 
     pub(crate) fn anim_export_default(&self, kind: u8) -> PathBuf {
-        let ext = EXPORTS[kind.min(3) as usize].1;
+        let ext = EXPORTS[kind.min(4) as usize].1;
         let base = self.file.clone().unwrap_or_else(|| paint_core::fs::current_dir().unwrap_or_default().join("animation"));
         let suffix = if kind == 1 { "apng.png".to_string() } else { ext.to_string() };
         base.with_extension(suffix)
@@ -311,6 +311,16 @@ impl PaintApp {
         let range = t.start..=t.end.max(t.start);
         let n = range.clone().count();
         let keep = self.doc.timeline.frame;
+        // Спрайт-лист: размер атласа проверяем до рендера кадров (защита памяти).
+        if kind == 4 {
+            let cols = ((n as f64).sqrt().ceil() as usize).max(1);
+            let rows = n.div_ceil(cols);
+            let (aw, ah) = (cols * w as usize, rows * h as usize);
+            if (aw as u64) * (ah as u64) > (1u64 << 29) {
+                self.status = trf("Спрайт-лист {0}×{1} слишком велик: нужно больше 2 ГБ памяти разом", &[&aw, &ah]);
+                return;
+            }
+        }
         let doc = &mut self.doc;
         // у марионеток пиксели — кадр таймлайна: пересчитать для каждого кадра
         let frames = range.map(|f| {
@@ -322,13 +332,19 @@ impl PaintApp {
             0 => ex::gif(&path, w, h, t.fps, t.looped, frames).map(|_| path.display().to_string()),
             1 => ex::apng_stream(&path, w, h, t.fps, t.looped, n, frames).map(|_| path.display().to_string()),
             2 => ex::png_sequence(&path, w, h, frames).map(|v| v.first().map_or(String::new(), |p| p.display().to_string())),
-            _ => ex::video(&path, w, h, t.fps, frames).map(|_| path.display().to_string()),
+            3 => ex::video(&path, w, h, t.fps, frames).map(|_| path.display().to_string()),
+            _ => {
+                let json = path.with_extension("json");
+                ex::sprite_sheet(&path, &json, w, h, 0, 0, t.fps, t.start, frames).map(|(aw, ah, _)| format!("{aw}×{ah} px: {} + {}", path.display(), json.display()))
+            },
         };
         self.doc.timeline.frame = keep;
         let keys = self.doc.update_puppets();
         self.invalidate(keys);
         self.status = match res {
+            Ok(p) if kind == 4 => trf("Спрайт-лист выведен: {0}", &[&p]),
             Ok(p) => trf("Анимация выведена ({0} кадров): {1}", &[&n, &p]),
+            Err(e) if kind == 4 => trf("Не удалось вывести спрайт-лист: {0}", &[&e]),
             Err(e) => trf("Не удалось вывести анимацию: {0}", &[&e]),
         };
     }

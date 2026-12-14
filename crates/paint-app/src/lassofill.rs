@@ -131,9 +131,9 @@ impl PaintApp {
         let st = self.lassofill;
         let area = if st.opts.enclosed {
             let src = match st.source {
-                0 => self.doc.layer(&self.selected).map(|l| l.pixels.clone()).unwrap_or_default(),
-                1 => self.doc.pick_source(&self.selected),
-                _ => self.doc.merged_pixels(),
+                0 => self.doc.layer(&self.selected).map(|l| std::borrow::Cow::Borrowed(&l.pixels)).unwrap_or_default(),
+                1 => self.doc.pick_source_view(&self.selected),
+                _ => std::borrow::Cow::Owned(self.doc.merged_pixels()),
             };
             paint_core::selection::lasso_fill(&lasso, &src, self.doc.width, self.doc.height, (points[0].x.floor() as i32, points[0].y.floor() as i32), st.opts)
         } else {

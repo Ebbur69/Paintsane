@@ -25,3 +25,23 @@ fn large_gradient_preview_speed() {
     }
     println!("gradient {:?}, fingerprint {fingerprint:016x}", elapsed);
 }
+
+#[test]
+fn gradient_preserves_unselected_tiles_and_overflow() {
+    let mut src = ColorMap::new();
+    let blue = [0, 0, ONE as u16, ONE as u16];
+    for x in [-1, 1, 80, 140, 179, 255] {
+        src.set(x, 1, blue);
+    }
+    let g = Gradient {
+        from: [0.0, 0.0], to: [8.0, 0.0], circle: false,
+        fg: [255, 0, 0], bg: Some([255, 0, 0]), reverse: false, s_curve: false,
+    };
+    let result = filters::gradient(&src, 150, 63, &g, &|x, _| if !(4..128).contains(&x) { ONE } else { 0 }, false);
+    for x in [-1, 80, 179, 255] {
+        assert_eq!(result.get(x, 1), blue);
+    }
+    for x in [1, 140] {
+        assert_eq!(result.get(x, 1), [ONE as u16, 0, 0, ONE as u16]);
+    }
+}
