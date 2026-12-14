@@ -137,6 +137,8 @@ pub(crate) struct Run {
     /// painted there.
     mine: Option<u64>,
     paused: bool,
+    /// When the last frame's painting ended: the time since is what drawing the screen took.
+    last: Option<Instant>,
     /// The chosen brush of each step (copies, taken at the start).
     brushes: [Option<paint_brush::Brush>; STEPS],
     strokes_done: usize,
@@ -419,6 +421,9 @@ impl PaintApp {
                     d.focus_pick = None;
                 }
             });
+            if !self.doc.selection.is_empty() {
+                ui.label(egui::RichText::new(tr("Есть выделение: картина пишется только внутри него.")).small());
+            }
             ui.add_enabled_ui(self.autopaint.is_none(), |ui| {
                 ui.checkbox(&mut self.autopaint_ui.layered, tr("Каждый шаг на своём слое"))
                     .on_hover_text(tr("Грунт, подмалёвок, живопись и акценты — отдельные слои в папке. Сверху слой «Мои мазки»: рисуйте на нём, пока идёт картина, — программа обходит ваши мазки."));
@@ -551,7 +556,7 @@ impl PaintApp {
         self.after_structure(Vec::new());
         self.thumbs.clear();
         let brushes = self.autopaint_ui.brushes.map(|i| i.and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone()));
-        self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, strokes_done: 0, brushes });
+        self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: 0, brushes });
     }
 
     /// A tap on the canvas while choosing the centre of interest.
@@ -593,8 +598,19 @@ impl PaintApp {
             ctx.request_repaint_after(Duration::from_millis(60));
             return;
         }
-        let budget = Duration::from_millis(self.autopaint_ui.speed.max(1) as u64);
+        let speed = Duration::from_millis(self.autopaint_ui.speed.max(1) as u64);
+        // painting takes a share of the time, not a fixed slice of each frame: where drawing the
+        // screen is slow (a browser, a big canvas) each frame paints longer, so it is not slow too
+        let gap = run.last.map(|l| l.elapsed()).unwrap_or_default().min(Duration::from_millis(200));
+        let budget = match self.autopaint_ui.speed {
+            0..=5 => speed,
+            6..=20 => speed.max(gap),
+            21..=100 => speed.max(gap * 3),
+            _ => speed.max(gap * 6),
+        };
         let started = Instant::now();
+        // with a selection, only inside it: the strokes outside are not painted at all
+        let selected = !self.doc.selection.is_empty();
         while started.elapsed() < budget {
             if run.pass.as_ref().is_none_or(|p| run.stroke >= p.strokes.len()) {
                 // the next pass, planned against the picture as it is now
@@ -624,6 +640,10 @@ impl PaintApp {
                     continue;
                 }
             }
+            if selected && s.points.iter().step_by(2).all(|p| self.doc.selection.amount(p.x as i32, p.y as i32) == 0) {
+                run.stroke += 1;
+                continue;
+            }
             let sheet = if self.autopaint_ui.layered || run.sheets.len() > 1 { sheet_of(pass.step) } else { Sheet::Paint };
             let Some(target) = paths.iter().find(|(k, _)| *k == sheet).or(paths.first()).map(|(_, p)| p.clone()) else { break };
             let mut st = match step_slot(pass.step).and_then(|k| run.brushes[k].as_ref()) {
@@ -648,6 +668,7 @@ impl PaintApp {
         if run.strokes_done % 200 == 0 {
             self.thumbs.clear();
         }
+        run.last = Some(Instant::now());
         self.autopaint = Some(run);
         ctx.request_repaint();
     }

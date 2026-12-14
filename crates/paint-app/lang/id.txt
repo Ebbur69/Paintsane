@@ -1643,3 +1643,4 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, dengan lapisan)
 Импрессионисты = Impresionis
 Каждый цвет мазка смешан из красок палитры, как пигменты. = Warna tiap goresan dicampur dari cat palet, seperti pigmen.
 Оэкаки = Oekaki
+Есть выделение: картина пишется только внутри него. = Ada seleksi: lukisan hanya dibuat di dalamnya.

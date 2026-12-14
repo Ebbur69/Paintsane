@@ -1642,3 +1642,4 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, avec calques)
 Импрессионисты = Impressionniste
 Каждый цвет мазка смешан из красок палитры, как пигменты. = La couleur de chaque touche est mélangée à partir des couleurs de la palette, comme des pigments.
 Оэкаки = Oekaki
+Есть выделение: картина пишется только внутри него. = Il y a une sélection : le tableau est peint seulement à l'intérieur.

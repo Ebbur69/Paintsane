@@ -1643,3 +1643,4 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, katmanlı)
 Импрессионисты = Empresyonist
 Каждый цвет мазка смешан из красок палитры, как пигменты. = Her darbenin rengi paletin boyalarından pigment gibi karıştırılır.
 Оэкаки = Oekaki
+Есть выделение: картина пишется только внутри него. = Bir seçim var: resim yalnızca içine yapılır.

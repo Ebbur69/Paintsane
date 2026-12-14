@@ -170,6 +170,8 @@ enum Stage {
     Lines,
     /// Blending away from the centre of interest.
     Soften,
+    /// The finest brush, only at the centre of interest: eyes, a mouth, fingers.
+    Detail,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -441,6 +443,10 @@ pub struct Painter {
     next: usize,
     /// Anime: the reference in flat tones (smoothed, a small palette, specks removed).
     poster: Option<Img>,
+    /// The few tones, not tidied: every small shape kept (for the detail pass).
+    poster_fine: Option<Img>,
+    /// How much fine drawing each place has (eyes, hair strands, fingers), 0..1.
+    fine: Vec<f32>,
     /// How much each place matters, 0..1: high at the centre of interest (detail, hard edges),
     /// low away from it (big strokes, lost edges).
     focus: Vec<f32>,
@@ -464,10 +470,12 @@ impl Painter {
             reference = reinvent(&reference, freedom, opts.seed);
         }
         adjust(&mut reference, &opts);
+        // faces and fine drawing, seen before the picture is simplified
+        let fine = fine_map(&reference);
+        let focus = focus_map(&reference, opts.focus.clamp(0.0, 1.0), opts.focus_point);
         if opts.style.painterly() && opts.style != Style::Pencil {
             simplify(&mut reference, opts.simplify.clamp(0.0, 1.0));
         }
-        let focus = focus_map(&reference, opts.focus.clamp(0.0, 1.0), opts.focus_point);
         let coarse = reference.blur((cw.max(ch) / 40).max(2)).gradient();
         let detail = opts.detail.clamp(0.0, 1.0);
         // freedom paints with bigger brushes
@@ -510,6 +518,7 @@ impl Painter {
                 if p.is_empty() {
                     p.push(Stage::Flat(0));
                 }
+                p.push(Stage::Detail);
                 if opts.edges {
                     p.push(Stage::Lines);
                 }
@@ -521,6 +530,9 @@ impl Painter {
                     p.push(Stage::Ground);
                 }
                 p.extend((0..radii.len()).map(Stage::Paint));
+                if opts.style != Style::Pointillism {
+                    p.push(Stage::Detail);
+                }
                 if opts.soften && opts.style != Style::Pencil {
                     p.push(Stage::Soften);
                 }
@@ -530,13 +542,16 @@ impl Painter {
                 p
             }
         };
-        let poster = matches!(opts.style, Style::Anime | Style::Oekaki).then(|| {
+        let (poster, poster_fine) = match matches!(opts.style, Style::Anime | Style::Oekaki).then(|| {
             // oekaki: the few colours of a drawing board's palette
             let colours = if opts.style == Style::Oekaki && opts.palette == 0 { (9.0 + detail * 9.0) as usize } else { opts.palette };
             posterize(&reference, detail, colours, opts.style == Style::Anime)
-        });
+        }) {
+            Some((a, b)) => (Some(a), Some(b)),
+            None => (None, None),
+        };
         let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
-        Painter { reference, opts, radii, plan, next: 0, poster, focus, coarse, mixes, rng, slant }
+        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, focus, coarse, mixes, rng, slant }
     }
 
     /// The steps of the painting, pass by pass.
@@ -552,6 +567,7 @@ impl Painter {
                 Stage::Flat(_) => Step::Flat,
                 Stage::Lines => Step::Lines,
                 Stage::Soften => Step::Soften,
+                Stage::Detail => Step::Refine,
             })
             .collect()
     }
@@ -591,6 +607,7 @@ impl Painter {
             Stage::Flat(k) => self.flat_pass(k, &canvas),
             Stage::Lines => self.lines(),
             Stage::Soften => self.soften(&canvas),
+            Stage::Detail => self.detail_pass(&canvas),
         };
         pass.blend = self.opts.blend.clamp(0.0, 4.0);
         Some(pass)
@@ -621,6 +638,62 @@ impl Painter {
             y += r * 1.5;
         }
         Pass { blend: 1.0, step: Step::Soften, kind: ToolKind::Smudge, size: r * 2.0, density: 0.55, strokes }
+    }
+
+    /// The finest brush, only at the centre of interest and where the picture has fine drawing:
+    /// eyes, a mouth, fingers, as a painter puts the last small touches where the eye goes.
+    fn detail_pass(&mut self, canvas: &Img) -> Pass {
+        let smallest = self.radii.last().copied().unwrap_or(3.0);
+        let flat = self.poster_fine.is_some();
+        let r = if flat { 1.2 } else { (smallest * 0.5).max(1.2) };
+        let seen = match &self.poster_fine {
+            Some(p) => p.clone(),
+            None => self.reference.blur((r * 0.5).round() as usize),
+        };
+        let grad = seen.gradient();
+        let (w, h) = (seen.w, seen.h);
+        let grid = (r * 1.5).max(2.0);
+        let threshold = 0.07 - 0.03 * self.opts.detail.clamp(0.0, 1.0);
+        let mut strokes = Vec::new();
+        let mut y = 0.0;
+        while y < h as f32 {
+            let mut x = 0.0;
+            while x < w as f32 {
+                let (cx, cy) = ((x + grid * 0.5).min(w as f32 - 1.0), (y + grid * 0.5).min(h as f32 - 1.0));
+                let i = cy as usize * w + cx as usize;
+                if self.focus_at(cx, cy) > 0.75 && self.fine[i] > 0.3 {
+                    let (mut worst, mut at) = (0.0f32, (cx, cy));
+                    let step = (grid / 3.0).max(1.0);
+                    let mut yy = y;
+                    while yy < (y + grid).min(h as f32) {
+                        let mut xx = x;
+                        while xx < (x + grid).min(w as f32) {
+                            let e = dist(seen.at(xx, yy), canvas.at(xx, yy));
+                            if e > worst {
+                                worst = e;
+                                at = (xx, yy);
+                            }
+                            xx += step;
+                        }
+                        yy += step;
+                    }
+                    if worst > threshold {
+                        if let Some(s) = self.curved_stroke(at.0, at.1, r, &seen, &grad, canvas, if flat { 0.0 } else { 0.5 }) {
+                            strokes.push(s);
+                        }
+                    }
+                }
+                x += grid;
+            }
+            y += grid;
+        }
+        let kind = match self.opts.style {
+            Style::Oekaki => ToolKind::Binary,
+            Style::Anime | Style::Pencil => ToolKind::Pencil,
+            Style::Watercolor => ToolKind::Water,
+            _ => ToolKind::Brush,
+        };
+        Pass { blend: 1.0, step: Step::Refine, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes }
     }
 
     /// The toned ground: broad soft strokes of a mid tone over everything. Watercolour and pencil
@@ -916,7 +989,7 @@ impl Painter {
                 }
             }
         }
-        let mut strokes = Vec::new();
+        let mut paths: Vec<(Vec<(f32, f32)>, [f32; 3])> = Vec::new();
         let mut seen = vec![false; w * h];
         let min_len = (6.0 + 10.0 * (1.0 - detail)) as usize;
         for start in 0..w * h {
@@ -956,7 +1029,7 @@ impl Painter {
                     break;
                 }
             }
-            if path.len() < min_len {
+            if path.len() < 3 {
                 continue;
             }
             // the darker of the two tones, deepened: a coloured line, as anime inking often has
@@ -969,7 +1042,16 @@ impl Painter {
             } else {
                 [base[0] * 0.28 + 0.03, base[1] * 0.25 + 0.02, base[2] * 0.28 + 0.04]
             };
-            let pts: Vec<(f32, f32)> = path.iter().step_by(3).chain(path.last()).map(|&(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).collect();
+            paths.push((path.iter().map(|&(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).collect(), ink));
+        }
+        // the traced bits joined into whole lines, as one pen stroke would draw them
+        let paths = join_lines(paths, (w.max(h) as f32 / 250.0).clamp(3.0, 8.0));
+        let mut strokes = Vec::new();
+        for (path, ink) in paths {
+            if path.len() < min_len {
+                continue;
+            }
+            let pts = smooth_line(&path);
             strokes.push(PlannedStroke { points: pressure_along(&pts, width), rgb: to_rgb(ink) });
         }
         // oekaki: an even pen of a few pixels, aliased
@@ -1399,7 +1481,20 @@ fn focus_map(img: &Img, strength: f32, chosen: Option<(f32, f32)>) -> Vec<f32> {
         })
         .collect();
     let interest = Img { w, h, px: raw.iter().map(|&v| [v; 3]).collect() }.blur((w.max(h) / 30).max(2));
-    let busy: Vec<f32> = interest.px.iter().map(|p| p[0]).collect();
+    let mut busy: Vec<f32> = interest.px.iter().map(|p| p[0]).collect();
+    // a face draws the eye before anything: fine drawing inside skin
+    let fine = fine_map(img);
+    let face_r = (w.max(h) / 25).max(3);
+    let skinny = Img { w, h, px: img.px.iter().map(|c| [if skin(*c) { 1.0 } else { 0.0 }; 3]).collect() }.blur(face_r);
+    let drawn = Img { w, h, px: fine.iter().map(|&v| [v; 3]).collect() }.blur(face_r);
+    let face: Vec<f32> = skinny.px.iter().zip(&drawn.px).map(|(s, d)| s[0] * d[0]).collect();
+    let face_top = face.iter().copied().fold(0.0f32, f32::max);
+    let busy_top = busy.iter().copied().fold(1e-6f32, f32::max);
+    if face_top > 0.02 {
+        for (b, f) in busy.iter_mut().zip(&face) {
+            *b += 1.2 * busy_top * f / face_top;
+        }
+    }
     let top = busy.iter().copied().fold(1e-6f32, f32::max);
     // the centre of interest: the busiest place, a little drawn toward the thirds of the picture
     let mut best = (0.0f32, w / 2, h / 2);
@@ -1472,7 +1567,7 @@ fn kmeans(px: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
 
 /// Anime's flat tones: the reference a little smoothed, in a small palette, with the specks
 /// (areas of a few pixels) taken by the tone around them.
-fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> Img {
+fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> (Img, Img) {
     let (w, h) = (reference.w, reference.h);
     let smooth = reference.blur(((w.max(h) as f32) / 500.0).round().max(1.0) as usize);
     // colour counts more than lightness: a yellow and a white of the same lightness stay apart
@@ -1511,17 +1606,116 @@ fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> Img {
     let grad = smooth.gradient();
     let mag = Img { w, h, px: grad.iter().map(|g| { let m = g[0].hypot(g[1]); [m, m, m] }).collect() };
     let busy = mag.blur(((w.max(h) as f32) / 60.0).round().max(2.0) as usize);
-    let px = out
-        .iter()
-        .enumerate()
-        .map(|(i, &k)| {
-            let cel = palette[k as usize];
-            let t = if soft { ((busy.px[i][0] - 0.006) / 0.012).clamp(0.0, 1.0) } else { 1.0 };
-            let c = smooth.px[i];
-            [0, 1, 2].map(|j| c[j] + (cel[j] - c[j]) * t)
+    let shade = |tones: &[u8]| -> Img {
+        let px = tones
+            .iter()
+            .enumerate()
+            .map(|(i, &k)| {
+                let cel = palette[k as usize];
+                let t = if soft { ((busy.px[i][0] - 0.006) / 0.012).clamp(0.0, 1.0) } else { 1.0 };
+                let c = smooth.px[i];
+                [0, 1, 2].map(|j| c[j] + (cel[j] - c[j]) * t)
+            })
+            .collect();
+        Img { w, h, px }
+    };
+    (shade(&out), shade(&idx))
+}
+
+/// Where the picture has fine drawing (eyes, a mouth, strands of hair, fingers), 0..1, and
+/// most of all where that drawing sits in skin: a face.
+fn fine_map(img: &Img) -> Vec<f32> {
+    let (w, h) = (img.w, img.h);
+    let near = img.blur(1);
+    let r = (w.max(h) / 150).max(2);
+    let small: Vec<f32> = img.px.iter().zip(&near.px).map(|(a, b)| (luma(*a) - luma(*b)).abs()).collect();
+    let fine = Img { w, h, px: small.iter().map(|&v| [v; 3]).collect() }.blur(r);
+    let top = fine.px.iter().map(|p| p[0]).fold(1e-6f32, f32::max);
+    fine.px.iter().map(|p| (p[0] / top).min(1.0)).collect()
+}
+
+/// Skin, roughly: warm, light to mid, not too saturated (anime skin is pale, photo skin deeper).
+fn skin(c: [f32; 3]) -> bool {
+    let l = luma(c);
+    c[0] >= c[1] && c[1] >= c[2] * 0.85 && c[0] - c[2] > 0.04 && c[0] - c[2] < 0.5 && (0.3..0.97).contains(&l)
+}
+
+/// Joins lines whose ends meet (within `gap` pixels) and run on in the same direction, into one.
+fn join_lines(mut paths: Vec<(Vec<(f32, f32)>, [f32; 3])>, gap: f32) -> Vec<(Vec<(f32, f32)>, [f32; 3])> {
+    // the direction a line leaves at its end, looking a few points back
+    fn heading(p: &[(f32, f32)]) -> (f32, f32) {
+        let n = p.len();
+        let a = p[n.saturating_sub(6)];
+        let b = p[n - 1];
+        let l = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-3);
+        ((b.0 - a.0) / l, (b.1 - a.1) / l)
+    }
+    loop {
+        let mut joined = false;
+        let mut i = 0;
+        while i < paths.len() {
+            let mut best: Option<(usize, bool, f32)> = None;
+            let end = *paths[i].0.last().unwrap_or(&(0.0, 0.0));
+            let dir = heading(&paths[i].0);
+            for j in 0..paths.len() {
+                if j == i {
+                    continue;
+                }
+                let q = &paths[j].0;
+                // join to j's start (as is) or to its end (j reversed)
+                for (rev, at, next) in [(false, q[0], q[q.len().min(6) - 1]), (true, q[q.len() - 1], q[q.len().saturating_sub(6)])] {
+                    let d = ((at.0 - end.0).powi(2) + (at.1 - end.1).powi(2)).sqrt();
+                    if d > gap {
+                        continue;
+                    }
+                    let l = ((next.0 - at.0).powi(2) + (next.1 - at.1).powi(2)).sqrt().max(1e-3);
+                    let on = ((next.0 - at.0) / l * dir.0 + (next.1 - at.1) / l * dir.1).max(-1.0);
+                    if on < 0.4 {
+                        continue;
+                    }
+                    let score = d - on * gap;
+                    if best.is_none_or(|b| score < b.2) {
+                        best = Some((j, rev, score));
+                    }
+                }
+            }
+            if let Some((j, rev, _)) = best {
+                let (mut other, _) = paths.remove(j);
+                if rev {
+                    other.reverse();
+                }
+                let i2 = if j < i { i - 1 } else { i };
+                paths[i2].0.extend(other);
+                joined = true;
+                i = i2;
+            } else {
+                i += 1;
+            }
+        }
+        if !joined {
+            break;
+        }
+    }
+    paths
+}
+
+/// A traced pixel path made smooth: its stair steps averaged away, then thinned to every third
+/// point.
+fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
+    let n = path.len();
+    let mut out: Vec<(f32, f32)> = (0..n)
+        .map(|i| {
+            let (a, b) = (i.saturating_sub(2), (i + 2).min(n - 1));
+            let k = (b - a + 1) as f32;
+            let (sx, sy) = path[a..=b].iter().fold((0.0, 0.0), |s, p| (s.0 + p.0, s.1 + p.1));
+            (sx / k, sy / k)
         })
+        .step_by(3)
         .collect();
-    Img { w, h, px }
+    if let Some(l) = path.last() {
+        out.push(*l);
+    }
+    out
 }
 
 fn to_rgb(c: [f32; 3]) -> [u8; 3] {
