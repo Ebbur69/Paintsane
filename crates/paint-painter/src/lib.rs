@@ -43,14 +43,16 @@ pub enum Style {
     /// Oekaki: as drawn on the old Japanese drawing boards of the web: a few flat colours,
     /// aliased pen (no smoothing), even black outlines.
     Oekaki,
+    /// Manga: black and white: ink lines, solid blacks, and screentone dots for the greys.
+    Manga,
 }
 
 impl Style {
-    pub const ALL: [Style; 8] = [Style::Oil, Style::Impressionism, Style::Watercolor, Style::Pointillism, Style::Pencil, Style::Anime, Style::Oekaki, Style::Pixel];
+    pub const ALL: [Style; 9] = [Style::Oil, Style::Impressionism, Style::Watercolor, Style::Pointillism, Style::Pencil, Style::Anime, Style::Oekaki, Style::Manga, Style::Pixel];
 
     /// A painterly style: ground, brushes big to small, accents.
     fn painterly(self) -> bool {
-        !matches!(self, Style::Pixel | Style::Anime | Style::Oekaki)
+        !matches!(self, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga)
     }
 }
 
@@ -172,6 +174,8 @@ enum Stage {
     Soften,
     /// The finest brush, only at the centre of interest: eyes, a mouth, fingers.
     Detail,
+    /// Manga: screentone dots for the greys.
+    Tones,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -265,6 +269,8 @@ pub enum Step {
     Flat,
     Lines,
     Soften,
+    /// Manga: the screentone.
+    Tones,
 }
 
 /// One pass: strokes of one brush at one size.
@@ -512,6 +518,18 @@ impl Painter {
         let slant = (rng.s() * 18.0f32).to_radians();
         let plan = match opts.style {
             Style::Pixel => vec![Stage::Pixels],
+            Style::Manga => {
+                // the blacks filled, then the tones, then the ink on top
+                let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
+                if p.is_empty() {
+                    p.push(Stage::Flat(0));
+                }
+                p.push(Stage::Tones);
+                if opts.edges {
+                    p.push(Stage::Lines);
+                }
+                p
+            }
             Style::Anime | Style::Oekaki => {
                 // cels fill from big to a few pixels; no ground, no painterly refinement
                 let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
@@ -542,7 +560,12 @@ impl Painter {
                 p
             }
         };
-        let (poster, poster_fine) = match matches!(opts.style, Style::Anime | Style::Oekaki).then(|| {
+        let (poster, poster_fine) = match matches!(opts.style, Style::Anime | Style::Oekaki | Style::Manga).then(|| {
+            if opts.style == Style::Manga {
+                // the lines follow the colours' borders, though only black and white are painted
+                let colour = posterize(&reference, detail, 0, false).0;
+                return (manga_blacks(&reference, detail), colour);
+            }
             // oekaki: the few colours of a drawing board's palette
             let colours = if opts.style == Style::Oekaki && opts.palette == 0 { (9.0 + detail * 9.0) as usize } else { opts.palette };
             posterize(&reference, detail, colours, opts.style == Style::Anime)
@@ -568,6 +591,7 @@ impl Painter {
                 Stage::Lines => Step::Lines,
                 Stage::Soften => Step::Soften,
                 Stage::Detail => Step::Refine,
+                Stage::Tones => Step::Tones,
             })
             .collect()
     }
@@ -608,6 +632,7 @@ impl Painter {
             Stage::Lines => self.lines(),
             Stage::Soften => self.soften(&canvas),
             Stage::Detail => self.detail_pass(&canvas),
+            Stage::Tones => self.tones(),
         };
         pass.blend = self.opts.blend.clamp(0.0, 4.0);
         Some(pass)
@@ -694,6 +719,42 @@ impl Painter {
             _ => ToolKind::Brush,
         };
         Pass { blend: 1.0, step: Step::Refine, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes }
+    }
+
+    /// Manga screentone: a grid of dots at 45°, each as big as the grey under it is dark; none
+    /// where it is white or already black.
+    fn tones(&mut self) -> Pass {
+        let (w, h) = (self.reference.w as f32, self.reference.h as f32);
+        let detail = self.opts.detail.clamp(0.0, 1.0);
+        let s = (w.max(h) / (110.0 + 90.0 * detail) * self.opts.brush_scale.clamp(0.3, 3.0)).max(3.0);
+        let seen = self.reference.blur((s * 0.5).round() as usize);
+        let rmax = s * 0.62;
+        let (lo, hi) = (BLACK, 0.86);
+        let mut strokes = Vec::new();
+        // the grid turned 45°: along u and v, each step s
+        let (c, sn) = (std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
+        let reach = (w + h) / s;
+        let mut v = -reach;
+        while v <= reach {
+            let mut u = -reach;
+            while u <= reach {
+                let x = (u * c - v * sn) * s + w * 0.5;
+                let y = (u * sn + v * c) * s + h * 0.5;
+                if x >= 0.0 && y >= 0.0 && x < w && y < h {
+                    let l = luma(seen.at(x, y));
+                    if l > lo && l < hi {
+                        // dot area = how dark, of the cell
+                        let cover = ((hi - l) / (hi - lo)).clamp(0.0, 1.0);
+                        let r = s * (cover / std::f32::consts::PI).sqrt();
+                        let pressure = (r / rmax).clamp(0.05, 1.0);
+                        strokes.push(PlannedStroke { points: vec![InputPoint { x, y, pressure }, InputPoint { x: x + 0.05, y, pressure }], rgb: [12, 12, 14] });
+                    }
+                }
+                u += 1.0;
+            }
+            v += 1.0;
+        }
+        Pass { blend: 1.0, step: Step::Tones, kind: ToolKind::Pencil, size: rmax * 2.0, density: 1.0, strokes }
     }
 
     /// The toned ground: broad soft strokes of a mid tone over everything. Watercolour and pencil
@@ -801,7 +862,7 @@ impl Painter {
             Style::Watercolor => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Water }, if first { 0.55 } else { 0.75 }),
             Style::Impressionism => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Brush }, 1.0),
             Style::Pointillism => (ToolKind::Pencil, 1.0),
-            Style::Pencil | Style::Pixel | Style::Anime | Style::Oekaki => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
+            Style::Pencil | Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
         };
         let size = if self.opts.style == Style::Pointillism { (r * 1.7).max(1.0) } else { (r * 2.2).max(1.0) };
         Pass { blend: 1.0, step: if first { Step::BlockIn } else { Step::Refine }, kind, size, density, strokes }
@@ -943,14 +1004,25 @@ impl Painter {
     /// Anime: the line art. Lines run along the borders between the flat tones (where they differ
     /// enough), dark, tapering at both ends as an inked line does.
     fn lines(&mut self) -> Pass {
-        let Some(poster) = self.poster.clone() else { return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
+        let shapes = if self.opts.style == Style::Manga { self.poster_fine.clone() } else { self.poster.clone() };
+        let Some(poster) = shapes else { return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
         let (w, h) = (poster.w, poster.h);
         let detail = self.opts.detail.clamp(0.0, 1.0);
         let width = (w.max(h) as f32 / 650.0).clamp(1.4, 5.0) * (1.15 - 0.3 * detail) * self.opts.line_width.clamp(0.1, 5.0);
         // a border pixel: its right or lower neighbour has another tone, and the picture has a
         // real edge there (not a smooth shading that the few tones cut into bands)
         let reference = self.reference.clone();
-        let grad = reference.blur(1).gradient();
+        // the edge's strength in colour, not only in lightness: red against a grey of the same
+        // lightness is still an edge
+        let soft = reference.blur(1);
+        let grad: Vec<[f32; 2]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                let gx = dist(soft.at(x + 1.0, y), soft.at(x - 1.0, y)) * 0.5;
+                let gy = dist(soft.at(x, y + 1.0), soft.at(x, y - 1.0)) * 0.5;
+                [gx, gy]
+            })
+            .collect();
         let mut edge = vec![false; w * h];
         let mut other = vec![[0.0f32; 3]; w * h];
         for y in 0..h {
@@ -1036,7 +1108,7 @@ impl Painter {
             let i = start;
             let (a, b) = (poster.px[i], other[i]);
             let base = if luma(a) < luma(b) { a } else { b };
-            let ink = if self.opts.style == Style::Oekaki {
+            let ink = if matches!(self.opts.style, Style::Oekaki | Style::Manga) {
                 // a plain black pen
                 [0.06, 0.05, 0.07]
             } else {
@@ -1233,7 +1305,14 @@ impl Pass {
                 b.params.min_size = 1.0;
                 b.params.spacing = 0.1;
             }
-            (Style::Anime, _) if self.step == Step::Lines => {
+            (Style::Manga, _) if self.step == Step::Tones => {
+                // screentone: a round dot whose size is the pen's pressure
+                b.params.size_by_pressure = true;
+                b.params.density_by_pressure = false;
+                b.params.hardness = 1.0;
+                b.params.min_size = 0.0;
+            }
+            (Style::Anime | Style::Manga, _) if self.step == Step::Lines => {
                 // an inking pen: thin at both ends, full in the middle
                 b.params.min_size = 0.15;
                 b.params.hardness = 1.0;
@@ -1246,7 +1325,7 @@ impl Pass {
                 b.params.hardness = 1.0;
                 b.params.min_size = 1.0;
             }
-            (Style::Anime, _) => {
+            (Style::Anime | Style::Manga, _) => {
                 // cels: hard edge, even colour, no taper
                 b.params.size_by_pressure = false;
                 b.params.density_by_pressure = false;
@@ -1620,6 +1699,118 @@ fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> (Img, 
         Img { w, h, px }
     };
     (shade(&out), shade(&idx))
+}
+
+/// One's own sketch, coloured: the dark lines stay, and every shape they close is filled with
+/// the colour scribbled into it (its average); a shape with no colour in it stays paper white.
+/// RGBA in, RGBA out, the same size. The result is the picture the painter then paints from.
+pub fn colour_sketch(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let n = w * h;
+    if rgba.len() < n * 4 || n == 0 {
+        return rgba.to_vec();
+    }
+    let px: Vec<[f32; 3]> = (0..n)
+        .map(|i| {
+            let a = rgba[i * 4 + 3] as f32 / 255.0;
+            // transparent is paper
+            [0, 1, 2].map(|k| rgba[i * 4 + k] as f32 / 255.0 * a + (1.0 - a))
+        })
+        .collect();
+    let chroma = |c: [f32; 3]| c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+    // the lines: dark and not coloured; thickened by a pixel, so small gaps close
+    let thin: Vec<bool> = px.iter().map(|c| luma(*c) < 0.45 && chroma(*c) < 0.2).collect();
+    let mut line = thin.clone();
+    for y in 0..h {
+        for x in 0..w {
+            if thin[y * w + x] {
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (x as i32 + dx, y as i32 + dy);
+                    if nx >= 0 && ny >= 0 && (nx as usize) < w && (ny as usize) < h {
+                        line[ny as usize * w + nx as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    // the shapes between the lines
+    let mut label = vec![u32::MAX; n];
+    let mut sums: Vec<([f32; 3], f32, usize)> = Vec::new();
+    // the colours scribbled into the shape, counted by kind: the most used one fills it, not a
+    // muddy average of all
+    let mut kinds: std::collections::HashMap<u16, ([f32; 3], f32)> = std::collections::HashMap::new();
+    let mut stack = Vec::new();
+    for start in 0..n {
+        if line[start] || label[start] != u32::MAX {
+            continue;
+        }
+        let id = sums.len() as u32;
+        let (mut size, mut hints) = (0usize, 0.0f32);
+        kinds.clear();
+        label[start] = id;
+        stack.push(start);
+        while let Some(i) = stack.pop() {
+            size += 1;
+            let c = px[i];
+            // a scribbled colour: coloured, or a grey that is not paper
+            if chroma(c) > 0.1 || (luma(c) < 0.88 && !thin[i]) {
+                let q = c.map(|v| (v * 7.99) as u16);
+                let e = kinds.entry(q[0] << 6 | q[1] << 3 | q[2]).or_insert(([0.0; 3], 0.0));
+                for k in 0..3 {
+                    e.0[k] += c[k];
+                }
+                e.1 += 1.0;
+                hints += 1.0;
+            }
+            let (x, y) = (i % w, i / w);
+            for (nx, ny) in [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)] {
+                if nx < w && ny < h {
+                    let j = ny * w + nx;
+                    if !line[j] && label[j] == u32::MAX {
+                        label[j] = id;
+                        stack.push(j);
+                    }
+                }
+            }
+        }
+        let top = kinds.values().max_by(|a, b| a.1.total_cmp(&b.1)).copied().unwrap_or(([0.0; 3], 0.0));
+        let _ = hints;
+        sums.push((top.0, top.1, size));
+    }
+    let fills: Vec<Option<[f32; 3]>> = sums.iter().map(|(sum, hints, size)| (*hints >= 3.0 && *hints / *size as f32 > 0.001).then(|| sum.map(|v| v / hints))).collect();
+    let mut out = vec![255u8; n * 4];
+    for i in 0..n {
+        let c = if thin[i] {
+            px[i]
+        } else if line[i] {
+            // the thickening: the shape beside it, so lines stay their own width
+            let (x, y) = (i % w, i / w);
+            [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)]
+                .iter()
+                .filter(|(nx, ny)| *nx < w && *ny < h)
+                .find_map(|(nx, ny)| {
+                    let l = label[ny * w + nx];
+                    (l != u32::MAX).then(|| fills[l as usize].unwrap_or([1.0; 3]))
+                })
+                .unwrap_or(px[i])
+        } else {
+            fills[label[i] as usize].unwrap_or([1.0; 3])
+        };
+        let b = to_rgb(c);
+        out[i * 4..i * 4 + 3].copy_from_slice(&b);
+    }
+    out
+}
+
+/// Below this lightness, manga fills solid black.
+const BLACK: f32 = 0.2;
+
+/// Manga's solid blacks: black where the picture is darkest, white paper elsewhere (the greys
+/// come later as screentone).
+fn manga_blacks(reference: &Img, detail: f32) -> Img {
+    let (w, h) = (reference.w, reference.h);
+    let smooth = reference.blur(((w.max(h) as f32) / (300.0 + 300.0 * detail)).round().max(1.0) as usize);
+    let px = smooth.px.iter().map(|c| if luma(*c) < BLACK { [0.05, 0.05, 0.06] } else { [1.0, 1.0, 1.0] }).collect();
+    Img { w, h, px }
 }
 
 /// Where the picture has fine drawing (eyes, a mouth, strands of hair, fingers), 0..1, and

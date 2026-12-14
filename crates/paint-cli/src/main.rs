@@ -201,6 +201,7 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         Some("pixel") => Style::Pixel,
         Some("anime") => Style::Anime,
         Some("oekaki") => Style::Oekaki,
+        Some("manga") => Style::Manga,
         Some("impression") => Style::Impressionism,
         Some("dots") => Style::Pointillism,
         _ => Style::Oil,
@@ -228,7 +229,17 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         }
     }
-    let mut painter = Painter::new(&rgba, rw as usize, rh as usize, cw as usize, ch as usize, opts);;
+    // SKETCH=1: the reference is one's own sketch, coloured from its scribbles first
+    let rgba = if std::env::var("SKETCH").is_ok_and(|v| v == "1") {
+        let c = paint_painter::colour_sketch(&rgba, rw as usize, rh as usize);
+        if let Ok(p) = std::env::var("SKETCH_OUT") {
+            let _ = paint_core::io::save_png(Path::new(&p), rw, rh, &c);
+        }
+        c
+    } else {
+        rgba
+    };
+    let mut painter = Painter::new(&rgba, rw as usize, rh as usize, cw as usize, ch as usize, opts);
     let mut doc = Document::new(cw, ch);
     let started = std::time::Instant::now();
     let mut n = 0;

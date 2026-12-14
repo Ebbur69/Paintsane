@@ -15,6 +15,9 @@ enum Source {
     Trace,
     /// A reference image window, by id.
     Ref(u64),
+    /// One's own sketch on the canvas: its lines kept, its shapes filled with the colours
+    /// scribbled into them, then painted.
+    Sketch,
 }
 
 /// The window's choices, kept while the program runs.
@@ -48,6 +51,7 @@ enum Sheet {
     Pixels,
     Flat,
     Lines,
+    Tones,
 }
 
 fn sheet_of(s: Step) -> Sheet {
@@ -60,6 +64,22 @@ fn sheet_of(s: Step) -> Sheet {
         Step::Pixels => Sheet::Pixels,
         Step::Flat => Sheet::Flat,
         Step::Lines => Sheet::Lines,
+        Step::Tones => Sheet::Tones,
+    }
+}
+
+/// What the painter is doing in this step, and why: as a painter would say it.
+fn explain(s: Step) -> &'static str {
+    match s {
+        Step::Ground => tr("Грунт: тон под всей картиной, чтобы белая бумага не светилась между мазками."),
+        Step::BlockIn => tr("Крупные формы: сначала большие пятна света и тени, тёмное раньше светлого. Детали подождут."),
+        Step::Refine => tr("Уточнение: кисть всё меньше и только там, где картина ещё отличается от образца, больше всего у центра внимания."),
+        Step::Accents => tr("Акценты: несколько чётких мазков по главным краям, чтобы глаз знал, куда смотреть."),
+        Step::Soften => tr("Смешивание: края вдали от центра внимания теряются, у центра остаются резкими."),
+        Step::Flat => tr("Заливка: ровные пятна немногих цветов, от больших к маленьким, как в аниме."),
+        Step::Lines => tr("Контуры: линии по рисунку образца и по настоящим краям, тонкие на концах, как тушью."),
+        Step::Pixels => tr("Пиксели: картина по сетке, немногими цветами, с тёмными краями, чтобы читалась."),
+        Step::Tones => tr("Растр: серые тона точками разного размера, как скринтон в манге."),
     }
 }
 
@@ -72,6 +92,7 @@ fn sheet_name(s: Sheet) -> &'static str {
         Sheet::Pixels => tr("Пиксели"),
         Sheet::Flat => tr("Заливка цветом"),
         Sheet::Lines => tr("Контуры"),
+        Sheet::Tones => tr("Растр"),
     }
 }
 
@@ -151,6 +172,7 @@ fn style_name(s: Style) -> &'static str {
         Style::Pencil => tr("Карандаш"),
         Style::Anime => tr("Аниме"),
         Style::Oekaki => tr("Оэкаки"),
+        Style::Manga => tr("Манга"),
         Style::Pixel => tr("Пиксель-арт"),
         Style::Impressionism => tr("Импрессионизм"),
         Style::Pointillism => tr("Пуантилизм"),
@@ -206,12 +228,12 @@ fn speed_name(ms: u32) -> &'static str {
 /// The finer choices, under "More settings"; which ones show depends on the style.
 fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
     let o = &mut d.opts;
-    let painterly = !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki);
+    let painterly = !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga);
     egui::Grid::new("autopaint_more").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
         ui.label(if o.style == Style::Pixel { tr("Размер пикселя") } else { tr("Размер кисти") });
         ui.add(egui::Slider::new(&mut o.brush_scale, 0.3..=3.0).logarithmic(true).fixed_decimals(1).suffix("×"));
         ui.end_row();
-        if painterly || matches!(o.style, Style::Anime | Style::Oekaki) {
+        if painterly || matches!(o.style, Style::Anime | Style::Oekaki | Style::Manga) {
             ui.label(tr("Длина мазков"));
             ui.add(egui::Slider::new(&mut o.stroke_length, 0.2..=3.0).fixed_decimals(1).suffix("×"));
             ui.end_row();
@@ -258,7 +280,7 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             o.palette = n as usize;
             ui.end_row();
         }
-        if matches!(o.style, Style::Anime | Style::Oekaki) {
+        if matches!(o.style, Style::Anime | Style::Oekaki | Style::Manga) {
             ui.label(tr("Толщина линий"));
             ui.add(egui::Slider::new(&mut o.line_width, 0.3..=3.0).fixed_decimals(1).suffix("×"));
             ui.end_row();
@@ -325,6 +347,7 @@ fn step_name(s: Step) -> &'static str {
         Step::Flat => tr("Заливка цветом"),
         Step::Lines => tr("Контуры"),
         Step::Soften => tr("Смешивание"),
+        Step::Tones => tr("Растр"),
     }
 }
 
@@ -352,9 +375,12 @@ impl PaintApp {
                             Source::Ref(id) => self.refs.iter().find(|r| r.id == id).map_or_else(|| tr("Холст как сейчас").to_string(), |r| r.name.clone()),
                             Source::Trace => self.trace.as_ref().map_or_else(|| tr("Холст как сейчас").to_string(), |t| t.name.clone()),
                             Source::Canvas => tr("Холст как сейчас").to_string(),
+                            Source::Sketch => tr("Мой набросок (раскрасить)").to_string(),
                         };
                         egui::ComboBox::from_id_salt("autopaint_source").selected_text(name).width(200.0).show_ui(ui, |ui| {
                             ui.selectable_value(&mut d.source, Source::Canvas, tr("Холст как сейчас"));
+                            ui.selectable_value(&mut d.source, Source::Sketch, tr("Мой набросок (раскрасить)"))
+                                .on_hover_text(tr("Линии вашего наброска остаются, а каждая замкнутая область заливается цветом, который вы в ней начеркали. Цвета рисуйте на слое под линиями."));
                             if let Some(t) = &self.trace {
                                 ui.selectable_value(&mut d.source, Source::Trace, &t.name);
                             }
@@ -394,7 +420,7 @@ impl PaintApp {
                         }
                     });
                     ui.end_row();
-                    if !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki) {
+                    if !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga) {
                         ui.label(tr("Палитра")).on_hover_text(tr("Каждый цвет мазка смешан из красок палитры, как пигменты."));
                         egui::ComboBox::from_id_salt("autopaint_palette").selected_text(palette_name(o.palette_paints)).show_ui(ui, |ui| {
                             for p in Palette::ALL {
@@ -439,6 +465,9 @@ impl PaintApp {
                 };
                 ui.label(trf("Шаг {0} из {1}: {2}", &[&n, &total, &what]));
                 ui.add(egui::ProgressBar::new(((n - 1) as f32 + frac) / total as f32).show_percentage());
+                if let Some(p) = &run.pass {
+                    ui.add(egui::Label::new(egui::RichText::new(explain(p.step)).italics()).wrap());
+                }
                 ui.horizontal(|ui| {
                     if ui.button(if run.paused { tr("Продолжить") } else { tr("Пауза") }).clicked() {
                         pause = true;
@@ -502,6 +531,7 @@ impl PaintApp {
                 None => (self.doc.flatten(), w, h),
             },
             Source::Canvas => (self.doc.flatten(), w, h),
+            Source::Sketch => (paint_painter::colour_sketch(&self.doc.flatten(), w, h), w, h),
         };
         if rw == 0 || rh == 0 {
             return;
