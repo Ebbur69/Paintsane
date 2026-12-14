@@ -4,7 +4,7 @@
 //! accents; see the crate for how it plans.
 
 use super::*;
-use paint_painter::{ColorMode, Ground, Harmony, Options, Painter, Pass, Step, Style};
+use paint_painter::{ColorMode, Ground, Harmony, Options, Painter, Palette, Pass, Step, Style};
 
 /// The picture to paint.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,6 +30,66 @@ pub(crate) struct Dialog {
     speed: u32,
     /// The brush of each step, from the brush grid (its index), or the style's own (`None`).
     brushes: [Option<usize>; STEPS],
+    /// Each step on a layer of its own, in a folder (else all on one layer).
+    layered: bool,
+    /// The next tap on the canvas sets the centre of interest.
+    pub picking_focus: bool,
+    /// The centre of interest chosen (canvas pixels); `None`: found in the picture.
+    focus_pick: Option<(f32, f32)>,
+}
+
+/// The layers of a painting: the steps that belong together share one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Sheet {
+    Ground,
+    Under,
+    Paint,
+    Accents,
+    Pixels,
+    Flat,
+    Lines,
+}
+
+fn sheet_of(s: Step) -> Sheet {
+    match s {
+        Step::Ground => Sheet::Ground,
+        Step::BlockIn => Sheet::Under,
+        // blending works in the paint it blends: on the painting's own layer
+        Step::Refine | Step::Soften => Sheet::Paint,
+        Step::Accents => Sheet::Accents,
+        Step::Pixels => Sheet::Pixels,
+        Step::Flat => Sheet::Flat,
+        Step::Lines => Sheet::Lines,
+    }
+}
+
+fn sheet_name(s: Sheet) -> &'static str {
+    match s {
+        Sheet::Ground => tr("Грунт"),
+        Sheet::Under => tr("Подмалёвок"),
+        Sheet::Paint => tr("Живопись"),
+        Sheet::Accents => tr("Акценты"),
+        Sheet::Pixels => tr("Пиксели"),
+        Sheet::Flat => tr("Заливка цветом"),
+        Sheet::Lines => tr("Контуры"),
+    }
+}
+
+/// The path of the layer with this uid.
+fn find_uid(layers: &[paint_core::Layer], uid: u64, path: &mut Vec<usize>) -> bool {
+    for (i, l) in layers.iter().enumerate() {
+        path.push(i);
+        if l.uid == uid {
+            return true;
+        }
+        if let Some(c) = &l.children {
+            if find_uid(c, uid, path) {
+                return true;
+            }
+        }
+        path.pop();
+    }
+    false
 }
 
 /// The steps whose brush can be chosen.
@@ -61,7 +121,7 @@ fn default_opts() -> Options {
 
 impl Default for Dialog {
     fn default() -> Self {
-        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, opts: default_opts(), speed: 14, brushes: [None; STEPS] }
+        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None }
     }
 }
 
@@ -71,8 +131,12 @@ pub(crate) struct Run {
     style: Style,
     pass: Option<Pass>,
     stroke: usize,
-    /// The layer it paints on.
-    layer: Vec<usize>,
+    /// The layers it paints on (by uid, so that they are found wherever they move).
+    sheets: Vec<(Sheet, u64)>,
+    /// The layer one paints on oneself, meanwhile (by uid): the painter leaves alone what is
+    /// painted there.
+    mine: Option<u64>,
+    paused: bool,
     /// The chosen brush of each step (copies, taken at the start).
     brushes: [Option<paint_brush::Brush>; STEPS],
     strokes_done: usize,
@@ -84,9 +148,20 @@ fn style_name(s: Style) -> &'static str {
         Style::Watercolor => tr("Акварелью"),
         Style::Pencil => tr("Карандаш"),
         Style::Anime => tr("Аниме"),
+        Style::Oekaki => tr("Оэкаки"),
         Style::Pixel => tr("Пиксель-арт"),
         Style::Impressionism => tr("Импрессионизм"),
         Style::Pointillism => tr("Пуантилизм"),
+    }
+}
+
+fn palette_name(p: Palette) -> &'static str {
+    match p {
+        Palette::Free => tr("Любые цвета"),
+        Palette::Zorn => tr("Палитра Цорна"),
+        Palette::Primaries => tr("Основные цвета"),
+        Palette::Earth => tr("Земли"),
+        Palette::Impressionist => tr("Импрессионисты"),
     }
 }
 
@@ -129,12 +204,12 @@ fn speed_name(ms: u32) -> &'static str {
 /// The finer choices, under "More settings"; which ones show depends on the style.
 fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
     let o = &mut d.opts;
-    let painterly = !matches!(o.style, Style::Pixel | Style::Anime);
+    let painterly = !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki);
     egui::Grid::new("autopaint_more").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
         ui.label(if o.style == Style::Pixel { tr("Размер пикселя") } else { tr("Размер кисти") });
         ui.add(egui::Slider::new(&mut o.brush_scale, 0.3..=3.0).logarithmic(true).fixed_decimals(1).suffix("×"));
         ui.end_row();
-        if painterly || o.style == Style::Anime {
+        if painterly || matches!(o.style, Style::Anime | Style::Oekaki) {
             ui.label(tr("Длина мазков"));
             ui.add(egui::Slider::new(&mut o.stroke_length, 0.2..=3.0).fixed_decimals(1).suffix("×"));
             ui.end_row();
@@ -181,7 +256,7 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             o.palette = n as usize;
             ui.end_row();
         }
-        if o.style == Style::Anime {
+        if matches!(o.style, Style::Anime | Style::Oekaki) {
             ui.label(tr("Толщина линий"));
             ui.add(egui::Slider::new(&mut o.line_width, 0.3..=3.0).fixed_decimals(1).suffix("×"));
             ui.end_row();
@@ -291,10 +366,14 @@ impl PaintApp {
                     });
                     ui.end_row();
                     ui.label(tr("Стиль"));
-                    ui.horizontal_wrapped(|ui| {
-                        ui.set_max_width(230.0);
-                        for s in Style::ALL {
-                            ui.radio_value(&mut self.autopaint_ui.opts.style, s, style_name(s));
+                    // rows of three: a wrapping row in a grid cell overlaps the next row
+                    ui.vertical(|ui| {
+                        for row in Style::ALL.chunks(3) {
+                            ui.horizontal(|ui| {
+                                for s in row {
+                                    ui.radio_value(&mut self.autopaint_ui.opts.style, *s, style_name(*s));
+                                }
+                            });
                         }
                     });
                     ui.end_row();
@@ -313,11 +392,39 @@ impl PaintApp {
                         }
                     });
                     ui.end_row();
+                    if !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki) {
+                        ui.label(tr("Палитра")).on_hover_text(tr("Каждый цвет мазка смешан из красок палитры, как пигменты."));
+                        egui::ComboBox::from_id_salt("autopaint_palette").selected_text(palette_name(o.palette_paints)).show_ui(ui, |ui| {
+                            for p in Palette::ALL {
+                                ui.selectable_value(&mut o.palette_paints, p, palette_name(p));
+                            }
+                        });
+                        ui.end_row();
+                    }
                 });
                 let names: Vec<(usize, String)> = self.brushes.iter().enumerate().filter(|(_, b)| b.enabled && paints(b.kind)).map(|(i, b)| (i, b.title())).collect();
                 egui::CollapsingHeader::new(tr("Ещё настройки")).id_salt("autopaint_more_h").show(ui, |ui| more_settings(ui, &mut self.autopaint_ui, &names));
             });
+            ui.add_space(4.0);
+            // the centre of interest: chosen by a tap, also while it paints
+            ui.horizontal_wrapped(|ui| {
+                ui.label(tr("Центр внимания"));
+                let d = &mut self.autopaint_ui;
+                let now = if d.picking_focus { tr("Нажмите на холст…").to_string() } else if d.focus_pick.is_some() { tr("Выбран").to_string() } else { tr("Авто").to_string() };
+                ui.label(egui::RichText::new(now).weak());
+                if ui.selectable_label(d.picking_focus, tr("Указать на холсте")).clicked() {
+                    d.picking_focus = !d.picking_focus;
+                }
+                if d.focus_pick.is_some() && ui.button(tr("Авто")).clicked() {
+                    d.focus_pick = None;
+                }
+            });
+            ui.add_enabled_ui(self.autopaint.is_none(), |ui| {
+                ui.checkbox(&mut self.autopaint_ui.layered, tr("Каждый шаг на своём слое"))
+                    .on_hover_text(tr("Грунт, подмалёвок, живопись и акценты — отдельные слои в папке. Сверху слой «Мои мазки»: рисуйте на нём, пока идёт картина, — программа обходит ваши мазки."));
+            });
             ui.add_space(6.0);
+            let mut pause = false;
             if let Some(run) = &self.autopaint {
                 let total = run.painter.passes();
                 let n = run.painter.done().max(1);
@@ -327,11 +434,24 @@ impl PaintApp {
                 };
                 ui.label(trf("Шаг {0} из {1}: {2}", &[&n, &total, &what]));
                 ui.add(egui::ProgressBar::new(((n - 1) as f32 + frac) / total as f32).show_percentage());
-                if ui.button(tr("Остановить")).clicked() {
-                    stop = true;
+                ui.horizontal(|ui| {
+                    if ui.button(if run.paused { tr("Продолжить") } else { tr("Пауза") }).clicked() {
+                        pause = true;
+                    }
+                    if ui.button(tr("Остановить")).clicked() {
+                        stop = true;
+                    }
+                });
+                if !run.paused {
+                    ui.label(egui::RichText::new(tr("Можно рисовать вместе с ней: на слое «Мои мазки».")).small().weak());
                 }
             } else if ui.button(tr("Начать")).clicked() {
                 start = true;
+            }
+            if pause {
+                if let Some(run) = self.autopaint.as_mut() {
+                    run.paused = !run.paused;
+                }
             }
         });
         if pick {
@@ -382,17 +502,66 @@ impl PaintApp {
             return;
         }
         let d = &mut self.autopaint_ui;
-        let opts = d.opts;
+        let mut opts = d.opts;
+        opts.focus_point = d.focus_pick;
         // each painting a new variant
         d.opts.seed = d.opts.seed.wrapping_add(1);
         let painter = Painter::new(&rgba, rw, rh, w, h, opts);
-        // a new layer on top of the chosen one, named for the painting
-        self.add_layer(false);
-        let layer = self.selected.clone();
-        let _ = self.doc.rename_layer(&layer, tr("Картина"));
+        // the steps' layers, in order from below; steps that share a layer share it
+        let mut kinds: Vec<Sheet> = Vec::new();
+        for s in painter.steps() {
+            let k = if self.autopaint_ui.layered { sheet_of(s) } else { Sheet::Paint };
+            if !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+        let mut path = self.selected.clone();
+        let index = path.pop().map_or(0, |i| i + 1);
+        path.push(index);
+        let mut sheets = Vec::new();
+        let mut mine = None;
+        if self.autopaint_ui.layered {
+            // a folder with a layer for each step, and above it a layer for one's own strokes
+            let children: Vec<paint_core::Layer> = kinds.iter().map(|k| paint_core::Layer::new(sheet_name(*k))).collect();
+            let keys = self.doc.insert_layer(&path, paint_core::Layer::folder(tr("Картина"), children));
+            self.invalidate(keys);
+            for (i, k) in kinds.iter().enumerate() {
+                let mut p = path.clone();
+                p.push(i);
+                if let Some(l) = self.doc.layer(&p) {
+                    sheets.push((*k, l.uid));
+                }
+            }
+            let mut up = path.clone();
+            if let Some(last) = up.last_mut() {
+                *last += 1;
+            }
+            let keys = self.doc.insert_layer(&up, paint_core::Layer::new(tr("Мои мазки")));
+            self.invalidate(keys);
+            mine = self.doc.layer(&up).map(|l| l.uid);
+            self.selected = up;
+        } else {
+            let keys = self.doc.insert_layer(&path, paint_core::Layer::new(tr("Картина")));
+            self.invalidate(keys);
+            if let Some(l) = self.doc.layer(&path) {
+                sheets.push((Sheet::Paint, l.uid));
+            }
+            self.selected = path;
+        }
+        self.after_structure(Vec::new());
         self.thumbs.clear();
         let brushes = self.autopaint_ui.brushes.map(|i| i.and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone()));
-        self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, layer, strokes_done: 0, brushes });
+        self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, strokes_done: 0, brushes });
+    }
+
+    /// A tap on the canvas while choosing the centre of interest.
+    pub(crate) fn autopaint_pick_focus(&mut self, x: f32, y: f32) {
+        self.autopaint_ui.picking_focus = false;
+        self.autopaint_ui.focus_pick = Some((x, y));
+        if let Some(run) = self.autopaint.as_mut() {
+            run.painter.set_focus(x, y);
+        }
+        self.status = String::from(tr("Центр внимания выбран"));
     }
 
     fn autopaint_stop(&mut self) {
@@ -404,9 +573,24 @@ impl PaintApp {
     /// Paints for a few milliseconds: the next strokes of the pass, or plans the next pass.
     fn autopaint_strokes(&mut self, ctx: &egui::Context) {
         let Some(mut run) = self.autopaint.take() else { return };
-        // the layer is gone (deleted, another file): stop
-        if self.doc.layer(&run.layer).is_none_or(|l| l.children.is_some()) {
-            self.status = String::from(tr("Остановлено: слоя картины больше нет"));
+        // its layers, wherever they are now; one gone (deleted, another file): stop
+        let mut paths: Vec<(Sheet, Vec<usize>)> = Vec::new();
+        for (k, uid) in &run.sheets {
+            let mut p = Vec::new();
+            if !find_uid(&self.doc.layers, *uid, &mut p) || self.doc.layer(&p).is_none_or(|l| l.children.is_some()) {
+                self.status = String::from(tr("Остановлено: слоя картины больше нет"));
+                return;
+            }
+            paths.push((*k, p));
+        }
+        let mine: Option<Vec<usize>> = run.mine.and_then(|uid| {
+            let mut p = Vec::new();
+            find_uid(&self.doc.layers, uid, &mut p).then_some(p)
+        });
+        // paused, or one is painting a stroke oneself: wait
+        if run.paused || self.live.is_some() {
+            self.autopaint = Some(run);
+            ctx.request_repaint_after(Duration::from_millis(60));
             return;
         }
         let budget = Duration::from_millis(self.autopaint_ui.speed.max(1) as u64);
@@ -432,6 +616,16 @@ impl PaintApp {
             }
             let Some(pass) = run.pass.as_ref() else { break };
             let s = &pass.strokes[run.stroke];
+            // one's own strokes stay as they are: the painter does not start a stroke under them
+            if let Some(l) = mine.as_ref().and_then(|p| self.doc.layer(p)) {
+                let covered = s.points.iter().step_by(3).any(|p| l.pixels.get(p.x as i32, p.y as i32)[3] as u32 > paint_core::pixel::ONE / 2);
+                if covered {
+                    run.stroke += 1;
+                    continue;
+                }
+            }
+            let sheet = if self.autopaint_ui.layered || run.sheets.len() > 1 { sheet_of(pass.step) } else { Sheet::Paint };
+            let Some(target) = paths.iter().find(|(k, _)| *k == sheet).or(paths.first()).map(|(_, p)| p.clone()) else { break };
             let mut st = match step_slot(pass.step).and_then(|k| run.brushes[k].as_ref()) {
                 // the user's own brush, at the step's size and density
                 Some(b) => {
@@ -445,7 +639,7 @@ impl PaintApp {
             for p in &s.points {
                 st.add_point(*p);
             }
-            let keys = self.doc.live_finish(paint_core::LiveStroke::new(run.layer.clone(), st, s.rgb));
+            let keys = self.doc.live_finish(paint_core::LiveStroke::new(target, st, s.rgb));
             self.invalidate(keys);
             run.stroke += 1;
             run.strokes_done += 1;

@@ -40,14 +40,17 @@ pub enum Style {
     Impressionism,
     /// Pointillism: small round dots of colour, varied, that mix in the eye.
     Pointillism,
+    /// Oekaki: as drawn on the old Japanese drawing boards of the web: a few flat colours,
+    /// aliased pen (no smoothing), even black outlines.
+    Oekaki,
 }
 
 impl Style {
-    pub const ALL: [Style; 7] = [Style::Oil, Style::Impressionism, Style::Watercolor, Style::Pointillism, Style::Pencil, Style::Anime, Style::Pixel];
+    pub const ALL: [Style; 8] = [Style::Oil, Style::Impressionism, Style::Watercolor, Style::Pointillism, Style::Pencil, Style::Anime, Style::Oekaki, Style::Pixel];
 
     /// A painterly style: ground, brushes big to small, accents.
     fn painterly(self) -> bool {
-        !matches!(self, Style::Pixel | Style::Anime)
+        !matches!(self, Style::Pixel | Style::Anime | Style::Oekaki)
     }
 }
 
@@ -69,6 +72,74 @@ pub enum Harmony {
     Cool,
     /// Vivid colour, shadows in the complement of the light (as the Impressionists painted them).
     Vivid,
+}
+
+/// The paints on the palette: every stroke's colour is mixed from these, as pigments.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Palette {
+    /// Any colour.
+    Free,
+    /// Anders Zorn's four: yellow ochre, vermilion, ivory black, white. Warm, earthy, skin.
+    Zorn,
+    /// Red, yellow, blue and white: every hue, mixed.
+    Primaries,
+    /// Earth colours: ochre, burnt sienna, raw umber, black, white.
+    Earth,
+    /// Light and clean, no black (as Monet's): cadmium yellow, vermilion, alizarin, cobalt,
+    /// viridian, white.
+    Impressionist,
+}
+
+impl Palette {
+    pub const ALL: [Palette; 5] = [Palette::Free, Palette::Zorn, Palette::Primaries, Palette::Earth, Palette::Impressionist];
+
+    /// The paints (sRGB 0..1).
+    pub fn paints(self) -> &'static [[f32; 3]] {
+        match self {
+            Palette::Free => &[],
+            Palette::Zorn => &[[0.80, 0.60, 0.26], [0.86, 0.22, 0.13], [0.07, 0.07, 0.07], [0.98, 0.97, 0.94]],
+            Palette::Primaries => &[[0.80, 0.10, 0.12], [0.98, 0.80, 0.06], [0.10, 0.14, 0.58], [0.98, 0.97, 0.94]],
+            Palette::Earth => &[[0.80, 0.60, 0.26], [0.56, 0.26, 0.13], [0.30, 0.22, 0.15], [0.07, 0.07, 0.07], [0.98, 0.97, 0.94]],
+            Palette::Impressionist => &[[0.98, 0.80, 0.06], [0.86, 0.22, 0.13], [0.55, 0.06, 0.16], [0.13, 0.27, 0.66], [0.05, 0.45, 0.36], [0.98, 0.97, 0.94]],
+        }
+    }
+}
+
+/// Every colour the palette's paints make, mixed two or three at a time in eighths.
+fn palette_mixes(paints: &[[f32; 3]]) -> Vec<[f32; 3]> {
+    let p: Vec<[f64; 3]> = paints.iter().map(|c| c.map(|v| v as f64)).collect();
+    let mut out: Vec<[f32; 3]> = paints.to_vec();
+    let n = p.len();
+    for i in 0..n {
+        for j in i + 1..n {
+            for a in 1..8 {
+                out.push(paint_core::pigment::mix_many(&[(p[i], a as f64), (p[j], (8 - a) as f64)]).map(|v| v as f32));
+            }
+            for k in j + 1..n {
+                for a in 1..7 {
+                    for b in 1..(8 - a) {
+                        let c = 8 - a - b;
+                        out.push(paint_core::pigment::mix_many(&[(p[i], a as f64), (p[j], b as f64), (p[k], c as f64)]).map(|v| v as f32));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The nearest mix, by a rough perceptual distance (lightness counts most).
+fn nearest_mix(mixes: &[[f32; 3]], c: [f32; 3]) -> [f32; 3] {
+    let lc = luma(c);
+    let mut best = (f32::MAX, c);
+    for m in mixes {
+        let lm = luma(*m);
+        let d = 3.0 * (lm - lc).powi(2) + (m[0] - c[0] - (lm - lc)).powi(2) + (m[1] - c[1] - (lm - lc)).powi(2) + (m[2] - c[2] - (lm - lc)).powi(2);
+        if d < best.0 {
+            best = (d, *m);
+        }
+    }
+    best.1
 }
 
 /// What is painted first, under the picture.
@@ -140,6 +211,10 @@ pub struct Options {
     /// bigger and looser (an abstraction of the picture).
     pub freedom: f32,
     pub harmony: Harmony,
+    /// The paints every colour is mixed from.
+    pub palette_paints: Palette,
+    /// The centre of interest, chosen (canvas pixels); `None`: found in the picture.
+    pub focus_point: Option<(f32, f32)>,
 }
 
 impl Default for Options {
@@ -164,6 +239,8 @@ impl Default for Options {
             soften: false,
             freedom: 0.0,
             harmony: Harmony::Original,
+            palette_paints: Palette::Free,
+            focus_point: None,
         }
     }
 }
@@ -371,6 +448,8 @@ pub struct Painter {
     /// flat at a brush's own size, strokes follow these, as a sky's or a lake's strokes run along
     /// the horizon rather than all in one slant.
     coarse: Vec<[f32; 2]>,
+    /// The colours the palette can mix (empty: any colour).
+    mixes: Vec<[f32; 3]>,
     rng: Rng,
     /// The hand's slant for strokes where the picture is flat.
     slant: f32,
@@ -388,7 +467,7 @@ impl Painter {
         if opts.style.painterly() && opts.style != Style::Pencil {
             simplify(&mut reference, opts.simplify.clamp(0.0, 1.0));
         }
-        let focus = focus_map(&reference, opts.focus.clamp(0.0, 1.0));
+        let focus = focus_map(&reference, opts.focus.clamp(0.0, 1.0), opts.focus_point);
         let coarse = reference.blur((cw.max(ch) / 40).max(2)).gradient();
         let detail = opts.detail.clamp(0.0, 1.0);
         // freedom paints with bigger brushes
@@ -425,7 +504,7 @@ impl Painter {
         let slant = (rng.s() * 18.0f32).to_radians();
         let plan = match opts.style {
             Style::Pixel => vec![Stage::Pixels],
-            Style::Anime => {
+            Style::Anime | Style::Oekaki => {
                 // cels fill from big to a few pixels; no ground, no painterly refinement
                 let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
                 if p.is_empty() {
@@ -451,8 +530,37 @@ impl Painter {
                 p
             }
         };
-        let poster = (opts.style == Style::Anime).then(|| posterize(&reference, detail, opts.palette));
-        Painter { reference, opts, radii, plan, next: 0, poster, focus, coarse, rng, slant }
+        let poster = matches!(opts.style, Style::Anime | Style::Oekaki).then(|| {
+            // oekaki: the few colours of a drawing board's palette
+            let colours = if opts.style == Style::Oekaki && opts.palette == 0 { (9.0 + detail * 9.0) as usize } else { opts.palette };
+            posterize(&reference, detail, colours, opts.style == Style::Anime)
+        });
+        let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
+        Painter { reference, opts, radii, plan, next: 0, poster, focus, coarse, mixes, rng, slant }
+    }
+
+    /// The steps of the painting, pass by pass.
+    pub fn steps(&self) -> Vec<Step> {
+        self.plan
+            .iter()
+            .map(|s| match s {
+                Stage::Ground => Step::Ground,
+                Stage::Paint(0) => Step::BlockIn,
+                Stage::Paint(_) => Step::Refine,
+                Stage::Accents => Step::Accents,
+                Stage::Pixels => Step::Pixels,
+                Stage::Flat(_) => Step::Flat,
+                Stage::Lines => Step::Lines,
+                Stage::Soften => Step::Soften,
+            })
+            .collect()
+    }
+
+    /// A new centre of interest (canvas pixels): the passes from now on put their detail there.
+    pub fn set_focus(&mut self, x: f32, y: f32) {
+        self.opts.focus_point = Some((x, y));
+        let strength = self.opts.focus.clamp(0.0, 1.0).max(0.5);
+        self.focus = focus_map(&self.reference, strength, self.opts.focus_point);
     }
 
     /// How many passes the painting has.
@@ -620,7 +728,7 @@ impl Painter {
             Style::Watercolor => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Water }, if first { 0.55 } else { 0.75 }),
             Style::Impressionism => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Brush }, 1.0),
             Style::Pointillism => (ToolKind::Pencil, 1.0),
-            Style::Pencil | Style::Pixel | Style::Anime => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
+            Style::Pencil | Style::Pixel | Style::Anime | Style::Oekaki => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
         };
         let size = if self.opts.style == Style::Pointillism { (r * 1.7).max(1.0) } else { (r * 2.2).max(1.0) };
         Pass { blend: 1.0, step: if first { Step::BlockIn } else { Step::Refine }, kind, size, density, strokes }
@@ -640,6 +748,10 @@ impl Painter {
             let hue = [self.rng.s(), self.rng.s(), self.rng.s()];
             let amount = if self.opts.style == Style::Pointillism { 0.2 } else { 0.08 };
             color = [0, 1, 2].map(|i| (color[i] + hue[i] * amount * jitter).clamp(0.0, 1.0));
+        }
+        if !self.mixes.is_empty() {
+            // the colour as the palette can mix it
+            color = nearest_mix(&self.mixes, color);
         }
         if self.opts.style == Style::Pointillism {
             // a dot
@@ -751,7 +863,8 @@ impl Painter {
         }
         let mut keyed: Vec<(f32, PlannedStroke)> = strokes.into_iter().map(|s| (self.rng.f(), s)).collect();
         keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
-        Pass { blend: 1.0, step: Step::Flat, kind: ToolKind::Pencil, size: (r * 2.0).max(1.0), density: 1.0, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
+        let kind = if self.opts.style == Style::Oekaki { ToolKind::Binary } else { ToolKind::Pencil };
+        Pass { blend: 1.0, step: Step::Flat, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
     }
 
     /// Anime: the line art. Lines run along the borders between the flat tones (where they differ
@@ -761,12 +874,19 @@ impl Painter {
         let (w, h) = (poster.w, poster.h);
         let detail = self.opts.detail.clamp(0.0, 1.0);
         let width = (w.max(h) as f32 / 650.0).clamp(1.4, 5.0) * (1.15 - 0.3 * detail) * self.opts.line_width.clamp(0.1, 5.0);
-        // a border pixel: its right or lower neighbour has another tone
+        // a border pixel: its right or lower neighbour has another tone, and the picture has a
+        // real edge there (not a smooth shading that the few tones cut into bands)
+        let reference = self.reference.clone();
+        let grad = reference.blur(1).gradient();
         let mut edge = vec![false; w * h];
         let mut other = vec![[0.0f32; 3]; w * h];
         for y in 0..h {
             for x in 0..w {
                 let c = poster.px[y * w + x];
+                let g = grad[y * w + x];
+                if g[0].hypot(g[1]) < 0.07 {
+                    continue;
+                }
                 for (nx, ny) in [(x + 1, y), (x, y + 1)] {
                     if nx < w && ny < h {
                         let o = poster.px[ny * w + nx];
@@ -775,6 +895,24 @@ impl Painter {
                             other[y * w + x] = o;
                         }
                     }
+                }
+            }
+        }
+        // the picture's own drawn lines: thin dark ridges, darker than around them
+        let lum: Vec<f32> = reference.px.iter().map(|p| luma(*p)).collect();
+        let around: Vec<f32> = reference.blur(3).px.iter().map(|p| luma(*p)).collect();
+        for y in 1..h.saturating_sub(1) {
+            for x in 1..w.saturating_sub(1) {
+                let i = y * w + x;
+                let l = lum[i];
+                if l > around[i] - 0.09 {
+                    continue;
+                }
+                // the middle of the line, across it
+                let ridge = (l <= lum[i - 1] && l <= lum[i + 1]) || (l <= lum[i - w] && l <= lum[i + w]);
+                if ridge {
+                    edge[i] = true;
+                    other[i] = reference.px[i];
                 }
             }
         }
@@ -825,11 +963,18 @@ impl Painter {
             let i = start;
             let (a, b) = (poster.px[i], other[i]);
             let base = if luma(a) < luma(b) { a } else { b };
-            let ink = [base[0] * 0.28 + 0.03, base[1] * 0.25 + 0.02, base[2] * 0.28 + 0.04];
+            let ink = if self.opts.style == Style::Oekaki {
+                // a plain black pen
+                [0.06, 0.05, 0.07]
+            } else {
+                [base[0] * 0.28 + 0.03, base[1] * 0.25 + 0.02, base[2] * 0.28 + 0.04]
+            };
             let pts: Vec<(f32, f32)> = path.iter().step_by(3).chain(path.last()).map(|&(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).collect();
             strokes.push(PlannedStroke { points: pressure_along(&pts, width), rgb: to_rgb(ink) });
         }
-        Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width, density: 1.0, strokes }
+        // oekaki: an even pen of a few pixels, aliased
+        let (kind, width) = if self.opts.style == Style::Oekaki { (ToolKind::Binary, (w.max(h) as f32 / 450.0).clamp(2.0, 6.0).round() * self.opts.line_width.clamp(0.3, 4.0)) } else { (ToolKind::Pencil, width) };
+        Pass { blend: 1.0, step: Step::Lines, kind, size: width, density: 1.0, strokes }
     }
 
     /// Pixel art: the picture on a coarse grid in a small palette; edges get a darker pixel, as
@@ -968,6 +1113,7 @@ impl Pass {
                 if let Some(m) = b.params.mix.as_mut() {
                     m.blending = (0.15 * self.blend).min(1.0);
                     m.persistence = 0.6;
+                    m.pigment = true;
                 }
             }
             (Style::Impressionism, ToolKind::Brush) => {
@@ -980,6 +1126,7 @@ impl Pass {
                 if let Some(m) = b.params.mix.as_mut() {
                     m.blending = (0.05 * self.blend).min(1.0);
                     m.persistence = 0.8;
+                    m.pigment = true;
                 }
             }
             (Style::Pointillism, _) => {
@@ -1009,6 +1156,13 @@ impl Pass {
                 b.params.min_size = 0.15;
                 b.params.hardness = 1.0;
                 b.params.density_by_pressure = false;
+            }
+            (Style::Oekaki, _) => {
+                // a drawing board's pen: even, hard, the same size all along
+                b.params.size_by_pressure = false;
+                b.params.density_by_pressure = false;
+                b.params.hardness = 1.0;
+                b.params.min_size = 1.0;
             }
             (Style::Anime, _) => {
                 // cels: hard edge, even colour, no taper
@@ -1226,7 +1380,7 @@ fn simplify(img: &mut Img, amount: f32) {
 
 /// Where the eye goes: the place of most contrast and colour (found on a blurred picture),
 /// falling off around it, mixed with how busy each place is. `strength` 0 makes it even.
-fn focus_map(img: &Img, strength: f32) -> Vec<f32> {
+fn focus_map(img: &Img, strength: f32, chosen: Option<(f32, f32)>) -> Vec<f32> {
     let (w, h) = (img.w, img.h);
     if strength <= 0.0 {
         return vec![1.0; w * h];
@@ -1258,6 +1412,9 @@ fn focus_map(img: &Img, strength: f32) -> Vec<f32> {
                 best = (v, x, y);
             }
         }
+    }
+    if let Some((x, y)) = chosen {
+        best = (1.0, (x.max(0.0) as usize).min(w - 1), (y.max(0.0) as usize).min(h - 1));
     }
     let sigma = w.max(h) as f32 * 0.28;
     let mut out = Vec::with_capacity(w * h);
@@ -1315,11 +1472,23 @@ fn kmeans(px: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
 
 /// Anime's flat tones: the reference a little smoothed, in a small palette, with the specks
 /// (areas of a few pixels) taken by the tone around them.
-fn posterize(reference: &Img, detail: f32, colours: usize) -> Img {
+fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> Img {
     let (w, h) = (reference.w, reference.h);
     let smooth = reference.blur(((w.max(h) as f32) / 500.0).round().max(1.0) as usize);
-    let palette = kmeans(&smooth.px, if colours > 0 { colours.min(32) } else { (7.0 + detail * 13.0) as usize });
-    let idx: Vec<u8> = smooth.px.iter().map(|c| nearest(&palette, *c) as u8).collect();
+    // colour counts more than lightness: a yellow and a white of the same lightness stay apart
+    const CHROMA: f32 = 2.2;
+    let lift = |c: [f32; 3]| {
+        let l = luma(c);
+        c.map(|v| l + (v - l) * CHROMA)
+    };
+    let drop = |c: [f32; 3]| {
+        let l = luma(c);
+        c.map(|v| (l + (v - l) / CHROMA).clamp(0.0, 1.0))
+    };
+    let lifted: Vec<[f32; 3]> = smooth.px.iter().map(|c| lift(*c)).collect();
+    let centres = kmeans(&lifted, if colours > 0 { colours.min(32) } else { (7.0 + detail * 13.0) as usize });
+    let idx: Vec<u8> = lifted.iter().map(|c| nearest(&centres, *c) as u8).collect();
+    let palette: Vec<[f32; 3]> = centres.iter().map(|c| drop(*c)).collect();
     // the most common tone around each pixel (5×5)
     let mut out = idx.clone();
     let r = 2i32;
@@ -1337,7 +1506,22 @@ fn posterize(reference: &Img, detail: f32, colours: usize) -> Img {
             out[y as usize * w + x as usize] = best as u8;
         }
     }
-    Img { w, h, px: out.iter().map(|&i| palette[i as usize]).collect() }
+    // where the picture is smooth shading (a sky, a soft background) it stays smooth, as anime's
+    // painted backgrounds: only the busy parts (figures, drawn forms) become flat cels
+    let grad = smooth.gradient();
+    let mag = Img { w, h, px: grad.iter().map(|g| { let m = g[0].hypot(g[1]); [m, m, m] }).collect() };
+    let busy = mag.blur(((w.max(h) as f32) / 60.0).round().max(2.0) as usize);
+    let px = out
+        .iter()
+        .enumerate()
+        .map(|(i, &k)| {
+            let cel = palette[k as usize];
+            let t = if soft { ((busy.px[i][0] - 0.006) / 0.012).clamp(0.0, 1.0) } else { 1.0 };
+            let c = smooth.px[i];
+            [0, 1, 2].map(|j| c[j] + (cel[j] - c[j]) * t)
+        })
+        .collect();
+    Img { w, h, px }
 }
 
 fn to_rgb(c: [f32; 3]) -> [u8; 3] {

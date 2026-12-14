@@ -42,13 +42,16 @@ pub struct MixParams {
     /// при нажиме ниже — только тянет.
     pub smudge_color: f32,
     pub smudge_uncolor: f32,
+    /// Mix as pigments (`crate::pigment`): blue and yellow make green, not grey. Off: as SAI,
+    /// colours mix as light (in RGB).
+    pub pigment: bool,
 }
 
 impl MixParams {
     /// Значения нового инструмента в образце: Кисть и Маркер — 0/0/50, Акварель — 30/30/50;
     /// порог размытия 50, нажим на смешивание включён.
     pub fn new(blending: f32, dilution: f32, persistence: f32) -> Self {
-        Self { blending, dilution, persistence, blend_by_pressure: true, blur_pressure: 0.5, blur: false, marker: false, blur_only: false, blur_width: 0.5, smudge: false, smudge_color: 0.0, smudge_uncolor: 0.9 }
+        Self { blending, dilution, persistence, blend_by_pressure: true, blur_pressure: 0.5, blur: false, marker: false, blur_only: false, blur_width: 0.5, smudge: false, smudge_color: 0.0, smudge_uncolor: 0.9, pigment: false }
     }
 }
 
@@ -289,6 +292,14 @@ impl Mixer {
             out[i] = c + (a * self.brush[i] - c) * blend;
         }
         out[3] = a;
+        if self.params.pigment && a > 1e-6 {
+            // as paints: the canvas's colour with a share of the brush's
+            let c = [0, 1, 2].map(|i| (premul[i] + (straight[i] - premul[i]) * dilution) / a);
+            let m = crate::pigment::mix(c, self.brush, blend);
+            for i in 0..3 {
+                out[i] = m[i] * a;
+            }
+        }
         // Маркер: на прозрачном краска ложится тем прозрачнее, чем слабее нажим, — по живой SAI
         // 2017 итог на пустом слое равен p² при любой скорости мазка, а перекраска непрозрачного
         // набирает 1 − exp(−4,2·p^1,2). Отсюда непрозрачность краски p² / (1 − exp(−4,2·p^1,2)).
@@ -308,8 +319,16 @@ impl Mixer {
         }
         // Стойкость: краска тянется из прошлой пачки.
         if let Some(last) = self.last {
-            for i in 0..4 {
-                out[i] = last[i] + (out[i] - last[i]) * keep;
+            if self.params.pigment && last[3] > 1e-6 && out[3] > 1e-6 {
+                // the paint left on the brush mixes into the new paint as pigment
+                let (l, o) = ([0, 1, 2].map(|i| last[i] / last[3]), [0, 1, 2].map(|i| out[i] / out[3]));
+                let a = last[3] + (out[3] - last[3]) * keep;
+                let m = crate::pigment::mix(l, o, keep);
+                out = [m[0] * a, m[1] * a, m[2] * a, a];
+            } else {
+                for i in 0..4 {
+                    out[i] = last[i] + (out[i] - last[i]) * keep;
+                }
             }
         }
         self.last = Some(out);

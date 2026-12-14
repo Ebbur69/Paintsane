@@ -413,6 +413,7 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
         s.read_f32(&k("blur_width"), &mut m.blur_width);
         s.read_f32(&k("smudge_color"), &mut m.smudge_color);
         s.read_f32(&k("smudge_uncolor"), &mut m.smudge_uncolor);
+        s.read_bool(&k("pigment"), &mut m.pigment);
         m.smudge_color = m.smudge_color.clamp(0.0, 1.0);
         m.smudge_uncolor = m.smudge_uncolor.clamp(0.0, 1.0);
         m.blur_width = m.blur_width.clamp(0.0, 1.0);
@@ -502,6 +503,9 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
         if m.smudge {
             s.set(&k("smudge_color"), m.smudge_color);
             s.set(&k("smudge_uncolor"), m.smudge_uncolor);
+        }
+        if m.pigment {
+            s.set(&k("pigment"), 1u8);
         }
     }
     if let Some(e) = p.effect {

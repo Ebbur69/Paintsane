@@ -200,6 +200,7 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         Some("pencil") => Style::Pencil,
         Some("pixel") => Style::Pixel,
         Some("anime") => Style::Anime,
+        Some("oekaki") => Style::Oekaki,
         Some("impression") => Style::Impressionism,
         Some("dots") => Style::Pointillism,
         _ => Style::Oil,
@@ -222,6 +223,7 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "length" => opts.stroke_length = v,
             "jitter" => opts.color_jitter = v,
             "freedom" => opts.freedom = v,
+            "palette" => opts.palette_paints = paint_painter::Palette::ALL[(v as usize).min(4)],
             "harmony" => opts.harmony = [paint_painter::Harmony::Original, paint_painter::Harmony::Warm, paint_painter::Harmony::Cool, paint_painter::Harmony::Vivid][(v as usize).min(3)],
             _ => {}
         }

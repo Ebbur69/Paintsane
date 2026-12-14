@@ -6662,6 +6662,11 @@ app.open_canvas_dialog(d == "resolution")
 
     fn begin_stroke(&mut self, p: InputPoint, eraser_end: bool) {
         self.drop_fill = None;
+        // Paint from a reference: this tap chooses the centre of interest
+        if self.autopaint_ui.picking_focus {
+            self.autopaint_pick_focus(p.x, p.y);
+            return;
+        }
         if self.auto_record && self.rec.is_none() && !cfg!(target_arch = "wasm32") {
             self.start_recording();
         }
@@ -11090,6 +11095,8 @@ app.open_canvas_dialog(d == "resolution")
                 pct(ui, tr("Смешивание"), &mut mix.blending);
                 pct(ui, tr("Разбавление"), &mut mix.dilution);
                 pct(ui, tr("Стойкость"), &mut mix.persistence);
+                ui.checkbox(&mut mix.pigment, tr("Как настоящая краска"))
+                    .on_hover_text(tr("Краски смешиваются как пигменты: синяя и жёлтая дают зелёную, а не серую."));
             }
             if mix.blend_by_pressure && !mix.blur_only && !mix.smudge {
                 pct(ui, tr("Порог размыт."), &mut mix.blur_pressure);
