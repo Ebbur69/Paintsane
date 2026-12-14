@@ -9146,7 +9146,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.close_menu();
                 }
                 ui.separator();
-                ui.menu_button(menu_icons::label("Экспорт"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Экспорт"), |ui| {
                     for (label, ext) in EXPORTS {
                         if ext == "psd" {
                             ui.separator();
@@ -9160,7 +9160,7 @@ app.open_canvas_dialog(d == "resolution")
                 let mut pick = None;
                 let mut clear_recent = false;
                 ui.add_enabled_ui(!self.recent.is_empty(), |ui| {
-                    ui.menu_button(menu_icons::label("Недавние"), |ui| {
+                    crate::touch::sub_menu(ui, menu_icons::label("Недавние"), |ui| {
                         for p in &self.recent {
                             let name = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
                             if ui.add(egui::Button::new(menu_icons::with_icon(Some(egui_phosphor::regular::FILE_IMAGE), &name))).on_hover_text(p.display().to_string()).clicked() {
@@ -9294,7 +9294,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.close_menu();
                 }
                 ui.separator();
-                ui.menu_button(menu_icons::label("Фон холста"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Фон холста"), |ui| {
                     if ui.add(menu_icons::button("Цвет фона холста…")).clicked() {
                         self.bg_color_edit = Some(self.doc.bg_color);
                         ui.close_menu();
@@ -9321,7 +9321,7 @@ app.open_canvas_dialog(d == "resolution")
                     }
                 });
                 // как в SAI 2017: цвет каймы и бумаги у эффектов слоя (метка в заголовке .sai2)
-                ui.menu_button(menu_icons::label("Цвет эффектов слоя"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Цвет эффектов слоя"), |ui| {
                     for (fx, name) in [
                         (4u8, "Как в версии 1"),
                         (3, "Умножение"),
@@ -9366,7 +9366,7 @@ app.open_canvas_dialog(d == "resolution")
                     self.show_3d = true;
                     ui.close_menu();
                 }
-                ui.menu_button(menu_icons::label("Новый слой коррекции"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Новый слой коррекции"), |ui| {
                     for a in layer_style::kinds() {
                         if ui.button(layer_style::adjust_name(&a)).clicked() {
                             self.add_adjust_layer(a);
@@ -9547,7 +9547,7 @@ app.open_canvas_dialog(d == "resolution")
                 }
                 ui.separator();
                 // «Region Created from Pixel Opacity» в SAI
-                ui.menu_button(menu_icons::label("Область по непрозрачности слоя"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Область по непрозрачности слоя"), |ui| {
                     for (mode, name) in [(Combine::Replace, "Задать"), (Combine::Add, "Добавить"), (Combine::Subtract, "Вычесть"), (Combine::Intersect, "Пересечь")] {
                         if ui.add(menu_icons::button(name)).clicked() {
                             let path = self.selected.clone();
@@ -9563,7 +9563,7 @@ app.open_canvas_dialog(d == "resolution")
                     self.toggle_ruler();
                     ui.close_menu();
                 }
-                ui.menu_button(menu_icons::label("Симметрия"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Симметрия"), |ui| {
                     for (v, name) in [(0u8, "Выключена"), (1, "Лево ↔ право"), (2, "Верх ↔ низ"), (3, "Обе оси"), (4, "По кругу")] {
                         if sai_ui::menu_radio(ui, self.symmetry == v, tr(name)).clicked() {
                             self.symmetry = v;
@@ -9659,7 +9659,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.close_menu();
                 }
                 // подменю — как в Clip Studio Paint
-                ui.menu_button(menu_icons::label("Размытие"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Размытие"), |ui| {
                     for (item, kind) in [
                         ("Среднее", FilterKind::Average),
                         ("Размытие", FilterKind::Blur),
@@ -9681,7 +9681,7 @@ app.open_canvas_dialog(d == "resolution")
                         ui.close_menu();
                     }
                 });
-                ui.menu_button(menu_icons::label("Эффекты"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Эффекты"), |ui| {
                     for (item, kind) in [
                         ("Хроматическая аберрация…", FilterKind::Aberration),
                         ("Шум…", FilterKind::Noise),
@@ -9702,7 +9702,7 @@ app.open_canvas_dialog(d == "resolution")
                         }
                     }
                 });
-                ui.menu_button(menu_icons::label("Искажение"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Искажение"), |ui| {
                     use paint_core::filters::DistortKind as D;
                     for (item, kind) in [
                         ("Щипок…", D::Pinch),
@@ -9718,13 +9718,13 @@ app.open_canvas_dialog(d == "resolution")
                         }
                     }
                 });
-                ui.menu_button(menu_icons::label("Отрисовка"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Отрисовка"), |ui| {
                     if ui.add(menu_icons::button("Шум Перлина…")).clicked() {
                         self.open_filter(FilterKind::Perlin);
                         ui.close_menu();
                     }
                 });
-                ui.menu_button(menu_icons::label("Коррекция"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Коррекция"), |ui| {
                     for (item, kind) in [("Удаление пыли…", FilterKind::Dust), ("Изменение толщины линий…", FilterKind::LineWidth), ("Медиана…", FilterKind::Median)] {
                         if ui.add(menu_icons::button(item)).clicked() {
                             self.open_filter(kind);
@@ -9732,7 +9732,7 @@ app.open_canvas_dialog(d == "resolution")
                         }
                     }
                 });
-                ui.menu_button(menu_icons::label("Резкость"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Резкость"), |ui| {
                     for (item, kind) in [("Резкость", FilterKind::Sharpen), ("Сильная резкость", FilterKind::SharpenMore), ("Нерезкая маска…", FilterKind::Unsharp)] {
                         if ui.add(menu_icons::button(item)).clicked() {
                             self.open_filter(kind);
@@ -9867,7 +9867,7 @@ app.open_canvas_dialog(d == "resolution")
                     self.assets = Some(AssetsWindow::default());
                     ui.close_menu();
                 }
-                ui.menu_button(menu_icons::label("Показать"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Показать"), |ui| {
                     for (i, name) in SHOW_NAMES.iter().enumerate() {
                         if sai_ui::menu_checkbox(ui, &mut self.win.show[i], tr(name)).changed() {
                             self.save_settings();
@@ -9875,14 +9875,14 @@ app.open_canvas_dialog(d == "resolution")
                     }
                 });
                 // как Separate User Interface Panel в SAI: панель — в своём окне
-                ui.menu_button(menu_icons::label("Отдельные панели"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Отдельные панели"), |ui| {
                     for i in [3, 2, 1, 0] {
                         if sai_ui::menu_checkbox(ui, &mut self.win.separate[i], tr(SHOW_NAMES[i])).changed() {
                             self.save_settings();
                         }
                     }
                 });
-                ui.menu_button(menu_icons::label("Язык (Language)"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Язык (Language)"), |ui| {
                     for (code, native, _) in i18n::LANGS {
                         if sai_ui::menu_radio(ui, i18n::code() == code, native).clicked() {
                             i18n::set(code);
@@ -9938,7 +9938,7 @@ app.open_canvas_dialog(d == "resolution")
                 // как меню Window в SAI 2017
                 let w = &mut self.win;
                 let mut custom = false;
-                ui.menu_button(menu_icons::label("Масштаб интерфейса"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Масштаб интерфейса"), |ui| {
                     for z in [1.0_f32, 1.25, 1.5, 2.0] {
                         if sai_ui::menu_radio(ui, (w.ui_scale - z).abs() < 0.01, format!("{:.0}%", z * 100.0)).clicked() {
                             w.ui_scale = z;
@@ -9962,7 +9962,7 @@ app.open_canvas_dialog(d == "resolution")
                     self.show_keys = true;
                     ui.close_menu();
                 }
-                ui.menu_button(menu_icons::label("Режим ползунков HSV"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Режим ползунков HSV"), |ui| {
                     for (m, name) in [(2u8, "HSV"), (1, "HSL"), (0, "V-HSV")] {
                         if sai_ui::menu_radio(ui, w.hsv_mode == m, tr(name)).clicked() {
                             w.hsv_mode = m;
@@ -9970,7 +9970,7 @@ app.open_canvas_dialog(d == "resolution")
                         }
                     }
                 });
-                ui.menu_button(menu_icons::label("Размер образцов"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Размер образцов"), |ui| {
                     for (m, name) in [(0u8, "Маленький"), (1, "Средний"), (2, "Большой")] {
                         if sai_ui::menu_radio(ui, w.swatch_size == m, tr(name)).clicked() {
                             w.swatch_size = m;
@@ -9983,7 +9983,7 @@ app.open_canvas_dialog(d == "resolution")
                 if sides && w.dock {
                     self.dock = dock::default_layout(w.tools_right, w.layers_right);
                 }
-                ui.menu_button(menu_icons::label("Раскладка"), |ui| {
+                crate::touch::sub_menu(ui, menu_icons::label("Раскладка"), |ui| {
                     for (m, name) in [(touch::LAYOUT_AUTO, tr("Автоматически (по экрану и вводу)")), (touch::LAYOUT_DESKTOP, tr("Компьютер")), (touch::LAYOUT_TABLET, tr("Планшет (как на iPad)"))] {
                         if sai_ui::menu_radio(ui, w.layout == m, name).clicked() {
                             w.layout = m;

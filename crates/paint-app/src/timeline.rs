@@ -276,7 +276,7 @@ impl PaintApp {
                 ui.close_menu();
             }
             ui.separator();
-            ui.menu_button(menu_icons::label("Вывод анимации"), |ui| {
+            crate::touch::sub_menu(ui, menu_icons::label("Вывод анимации"), |ui| {
                 let ffmpeg = *self.timeline.ffmpeg.get_or_insert_with(paint_formats::anim_export::has_ffmpeg);
                 for (k, (label, _)) in EXPORTS.iter().enumerate() {
                     let enabled = k != 3 || ffmpeg;

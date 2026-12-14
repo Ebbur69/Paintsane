@@ -32,6 +32,63 @@ thread_local! {
     static MENU_LIST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The menu opened in that list (its label), or none: the list of menus.
     static MENU_OPEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The menus' labels, gathered while the list is drawn: the next frame's tabs.
+    static MENU_LABELS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The submenus opened in place in the list (their labels).
+    static SUB_OPEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Rows of the list that keep it open when tapped (tabs, submenu rows); a tap anywhere else
+    /// in it ran a command and closes the panel.
+    static KEEP_OPEN: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The smallest a finger can hit well: 44 points (Apple), 48 dp (Material).
+const FINGER: f32 = 44.0;
+
+/// A row the whole width, a finger high, with `text` and an arrow at the right end: pointing
+/// right, or down when `on` (open).
+fn list_row(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, on: bool) -> egui::Response {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, FINGER - 4.0), egui::Sense::click());
+    let p = ui.painter();
+    if on {
+        p.rect_filled(r, 6.0, sai_ui::select_bg());
+    } else if resp.hovered() {
+        p.rect_filled(r, 6.0, sai_ui::gray(230));
+    }
+    let galley = text.into().into_galley(ui, Some(egui::TextWrapMode::Truncate), w - 40.0, egui::FontId::proportional(15.0));
+    p.galley(Pos2::new(r.left() + 10.0, r.center().y - galley.size().y / 2.0), galley, sai_ui::ink());
+    let c = r.right_center() - Vec2::new(16.0, 0.0);
+    let pts = if on { [c + Vec2::new(-5.0, -3.0), c + Vec2::new(0.0, 2.5), c + Vec2::new(5.0, -3.0)] } else { [c + Vec2::new(-2.5, -5.0), c + Vec2::new(2.5, 0.0), c + Vec2::new(-2.5, 5.0)] };
+    p.line_segment([pts[0], pts[1]], egui::Stroke::new(1.6_f32, sai_ui::dim()));
+    p.line_segment([pts[1], pts[2]], egui::Stroke::new(1.6_f32, sai_ui::dim()));
+    KEEP_OPEN.with(|k| k.borrow_mut().push(r));
+    resp
+}
+
+/// A row of tabs that wraps onto more rows when the panel is narrow; true when `on` changed.
+fn chips(ui: &mut egui::Ui, names: &[String], on: &mut usize) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+        for (i, n) in names.iter().enumerate() {
+            let font = egui::FontId::proportional(14.0);
+            let tw = ui.fonts(|f| f.layout_no_wrap(n.clone(), font.clone(), sai_ui::ink()).size().x);
+            let (r, resp) = ui.allocate_exact_size(Vec2::new(tw + 24.0, 34.0), egui::Sense::click());
+            let sel = *on == i;
+            let p = ui.painter();
+            p.rect_filled(r, 17.0, if sel { sai_ui::select_bg() } else { sai_ui::gray(228) });
+            if sel {
+                p.rect_stroke(r.shrink(0.5), 17.0, egui::Stroke::new(1.0_f32, sai_ui::select_edge()));
+            }
+            p.text(r.center(), egui::Align2::CENTER_CENTER, n, font, sai_ui::ink());
+            KEEP_OPEN.with(|k| k.borrow_mut().push(r));
+            if resp.clicked() && !sel {
+                *on = i;
+                changed = true;
+            }
+        }
+    });
+    changed
 }
 
 /// A menu's name without its keyboard letter: "File(F)" → "File".
@@ -51,6 +108,17 @@ pub(crate) fn menu_frame(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
             ui.spacing_mut().button_padding = Vec2::new(10.0, 9.0);
             ui.spacing_mut().interact_size.y = 38.0;
             ui.spacing_mut().item_spacing.y = 4.0;
+            // the menus as tabs, as Procreate's Actions: one tap to any menu, no going back
+            let labels: Vec<String> = MENU_LABELS.with(|l| std::mem::take(&mut *l.borrow_mut()));
+            let open = MENU_OPEN.with(|m| m.borrow().clone());
+            if !labels.is_empty() {
+                let names: Vec<String> = labels.iter().map(|l| menu_name(l).to_string()).collect();
+                let mut on = open.as_ref().and_then(|o| labels.iter().position(|l| l == o)).unwrap_or(0);
+                chips(ui, &names, &mut on);
+                MENU_OPEN.with(|m| *m.borrow_mut() = Some(labels[on].clone()));
+                ui.add_space(4.0);
+                ui.separator();
+            }
             add(ui)
         });
     } else {
@@ -65,23 +133,41 @@ pub(crate) fn top_menu(ui: &mut egui::Ui, label: String, add: impl FnOnce(&mut e
         ui.menu_button(label, add);
         return;
     }
+    MENU_LABELS.with(|l| l.borrow_mut().push(label.clone()));
     let open = MENU_OPEN.with(|m| m.borrow().clone());
-    match open {
-        Some(o) if o == label => add(ui),
-        Some(_) => {}
-        None => {
-            let w = ui.available_width();
-            let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 40.0), egui::Sense::click());
-            let p = ui.painter();
-            if resp.hovered() {
-                p.rect_filled(r, 6.0, sai_ui::gray(230));
+    // the first frame has no tabs yet: the first menu
+    let open = open.unwrap_or_else(|| {
+        MENU_OPEN.with(|m| *m.borrow_mut() = Some(label.clone()));
+        label.clone()
+    });
+    if open == label {
+        add(ui);
+    }
+}
+
+/// A submenu inside a menu. In the tablet layout's list it opens in place under its row (a side
+/// menu would leave a phone's screen); elsewhere as usual.
+pub(crate) fn sub_menu(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>, add: impl FnOnce(&mut egui::Ui)) {
+    let label = label.into();
+    if !MENU_LIST.with(|c| c.get()) {
+        ui.menu_button(label, add);
+        return;
+    }
+    let key = label.text().to_string();
+    let open = SUB_OPEN.with(|s| s.borrow().contains(&key));
+    if list_row(ui, label, open).clicked() {
+        SUB_OPEN.with(|s| {
+            let mut s = s.borrow_mut();
+            if open {
+                s.retain(|k| k != &key);
+            } else {
+                s.push(key.clone());
             }
-            p.text(r.left_center() + Vec2::new(10.0, 0.0), egui::Align2::LEFT_CENTER, menu_name(&label), egui::FontId::proportional(16.0), sai_ui::ink());
-            p.text(r.right_center() - Vec2::new(10.0, 0.0), egui::Align2::RIGHT_CENTER, "›", egui::FontId::proportional(20.0), sai_ui::dim());
-            if resp.clicked() {
-                MENU_OPEN.with(|m| *m.borrow_mut() = Some(label));
-            }
-        }
+        });
+    }
+    if open {
+        ui.indent(("sub_menu", &key), |ui| add(ui));
+        ui.add_space(4.0);
     }
 }
 
@@ -176,8 +262,8 @@ impl PaintApp {
         let icon = if erasing { self.brushes[last.min(self.brushes.len() - 1)].brush.icon } else { self.brushes[self.brush].brush.icon };
         // a phone: the bar's tools behind one button, panels as sheets from the bottom
         let phone = ctx.screen_rect().width() < 600.0;
-        // smaller on a phone: the bar must hold its six buttons in a narrow screen
-        let b = Vec2::splat(if phone { 22.0 } else { 30.0 });
+        // on a phone the bar holds six buttons: as big as fit, up to a finger's size
+        let b = Vec2::splat(if phone { ((ctx.screen_rect().width() - 44.0) / 6.0 - 8.0).clamp(18.0, 34.0) } else { 30.0 });
         let tools = [
             ("select", tr("Выделение (M): Shift — добавить, Alt — вычесть"), Tool::Marquee),
             ("lasso", tr("Лассо (L): Shift — добавить, Alt — вычесть"), Tool::Lasso),
@@ -191,7 +277,7 @@ impl PaintApp {
         let bar = egui::TopBottomPanel::top("touch_bar")
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.spacing_mut().item_spacing.x = if phone { 8.0 } else { 4.0 };
                     if sai_ui::icon_button(ui, b, pop == Pop::Menu, true, tr("Меню"), |p, r, c| {
                         for k in 0..3 {
                             let y = r.top() + r.height() * (0.2 + 0.3 * k as f32);
@@ -220,7 +306,7 @@ impl PaintApp {
                     }
                     // right side, from the edge inwards: colour, layers, eraser, brush
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().item_spacing.x = if phone { 8.0 } else { 4.0 };
                         if sai_ui::icon_button(ui, b, pop == Pop::Color, true, tr("Цвет"), |p, r, _| {
                             p.circle_filled(r.center(), r.width() / 2.0, color);
                             p.circle_stroke(r.center(), r.width() / 2.0, egui::Stroke::new(1.5_f32, sai_ui::ink()));
@@ -269,7 +355,7 @@ impl PaintApp {
         // the edge column: brush size, opacity, undo, redo
         let screen = ctx.screen_rect();
         let k = sai_ui::touch().max(1.0);
-        let col_w = if phone { 22.0 } else { 30.0 } * (1.0 + (k - 1.0) * 0.5);
+        let col_w = if phone { 26.0 } else { 30.0 } * (1.0 + (k - 1.0) * 0.5);
         let bar_h = ((screen.height() - bar.bottom()) * if phone { 0.2 } else { 0.28 }).clamp(80.0, 240.0);
         let right = self.win.tools_right;
         let x = if right { screen.right() - col_w - 20.0 } else { screen.left() + 6.0 };
@@ -323,17 +409,22 @@ impl PaintApp {
         if pop != Pop::Brushes {
             settings = false;
         }
+        let mut command_ran = false;
         if pop != Pop::None {
             let grow = 1.0 + (k - 1.0) * 0.6;
             let base = match pop {
                 Pop::Brushes => 330.0,
-                Pop::Tools => 4.0 * 44.0,
+                Pop::Tools => 4.0 * 52.0,
                 Pop::Menu => 300.0,
                 _ => 270.0,
             };
             let room = screen.bottom() - bar.bottom();
+            // a sheet rests at half or nearly all of the screen; drag its handle between them,
+            // or down to close it
+            let sheet_id = egui::Id::new("touch_sheet_h");
+            let mut sheet: f32 = ctx.data(|d| d.get_temp(sheet_id)).unwrap_or(0.5);
             let (w, pos, pivot, max_h) = if phone {
-                (screen.width(), screen.left_bottom(), egui::Align2::LEFT_BOTTOM, room * 0.55)
+                (screen.width(), screen.left_bottom(), egui::Align2::LEFT_BOTTOM, room * sheet)
             } else {
                 let w = (base * grow).min(screen.width() - 16.0);
                 // the menu and tools under their buttons on the left, the rest on the right
@@ -349,12 +440,25 @@ impl PaintApp {
                     egui::Frame::popup(ui.style()).rounding(if phone { 10.0 } else { 8.0 }).inner_margin(8.0).show(ui, |ui| {
                         let inner = w - 16.0;
                         ui.set_width(inner);
+                        if phone {
+                            let (r, resp) = ui.allocate_exact_size(Vec2::new(inner, 18.0), egui::Sense::drag());
+                            ui.painter().rect_filled(Rect::from_center_size(r.center(), Vec2::new(40.0, 5.0)), 2.5, sai_ui::gray(170));
+                            if resp.dragged() {
+                                sheet = (sheet - resp.drag_delta().y / room).clamp(0.15, 0.92);
+                            }
+                            if resp.drag_stopped() {
+                                if sheet < 0.3 {
+                                    pop = Pop::None;
+                                    sheet = 0.5;
+                                } else {
+                                    sheet = if sheet < 0.7 { 0.5 } else { 0.9 };
+                                }
+                            }
+                        }
                         // title row: back (in a brush's settings), name, close
                         ui.horizontal(|ui| {
-                            let menu_open = MENU_OPEN.with(|m| m.borrow().clone()).filter(|_| pop == Pop::Menu);
-                            if (settings || menu_open.is_some()) && ui.add(egui::Button::new(egui::RichText::new("‹").size(22.0)).frame(false)).clicked() {
+                            if settings && ui.add(egui::Button::new(egui::RichText::new("‹").size(24.0)).frame(false).min_size(Vec2::splat(32.0))).clicked() {
                                 settings = false;
-                                MENU_OPEN.with(|m| *m.borrow_mut() = None);
                             }
                             let title = match pop {
                                 Pop::Brushes if settings => self.brushes[self.brush].title(),
@@ -362,12 +466,12 @@ impl PaintApp {
                                 Pop::Layers => tr("Слои").to_string(),
                                 Pop::Color => tr("Цвет").to_string(),
                                 Pop::Tools => tr("Инструменты").to_string(),
-                                Pop::Menu => menu_open.as_deref().map_or_else(|| tr("Меню").to_string(), |l| menu_name(l).to_string()),
+                                Pop::Menu => tr("Меню").to_string(),
                                 Pop::None => String::new(),
                             };
                             ui.label(egui::RichText::new(title).strong().size(15.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.add(egui::Button::new(egui::RichText::new("×").size(22.0)).frame(false)).clicked() {
+                                if ui.add(egui::Button::new(egui::RichText::new("×").size(24.0)).frame(false).min_size(Vec2::splat(32.0))).clicked() {
                                     pop = Pop::None;
                                 }
                                 if pop == Pop::Layers && ui.selectable_label(layer_opts, tr("Свойства…")).clicked() {
@@ -376,9 +480,12 @@ impl PaintApp {
                             });
                         });
                         ui.separator();
-                        let h = max_h - 60.0;
+                        let h = max_h - if phone { 80.0 } else { 60.0 };
                         egui::ScrollArea::vertical().id_salt(("touch_pop_scroll", pop as u8, settings)).max_height(h).min_scrolled_height(h).auto_shrink([false, true]).show(ui, |ui| {
                             ui.set_width(inner - 10.0);
+                            // bigger controls under a finger
+                            ui.spacing_mut().interact_size.y = ui.spacing().interact_size.y.max(28.0);
+                            ui.spacing_mut().item_spacing.y = ui.spacing().item_spacing.y.max(6.0);
                             match pop {
                                 Pop::Brushes if settings => {
                                     SETTINGS_ONLY.with(|c| c.set(true));
@@ -398,8 +505,9 @@ impl PaintApp {
                                 Pop::Color => self.left_panel(ui, true, false),
                                 Pop::Tools => {
                                     ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = Vec2::splat(8.0);
                                         for (g, tip, tool) in tools {
-                                            if sai_ui::icon_button(ui, Vec2::splat(34.0), self.tool == tool, true, tip, |p, r, c| sai_ui::glyph(p, r, c, g)).clicked() {
+                                            if sai_ui::icon_button(ui, Vec2::splat(36.0), self.tool == tool, true, tip, |p, r, c| sai_ui::glyph(p, r, c, g)).clicked() {
                                                 self.tool = tool;
                                                 pop = Pop::None;
                                             }
@@ -408,14 +516,28 @@ impl PaintApp {
                                 }
                                 Pop::Menu => {
                                     MENU_LIST.with(|c| c.set(true));
+                                    KEEP_OPEN.with(|k| k.borrow_mut().clear());
+                                    let before = ui.min_rect().top();
                                     self.menu_bar(ui);
                                     MENU_LIST.with(|c| c.set(false));
+                                    // a menu item's command ran: close, as a menu does
+                                    let body = Rect::from_min_max(Pos2::new(ui.min_rect().left(), before), ui.min_rect().max);
+                                    let hit = ui.ctx().input(|i| if i.pointer.any_click() { i.pointer.interact_pos() } else { None });
+                                    if let Some(at) = hit {
+                                        if body.contains(at) && ui.clip_rect().contains(at) && !KEEP_OPEN.with(|k| k.borrow().iter().any(|r| r.contains(at))) {
+                                            command_ran = true;
+                                        }
+                                    }
                                 }
                                 Pop::None => {}
                             }
                         });
                     });
                 });
+            ctx.data_mut(|d| d.insert_temp(sheet_id, sheet));
+            if command_ran {
+                pop = Pop::None;
+            }
             // a tap on the canvas closes it; a tap in its own menus and lists does not
             let tap = ctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
             if let Some(p) = tap {
@@ -447,10 +569,21 @@ impl PaintApp {
             }
         }
         let k = sai_ui::touch().max(1.0);
-        let row_h = 34.0 * (1.0 + (k - 1.0) * 0.5);
+        let row_h = FINGER * (1.0 + (k - 1.0) * 0.4);
         let mut open = false;
         let groups = self.tool_groups.clone();
         let gw = (width * 0.3).clamp(64.0, 120.0);
+        if width < 360.0 {
+            // narrow (a phone): the groups as tabs on top, the brushes the whole width
+            KEEP_OPEN.with(|k| k.borrow_mut().clear());
+            let mut g = self.tool_group.min(groups.len().saturating_sub(1));
+            if chips(ui, &groups, &mut g) {
+                self.tool_group = g;
+            }
+            ui.add_space(4.0);
+            ui.separator();
+            return self.brush_rows(ui, width, row_h);
+        }
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(gw);
@@ -469,6 +602,16 @@ impl PaintApp {
             ui.separator();
             ui.vertical(|ui| {
                 let bw = ui.available_width();
+                open = self.brush_rows(ui, bw, row_h);
+            });
+        });
+        open
+    }
+
+    /// The brushes of the chosen group as a list; true when the chosen brush was tapped again.
+    fn brush_rows(&mut self, ui: &mut egui::Ui, bw: f32, row_h: f32) -> bool {
+        let mut open = false;
+        ui.vertical(|ui| {
                 ui.set_width(bw);
                 let shown: Vec<usize> = (0..self.brushes.len()).filter(|&i| self.brushes[i].group == self.tool_group).collect();
                 for i in shown {
@@ -504,7 +647,6 @@ impl PaintApp {
                         }
                     }
                 }
-            });
         });
         open
     }
