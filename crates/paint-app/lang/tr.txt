@@ -1552,3 +1552,4 @@ SOsai → GrazySAI: скачать новую версию… = SOsai → GrazyS
 Автоматически (по экрану и вводу) = Otomatik (ekrana ve girişe göre)
 Компьютер = Masaüstü
 Планшет (как на iPad) = Tablet (iPad'deki gibi)
+Кисти = Fırçalar

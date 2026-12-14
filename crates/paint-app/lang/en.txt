@@ -1552,3 +1552,4 @@ SOsai → GrazySAI: скачать новую версию… = SOsai → GrazyS
 Автоматически (по экрану и вводу) = Automatic (by screen and input)
 Компьютер = Desktop
 Планшет (как на iPad) = Tablet (as on an iPad)
+Кисти = Brushes

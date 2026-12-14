@@ -9100,8 +9100,9 @@ app.open_canvas_dialog(d == "resolution")
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        egui::menu::bar(ui, |ui| {
-            ui.menu_button(keys::hint(tr("Файл(F)")), |ui| {
+        // the bar, or a list in the tablet layout (touch.rs)
+        touch::menu_frame(ui, |ui| {
+            touch::top_menu(ui, keys::hint(tr("Файл(F)")), |ui| {
                 if ui.add(menu_icons::button("Создать холст…")).clicked() {
                     self.show_new = true;
                     ui.close_menu();
@@ -9218,7 +9219,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
-            ui.menu_button(keys::hint(tr("Правка(E)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Правка(E)")), |ui| {
                 if ui
                     .add_enabled(
                         self.doc.can_undo(),
@@ -9257,7 +9258,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.close_menu();
                 }
             });
-            ui.menu_button(keys::hint(tr("Холст(C)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Холст(C)")), |ui| {
                 for (item, resample) in [("Изменить разрешение…", true), ("Изменить размер…", false)] {
                     if ui.add(menu_icons::button(item)).clicked() {
                         self.open_canvas_dialog(resample);
@@ -9337,7 +9338,7 @@ app.open_canvas_dialog(d == "resolution")
                     }
                 });
             });
-            ui.menu_button(keys::hint(tr("Слой(L)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Слой(L)")), |ui| {
                 if ui.add(menu_icons::button("Новый слой")).clicked() {
                     self.add_layer(false);
                     ui.close_menu();
@@ -9493,7 +9494,7 @@ app.open_canvas_dialog(d == "resolution")
                 }
             });
             self.anim_menu(ui);
-            ui.menu_button(keys::hint(tr("Выделение(S)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Выделение(S)")), |ui| {
                 if ui.button("Brush from selection").on_hover_text("The selected part of the current layer (or all of it) becomes a brush shape").clicked() {
                     self.brush_from_selection(self.tool_group);
                     ui.close_menu();
@@ -9556,7 +9557,7 @@ app.open_canvas_dialog(d == "resolution")
                     }
                 });
             });
-            ui.menu_button(keys::hint(tr("Линейка(R)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Линейка(R)")), |ui| {
                 let mut shown = self.ruler.visible;
                 if sai_ui::menu_checkbox(ui, &mut shown, tr("Показать линейку")).on_hover_text("Ctrl+R").clicked() {
                     self.toggle_ruler();
@@ -9638,7 +9639,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.close_menu();
                 }
             });
-            ui.menu_button(keys::hint(tr("Фильтр(T)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Фильтр(T)")), |ui| {
                 for (item, key, kind) in [("Тон и насыщенность…", "Ctrl+U", FilterKind::HueSaturation), ("Яркость и контраст…", "", FilterKind::BrightnessContrast), ("Уровни…", "", FilterKind::Levels), ("Кривые…", "", FilterKind::Curves)] {
                     if ui.add(menu_item(item, key)).clicked() {
                         self.open_filter(kind);
@@ -9740,10 +9741,10 @@ app.open_canvas_dialog(d == "resolution")
                     }
                 });
             });
-            ui.menu_button(tr("Плагины"), |ui| {
+            touch::top_menu(ui, tr("Плагины").to_string(), |ui| {
                 self.plugins_menu(ui);
             });
-            ui.menu_button(keys::hint(tr("Вид(V)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Вид(V)")), |ui| {
                 if ui.add(egui::Button::new(menu_icons::with_icon(None, "Tracing image…"))).clicked() {
                     self.show_trace = true;
                     ui.close_menu();
@@ -9835,7 +9836,7 @@ app.open_canvas_dialog(d == "resolution")
                     }
                 }
             });
-            ui.menu_button(keys::hint(tr("Окно(W)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Окно(W)")), |ui| {
                 let has_lib = self.lib.as_ref().is_some_and(|l| !l.entries.is_empty());
                 if ui.add_enabled(has_lib, egui::Button::image_and_text(icons::image(ui.ctx(), "brush"), tr("Библиотека кистей…"))).on_disabled_hover_text(tr("Библиотека пуста: перетащите в окно файлы кистей (.sut, .kpp, .bundle, .abr, .gbr, .gih, .gsbrush) или папку с ними")).clicked() {
                     self.lib_win.open = true;
@@ -10008,7 +10009,7 @@ app.open_canvas_dialog(d == "resolution")
                 sai_ui::menu_checkbox(ui, &mut w.size_numbers, tr("Список размеров — только числа"));
                 sai_ui::menu_checkbox(ui, &mut w.size_list_top, tr("Список размеров — над настройками кисти"));
             });
-            ui.menu_button(keys::hint(tr("Помощь(H)")), |ui| {
+            touch::top_menu(ui, keys::hint(tr("Помощь(H)")), |ui| {
                 if running_as_sosai() && !MODIFIED {
                     if ui.button("SOsai → GrazySAI: скачать новую версию…").clicked() {
                         update::open_url(&format!("{}/releases/latest", update::REPO));
@@ -10463,6 +10464,8 @@ app.open_canvas_dialog(d == "resolution")
         if !tools {
             return;
         }
+        // the tablet layout's brush settings: no groups, common tools or grid (touch.rs)
+        if !touch::settings_only() {
         // вкладки групп — над общими инструментами, как в SAI 2
         self.tool_group_tabs(ui);
         // Общие инструменты и два цвета.
@@ -10679,6 +10682,7 @@ app.open_canvas_dialog(d == "resolution")
             });
         if let Some((i, act)) = grid_action {
             self.grid_action(i, act);
+        }
         }
         ui.add_space(4.0);
         let lw = sai_ui::label_w(
@@ -11828,6 +11832,8 @@ app.open_canvas_dialog(d == "resolution")
         if !layers {
             return;
         }
+        // the tablet layout shows these only when asked (touch.rs)
+        if !touch::layer_list_only() {
         if sai_ui::section(ui, "sec_effect", tr("Эффекты слоя")) {
             changed |= self.effect_panel(ui, lw_fx);
         }
@@ -11901,6 +11907,7 @@ app.open_canvas_dialog(d == "resolution")
                 layer.selection_source = !layer.selection_source;
                 changed = true;
             }
+        }
         }
         ui.add_space(3.0);
         let b2 = Vec2::splat(22.0);
@@ -16497,7 +16504,7 @@ impl eframe::App for PaintApp {
         let tablet = self.touch_layout(ctx);
         // switching layouts changes the room for the canvas: fit the picture into it again
         let was = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("was_tablet")));
-        if was.is_some_and(|w| w != tablet) {
+        if was != Some(tablet) {
             self.fit_pending = true;
         }
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("was_tablet"), tablet));
