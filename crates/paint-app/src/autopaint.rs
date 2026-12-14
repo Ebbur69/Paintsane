@@ -52,6 +52,8 @@ fn style_name(s: Style) -> &'static str {
         Style::Oil => tr("Масло"),
         Style::Watercolor => tr("Акварелью"),
         Style::Pencil => tr("Карандаш"),
+        Style::Anime => tr("Аниме"),
+        Style::Pixel => tr("Пиксель-арт"),
     }
 }
 
@@ -61,6 +63,9 @@ fn step_name(s: Step) -> &'static str {
         Step::BlockIn => tr("Крупные формы"),
         Step::Refine => tr("Уточнение"),
         Step::Accents => tr("Акценты"),
+        Step::Pixels => tr("Пиксели"),
+        Step::Flat => tr("Заливка цветом"),
+        Step::Lines => tr("Контуры"),
     }
 }
 
@@ -104,7 +109,8 @@ impl PaintApp {
                     });
                     ui.end_row();
                     ui.label(tr("Стиль"));
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.set_max_width(230.0);
                         for s in Style::ALL {
                             ui.radio_value(&mut self.autopaint_ui.style, s, style_name(s));
                         }
@@ -227,9 +233,8 @@ impl PaintApp {
                 break;
             }
             let Some(pass) = run.pass.as_ref() else { break };
-            let brush = pass.brush(run.style);
             let s = &pass.strokes[run.stroke];
-            let mut st = brush.stroke(None);
+            let mut st = pass.stroke(run.style);
             for p in &s.points {
                 st.add_point(*p);
             }

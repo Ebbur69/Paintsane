@@ -30,10 +30,30 @@ pub enum Style {
     Watercolor,
     /// Pencil: soft shading, then lines and hatching along the forms.
     Pencil,
+    /// Pixel art: the picture on a coarse grid of square pixels, in a small palette, with darker
+    /// pixels along the edges as outlines.
+    Pixel,
+    /// Anime (cel shading): flat areas of a few tones with hard edges, then clean dark lines.
+    Anime,
 }
 
 impl Style {
-    pub const ALL: [Style; 3] = [Style::Oil, Style::Watercolor, Style::Pencil];
+    pub const ALL: [Style; 5] = [Style::Oil, Style::Watercolor, Style::Pencil, Style::Anime, Style::Pixel];
+}
+
+/// What a pass of the plan does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    Ground,
+    /// Painterly strokes with brush radius `radii[k]`.
+    Paint(usize),
+    Accents,
+    /// Pixel art: the grid, row by row.
+    Pixels,
+    /// Anime: flat colour with brush radius `radii[k]`.
+    Flat(usize),
+    /// Anime: the line art.
+    Lines,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +84,9 @@ pub enum Step {
     BlockIn,
     Refine,
     Accents,
+    Pixels,
+    Flat,
+    Lines,
 }
 
 /// One pass: strokes of one brush at one size.
@@ -234,8 +257,12 @@ pub struct Painter {
     opts: Options,
     /// Brush radii of the paint passes, biggest first.
     radii: Vec<f32>,
-    /// The next pass: 0 the ground, then one per radius, then the accents.
+    /// The passes, in order.
+    plan: Vec<Stage>,
+    /// The next pass in `plan`.
     next: usize,
+    /// Anime: the reference in flat tones (smoothed, a small palette, specks removed).
+    poster: Option<Img>,
     rng: Rng,
     /// The hand's slant for strokes where the picture is flat.
     slant: f32,
@@ -264,12 +291,26 @@ impl Painter {
         }
         let mut rng = Rng(opts.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let slant = (35.0 + rng.s() * 15.0f32).to_radians();
-        Painter { reference, opts, radii, next: 0, rng, slant }
+        let plan = match opts.style {
+            Style::Pixel => vec![Stage::Pixels],
+            Style::Anime => {
+                // cels fill from big to a few pixels; no ground, no painterly refinement
+                let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
+                if p.is_empty() {
+                    p.push(Stage::Flat(0));
+                }
+                p.push(Stage::Lines);
+                p
+            }
+            _ => std::iter::once(Stage::Ground).chain((0..radii.len()).map(Stage::Paint)).chain(std::iter::once(Stage::Accents)).collect(),
+        };
+        let poster = (opts.style == Style::Anime).then(|| posterize(&reference, detail));
+        Painter { reference, opts, radii, plan, next: 0, poster, rng, slant }
     }
 
     /// How many passes the painting has.
     pub fn passes(&self) -> usize {
-        self.radii.len() + 2
+        self.plan.len()
     }
 
     /// How many passes are planned so far.
@@ -284,19 +325,17 @@ impl Painter {
         if canvas.len() < w * h * 4 {
             return None;
         }
-        let i = self.next;
+        let stage = *self.plan.get(self.next)?;
         self.next += 1;
-        if i == 0 {
-            return Some(self.ground());
-        }
         let canvas = Img::from_canvas(canvas, w, h);
-        if i <= self.radii.len() {
-            return Some(self.paint_pass(i - 1, &canvas));
-        }
-        if i == self.radii.len() + 1 {
-            return Some(self.accents(&canvas));
-        }
-        None
+        Some(match stage {
+            Stage::Ground => self.ground(),
+            Stage::Paint(k) => self.paint_pass(k, &canvas),
+            Stage::Accents => self.accents(&canvas),
+            Stage::Pixels => self.pixels(),
+            Stage::Flat(k) => self.flat_pass(k, &canvas),
+            Stage::Lines => self.lines(),
+        })
     }
 
     /// The toned ground: broad soft strokes of a mid tone over everything. Watercolour and pencil
@@ -309,7 +348,7 @@ impl Painter {
             // an earthy mid tone, a little toward the picture's own colour
             Style::Oil => ([mean[0] * 0.45 + 0.30, mean[1] * 0.45 + 0.25, mean[2] * 0.45 + 0.19], 0.85),
             Style::Watercolor => ([mean[0] * 0.3 + 0.7, mean[1] * 0.3 + 0.7, mean[2] * 0.3 + 0.7], 0.25),
-            Style::Pencil => ([0.97, 0.96, 0.93], 0.0),
+            Style::Pencil | Style::Pixel | Style::Anime => ([0.97, 0.96, 0.93], 0.0),
         };
         let size = w.max(h) / 3.0;
         let mut strokes = Vec::new();
@@ -376,7 +415,7 @@ impl Painter {
                 // a little wander, so the strokes do not stand in a grid
                 let sx = (at.0 + self.rng.s() * grid * 0.3).clamp(0.0, w as f32 - 1.0);
                 let sy = (at.1 + self.rng.s() * grid * 0.3).clamp(0.0, h as f32 - 1.0);
-                if let Some(s) = self.curved_stroke(sx, sy, r, &seen, &grad, canvas) {
+                if let Some(s) = self.curved_stroke(sx, sy, r, &seen, &grad, canvas, 1.0) {
                     strokes.push(s);
                 }
             }
@@ -396,19 +435,19 @@ impl Painter {
             Style::Oil => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Brush }, 1.0),
             // glazes: big washes thin, smaller ones stronger
             Style::Watercolor => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Water }, if first { 0.55 } else { 0.75 }),
-            Style::Pencil => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
+            Style::Pencil | Style::Pixel | Style::Anime => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
         };
         Pass { step: if first { Step::BlockIn } else { Step::Refine }, kind, size: (r * 2.2).max(1.0), density, strokes }
     }
 
     /// A stroke from (x, y), as Hertzmann's: across the light change, bending with the form,
     /// until the colour it paints is no longer right there.
-    fn curved_stroke(&mut self, x: f32, y: f32, r: f32, seen: &Img, grad: &[[f32; 2]], canvas: &Img) -> Option<PlannedStroke> {
+    fn curved_stroke(&mut self, x: f32, y: f32, r: f32, seen: &Img, grad: &[[f32; 2]], canvas: &Img, jitter: f32) -> Option<PlannedStroke> {
         let (w, h) = (seen.w as f32, seen.h as f32);
         let mut color = seen.at(x, y);
         // a painter's mix is never quite the colour: a touch of variation
-        let v = 1.0 + self.rng.s() * 0.035;
-        color = color.map(|c| (c * v + self.rng.s() * 0.012).clamp(0.0, 1.0));
+        let v = 1.0 + self.rng.s() * 0.035 * jitter;
+        color = color.map(|c| (c * v + self.rng.s() * 0.012 * jitter).clamp(0.0, 1.0));
         let max_len = match self.opts.style {
             Style::Pencil => 10,
             _ => 8 + (r.min(24.0) / 3.0) as usize,
@@ -465,6 +504,197 @@ impl Painter {
         Some(PlannedStroke { points: pressure_along(&pts, r), rgb: to_rgb(color) })
     }
 
+    /// Anime: flat colour of the posterized reference, hard edged, big brushes first; each brush
+    /// only where the cels are not yet right.
+    fn flat_pass(&mut self, k: usize, canvas: &Img) -> Pass {
+        let r = self.radii[k];
+        let Some(poster) = self.poster.clone() else { return Pass { step: Step::Flat, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
+        let grad = poster.blur((r * 0.25).round() as usize).gradient();
+        let (w, h) = (poster.w, poster.h);
+        let grid = r.max(1.0);
+        let mut strokes = Vec::new();
+        let mut gy = 0.0;
+        while gy < h as f32 {
+            let mut gx = 0.0;
+            while gx < w as f32 {
+                let (mut worst, mut at) = (0.0f32, None);
+                let step = (grid / 3.0).max(1.0);
+                let mut y = gy;
+                while y < (gy + grid).min(h as f32) {
+                    let mut x = gx;
+                    while x < (gx + grid).min(w as f32) {
+                        let e = dist(poster.at(x, y), canvas.at(x, y));
+                        if e > worst {
+                            worst = e;
+                            at = Some((x, y));
+                        }
+                        x += step;
+                    }
+                    y += step;
+                }
+                if let Some((x, y)) = at.filter(|_| worst > 0.05) {
+                    if let Some(s) = self.curved_stroke(x, y, r, &poster, &grad, canvas, 0.0) {
+                        strokes.push(s);
+                    }
+                }
+                gx += grid;
+            }
+            gy += grid;
+        }
+        let mut keyed: Vec<(f32, PlannedStroke)> = strokes.into_iter().map(|s| (self.rng.f(), s)).collect();
+        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        Pass { step: Step::Flat, kind: ToolKind::Pencil, size: (r * 2.0).max(1.0), density: 1.0, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
+    }
+
+    /// Anime: the line art. Lines run along the borders between the flat tones (where they differ
+    /// enough), dark, tapering at both ends as an inked line does.
+    fn lines(&mut self) -> Pass {
+        let Some(poster) = self.poster.clone() else { return Pass { step: Step::Lines, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
+        let (w, h) = (poster.w, poster.h);
+        let detail = self.opts.detail.clamp(0.0, 1.0);
+        let width = (w.max(h) as f32 / 650.0).clamp(1.4, 5.0) * (1.15 - 0.3 * detail);
+        // a border pixel: its right or lower neighbour has another tone
+        let mut edge = vec![false; w * h];
+        let mut other = vec![[0.0f32; 3]; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let c = poster.px[y * w + x];
+                for (nx, ny) in [(x + 1, y), (x, y + 1)] {
+                    if nx < w && ny < h {
+                        let o = poster.px[ny * w + nx];
+                        if dist(c, o) > 0.12 {
+                            edge[y * w + x] = true;
+                            other[y * w + x] = o;
+                        }
+                    }
+                }
+            }
+        }
+        let mut strokes = Vec::new();
+        let mut seen = vec![false; w * h];
+        let min_len = (6.0 + 10.0 * (1.0 - detail)) as usize;
+        for start in 0..w * h {
+            if !edge[start] || seen[start] {
+                continue;
+            }
+            seen[start] = true;
+            let mut path = vec![(start % w, start / w)];
+            let mut dir: (i32, i32) = (0, 0);
+            loop {
+                let (cx, cy) = *path.last().unwrap_or(&(0, 0));
+                // the next border pixel, keeping the line's direction where it can
+                let mut best: Option<((usize, usize), (i32, i32), i32)> = None;
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        if dx == 0 && dy == 0 {
+                            continue;
+                        }
+                        let (nx, ny) = (cx as i32 + dx, cy as i32 + dy);
+                        if nx < 0 || ny < 0 || nx >= w as i32 || ny >= h as i32 {
+                            continue;
+                        }
+                        let i = ny as usize * w + nx as usize;
+                        if edge[i] && !seen[i] {
+                            let score = dx * dir.0 + dy * dir.1;
+                            if best.is_none_or(|b| score > b.2) {
+                                best = Some(((nx as usize, ny as usize), (dx, dy), score));
+                            }
+                        }
+                    }
+                }
+                let Some((p, d, _)) = best else { break };
+                seen[p.1 * w + p.0] = true;
+                path.push(p);
+                dir = d;
+                if path.len() > 600 {
+                    break;
+                }
+            }
+            if path.len() < min_len {
+                continue;
+            }
+            // the darker of the two tones, deepened: a coloured line, as anime inking often has
+            let i = start;
+            let (a, b) = (poster.px[i], other[i]);
+            let base = if luma(a) < luma(b) { a } else { b };
+            let ink = [base[0] * 0.28 + 0.03, base[1] * 0.25 + 0.02, base[2] * 0.28 + 0.04];
+            let pts: Vec<(f32, f32)> = path.iter().step_by(3).chain(path.last()).map(|&(x, y)| (x as f32 + 0.5, y as f32 + 0.5)).collect();
+            strokes.push(PlannedStroke { points: pressure_along(&pts, width), rgb: to_rgb(ink) });
+        }
+        Pass { step: Step::Lines, kind: ToolKind::Pencil, size: width, density: 1.0, strokes }
+    }
+
+    /// Pixel art: the picture on a coarse grid in a small palette; edges get a darker pixel, as
+    /// pixel artists outline. Each row is painted in runs of one colour with a square brush.
+    fn pixels(&mut self) -> Pass {
+        let (w, h) = (self.reference.w, self.reference.h);
+        let detail = self.opts.detail.clamp(0.0, 1.0);
+        let across = 40.0 + detail * 120.0;
+        let cell = (w.max(h) as f32 / across).floor().max(2.0);
+        let (gw, gh) = ((w as f32 / cell).ceil() as usize, (h as f32 / cell).ceil() as usize);
+        // each cell's colour: the average of the reference under it
+        let mut cells = vec![[0.0f32; 3]; gw * gh];
+        for gy in 0..gh {
+            for gx in 0..gw {
+                let mut sum = [0.0f32; 3];
+                let mut n = 0.0;
+                for j in 0..4 {
+                    for i in 0..4 {
+                        let c = self.reference.at((gx as f32 + (i as f32 + 0.5) / 4.0) * cell, (gy as f32 + (j as f32 + 0.5) / 4.0) * cell);
+                        for k in 0..3 {
+                            sum[k] += c[k];
+                        }
+                        n += 1.0;
+                    }
+                }
+                cells[gy * gw + gx] = sum.map(|v| v / n);
+            }
+        }
+        let colours = (6.0 + detail * 18.0) as usize;
+        let palette = kmeans(&cells, colours);
+        let mut idx: Vec<usize> = cells.iter().map(|c| nearest(&palette, *c)).collect();
+        // outlines: the darker side of a strong edge takes a darker colour of the palette
+        let lum: Vec<f32> = idx.iter().map(|&i| luma(palette[i])).collect();
+        let mut out = idx.clone();
+        for gy in 0..gh {
+            for gx in 0..gw {
+                let i = gy * gw + gx;
+                let mut edge = false;
+                for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let (nx, ny) = (gx as i32 + dx, gy as i32 + dy);
+                    if nx >= 0 && ny >= 0 && (nx as usize) < gw && (ny as usize) < gh {
+                        let j = ny as usize * gw + nx as usize;
+                        if lum[j] - lum[i] > 0.22 {
+                            edge = true;
+                        }
+                    }
+                }
+                if edge {
+                    out[i] = nearest(&palette, palette[idx[i]].map(|v| v * 0.55));
+                }
+            }
+        }
+        idx = out;
+        let mut strokes = Vec::new();
+        for gy in 0..gh {
+            let y = (gy as f32 + 0.5) * cell;
+            let mut gx = 0;
+            while gx < gw {
+                let c = idx[gy * gw + gx];
+                let mut end = gx;
+                while end + 1 < gw && idx[gy * gw + end + 1] == c {
+                    end += 1;
+                }
+                let (x0, x1) = ((gx as f32 + 0.5) * cell, (end as f32 + 0.5) * cell);
+                let n = ((x1 - x0) / (cell * 0.5)).ceil().max(1.0) as usize;
+                let points = (0..=n).map(|k| InputPoint { x: x0 + (x1 - x0) * k as f32 / n as f32, y, pressure: 1.0 }).collect();
+                strokes.push(PlannedStroke { points, rgb: to_rgb(palette[c]) });
+                gx = end + 1;
+            }
+        }
+        Pass { step: Step::Pixels, kind: ToolKind::Pencil, size: cell + 1.0, density: 1.0, strokes }
+    }
+
     /// Accents: thin strokes along the strong edges where the painting still differs.
     fn accents(&mut self, canvas: &Img) -> Pass {
         let sharp = self.reference.blur(1);
@@ -485,7 +715,7 @@ impl Painter {
                 let [gx, gy] = grad[gi];
                 let edge = (gx * gx + gy * gy).sqrt();
                 if edge > 0.06 && dist(sharp.at(x, y), canvas.at(x, y)) > threshold && self.rng.f() < 0.6 {
-                    if let Some(s) = self.curved_stroke(x, y, r * 2.0, &sharp, &grad, canvas) {
+                    if let Some(s) = self.curved_stroke(x, y, r * 2.0, &sharp, &grad, canvas, 1.0) {
                         strokes.push(s);
                     }
                 }
@@ -527,6 +757,27 @@ impl Pass {
                 b.params.hardness = 0.0;
                 b.params.min_size = 0.8;
             }
+            (Style::Pixel, _) => {
+                // a square of one colour, the same size everywhere
+                b.params.size_by_pressure = false;
+                b.params.density_by_pressure = false;
+                b.params.hardness = 1.0;
+                b.params.min_size = 1.0;
+                b.params.spacing = 0.1;
+            }
+            (Style::Anime, _) if self.step == Step::Lines => {
+                // an inking pen: thin at both ends, full in the middle
+                b.params.min_size = 0.15;
+                b.params.hardness = 1.0;
+                b.params.density_by_pressure = false;
+            }
+            (Style::Anime, _) => {
+                // cels: hard edge, even colour, no taper
+                b.params.size_by_pressure = false;
+                b.params.density_by_pressure = false;
+                b.params.hardness = 1.0;
+                b.params.min_size = 1.0;
+            }
             (_, ToolKind::Pencil) => {
                 b.params.min_size = 0.4;
                 b.params.density_by_pressure = true;
@@ -536,6 +787,93 @@ impl Pass {
         }
         b
     }
+
+    /// A stroke of this pass's brush, ready for points (`paint_core::Stroke::add_point`). Pixel
+    /// art's brush has a square tip.
+    pub fn stroke(&self, style: Style) -> paint_core::Stroke {
+        let brush = self.brush(style);
+        let mut st = brush.stroke(None);
+        if style == Style::Pixel {
+            let square = paint_core::Stamp { width: 8, height: 8, alpha: vec![255; 64], color: None };
+            st.set_grain(Some(paint_core::stroke::Grain {
+                blot: None,
+                texture: None,
+                paper: false,
+                by_min_density: false,
+                bristle: None,
+                tip: Some(paint_core::Tip { stamp: std::sync::Arc::new(square), angle: 0.0, ratio: 1.0, follow: false, more: Vec::new(), random: false }),
+            }));
+        }
+        st
+    }
+}
+
+/// The palette entry nearest to `c`.
+fn nearest(palette: &[[f32; 3]], c: [f32; 3]) -> usize {
+    let mut best = (0, f32::MAX);
+    for (i, p) in palette.iter().enumerate() {
+        let d = (p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) + (p[2] - c[2]).powi(2);
+        if d < best.1 {
+            best = (i, d);
+        }
+    }
+    best.0
+}
+
+/// A palette of `k` colours for `px` (k-means; starting from colours spread over the lightness).
+fn kmeans(px: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
+    let step = (px.len() / 6000).max(1);
+    let sample: Vec<[f32; 3]> = px.iter().step_by(step).copied().collect();
+    if sample.is_empty() {
+        return vec![[0.5; 3]];
+    }
+    let mut sorted = sample.clone();
+    sorted.sort_by(|a, b| luma(*a).total_cmp(&luma(*b)));
+    let k = k.clamp(1, sorted.len());
+    let mut centers: Vec<[f32; 3]> = (0..k).map(|i| sorted[(i * (sorted.len() - 1)) / (k - 1).max(1)]).collect();
+    for _ in 0..12 {
+        let mut sum = vec![[0.0f32; 4]; k];
+        for c in &sample {
+            let i = nearest(&centers, *c);
+            for j in 0..3 {
+                sum[i][j] += c[j];
+            }
+            sum[i][3] += 1.0;
+        }
+        for (i, s) in sum.iter().enumerate() {
+            if s[3] > 0.0 {
+                centers[i] = [s[0] / s[3], s[1] / s[3], s[2] / s[3]];
+            }
+        }
+    }
+    centers
+}
+
+/// Anime's flat tones: the reference a little smoothed, in a small palette, with the specks
+/// (areas of a few pixels) taken by the tone around them.
+fn posterize(reference: &Img, detail: f32) -> Img {
+    let (w, h) = (reference.w, reference.h);
+    let smooth = reference.blur(((w.max(h) as f32) / 500.0).round().max(1.0) as usize);
+    let palette = kmeans(&smooth.px, (7.0 + detail * 13.0) as usize);
+    let idx: Vec<u8> = smooth.px.iter().map(|c| nearest(&palette, *c) as u8).collect();
+    // the most common tone around each pixel (5×5)
+    let mut out = idx.clone();
+    let r = 2i32;
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let mut count = [0u8; 32];
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    let (nx, ny) = ((x + dx).clamp(0, w as i32 - 1), (y + dy).clamp(0, h as i32 - 1));
+                    let v = idx[ny as usize * w + nx as usize] as usize;
+                    count[v.min(31)] += 1;
+                }
+            }
+            let best = count.iter().enumerate().max_by_key(|(_, c)| **c).map_or(0, |(i, _)| i);
+            out[y as usize * w + x as usize] = best as u8;
+        }
+    }
+    Img { w, h, px: out.iter().map(|&i| palette[i as usize]).collect() }
 }
 
 fn to_rgb(c: [f32; 3]) -> [u8; 3] {

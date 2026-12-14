@@ -198,6 +198,8 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let style = match args.get(4).map(String::as_str) {
         Some("water") => Style::Watercolor,
         Some("pencil") => Style::Pencil,
+        Some("pixel") => Style::Pixel,
+        Some("anime") => Style::Anime,
         _ => Style::Oil,
     };
     let detail = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(0.5);
@@ -212,9 +214,8 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let canvas = doc.flatten();
         let Some(pass) = painter.next_pass(&canvas) else { break };
-        let brush = pass.brush(style);
         for s in &pass.strokes {
-            let mut st = brush.stroke(None);
+            let mut st = pass.stroke(style);
             for p in &s.points {
                 st.add_point(*p);
             }
