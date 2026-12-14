@@ -350,6 +350,11 @@ fn prop_str(obj: &JsValue, name: &str) -> Option<String> {
     js_sys::Reflect::get(obj, &JsValue::from_str(name)).ok()?.as_string()
 }
 
+/// The Apple Pencil (or another stylus) touches the screen right now.
+pub fn stylus_down() -> bool {
+    STYLUS_DOWN.with(|s| !s.borrow().is_empty()) || PEN_POINTER_DOWN.get()
+}
+
 /// Fingers on the screen right now (QuickShape's second finger).
 pub fn fingers_down() -> usize {
     let palms = PALMS.with(|p| p.borrow().clone());

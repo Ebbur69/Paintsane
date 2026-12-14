@@ -1694,6 +1694,12 @@ struct PaintApp {
     /// Текущий мазок начат пером (касанием): до его конца нажим берётся от пера, даже когда
     /// касание уже кончилось — иначе последняя точка при отрыве шла бы с нажимом мыши 1,0.
     stroke_by_touch: bool,
+    /// A finger landed on the canvas: where, when and with which end. Its stroke begins once it
+    /// moves or stays a moment, as in Procreate, so the first finger of a pinch draws nothing.
+    finger_wait: Option<(Pos2, Instant, bool)>,
+    /// Two fingers have touched the canvas: fingers draw nothing until all are lifted (the
+    /// fingers of a pinch leave one at a time).
+    finger_lock: bool,
     /// Последний использованный нажим — для строки состояния.
     last_pressure: f32,
     /// Raw pen pressure before sensitivity and curve (for the calibration window).
@@ -2099,6 +2105,8 @@ impl PaintApp {
             touch_force: None,
             touch_down: false,
             stroke_by_touch: false,
+            finger_wait: None,
+            finger_lock: false,
             last_pressure: 1.0,
             last_raw: 0.0,
             show_pen_cal: false,
@@ -7375,7 +7383,24 @@ app.open_canvas_dialog(d == "resolution")
         *s = FrameStats::default();
     }
 
+    /// The canvas is touched by a finger, not a pen (the Apple Pencil, Windows Ink, a tablet).
+    fn finger_down(&self) -> bool {
+        if !self.touch_down {
+            return false;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            !web::stylus_down()
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            // Windows Ink: a pen's touch carries a force, a finger's none
+            self.touch_force.is_none() && !self.pen.lock().is_ok_and(|s| s.at.is_some_and(|t| t.elapsed() < Duration::from_millis(250)))
+        }
+    }
+
     fn end_stroke(&mut self) {
+        self.finger_wait = None;
         self.pending_start = None;
         if self.qs_edit.as_ref().is_some_and(|e| e.drag.is_some()) {
             if let Some(e) = self.qs_edit.as_mut() {
@@ -12594,7 +12619,13 @@ app.open_canvas_dialog(d == "resolution")
         // the first finger of a pinch landed a moment before the second and began a stroke: take
         // it back (not a stroke of the pen: a second finger then belongs to QuickShape)
         let pen_drawing = self.pen.lock().is_ok_and(|s| s.at.is_some_and(|t| t.elapsed() < Duration::from_millis(250)));
-        if fingers.len() >= 2 && self.live.is_some() && self.stroke_by_touch && !pen_drawing {
+        if fingers.len() >= 2 {
+            self.finger_lock = true;
+            self.finger_wait = None;
+        } else if fingers.is_empty() || !self.touch_down {
+            self.finger_lock = false;
+        }
+        if (fingers.len() >= 2 || self.finger_lock) && self.live.is_some() && self.stroke_by_touch && !pen_drawing {
             self.end_stroke();
             self.undo();
         }
@@ -12976,8 +13007,30 @@ app.open_canvas_dialog(d == "resolution")
                 self.finish_plot();
             } else if pressed && response.hovered() {
                 if let Some(pos) = pointer {
-                    self.raw_last = Some((pos, pressure));
-                    self.begin_stroke(point(pos, self.zoom, self.offset), eraser_end);
+                    if self.finger_down() {
+                        // a finger: wait a moment, it may be the first of a pinch
+                        if !self.finger_lock {
+                            self.finger_wait = Some((pos, Instant::now(), eraser_end));
+                            ui.ctx().request_repaint_after(Duration::from_millis(30));
+                        }
+                    } else {
+                        self.raw_last = Some((pos, pressure));
+                        self.begin_stroke(point(pos, self.zoom, self.offset), eraser_end);
+                    }
+                }
+            } else if let Some((p0, t0, er)) = self.finger_wait {
+                if self.finger_lock {
+                    self.finger_wait = None;
+                } else {
+                    let moved = pointer.is_some_and(|p| p.distance(p0) > 6.0);
+                    // lifted at once: a tap, which makes a dot as a pen's does
+                    if released || moved || t0.elapsed() > Duration::from_millis(120) {
+                        self.finger_wait = None;
+                        self.raw_last = Some((p0, pressure));
+                        self.begin_stroke(point(p0, self.zoom, self.offset), er);
+                    } else {
+                        ui.ctx().request_repaint_after(Duration::from_millis(30));
+                    }
                 }
             } else if let (Some(er), false, Some(pos)) = (self.pending_start, self.below_min, pointer) {
                 self.pending_start = None;
