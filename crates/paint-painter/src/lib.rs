@@ -178,6 +178,9 @@ enum Stage {
     Tones,
     /// Watercolour: pigment settling in the paper's hollows.
     Granulate,
+    /// Pencil: one layer of hatching (0: the lightest tones, at 45°; each next layer at another
+    /// angle, only where it is darker still).
+    Hatch(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -525,6 +528,16 @@ impl Painter {
         let slant = (rng.s() * 18.0f32).to_radians();
         let plan = match opts.style {
             Style::Pixel => vec![Stage::Pixels],
+            Style::Pencil => {
+                // a drawing, after Lu, Xu & Jia (2012) and tonal art maps (Praun et al. 2001):
+                // tone built from layers of hatching on white paper, darker layers crossing the
+                // lighter, then the contours drawn over it
+                let mut p: Vec<Stage> = (0..4).map(Stage::Hatch).collect();
+                if opts.edges {
+                    p.push(Stage::Lines);
+                }
+                p
+            }
             Style::Manga => {
                 // the blacks filled, then the tones, then the ink on top
                 let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
@@ -583,7 +596,7 @@ impl Painter {
         }) {
             Some((a, b)) => (Some(a), Some(b)),
             // watercolour: the washes' shapes, for the rims they leave
-            None if opts.style == Style::Watercolor => (Some(posterize(&reference, detail, 0, false).0), None),
+            None if matches!(opts.style, Style::Watercolor | Style::Pencil) => (Some(posterize(&reference, detail, 0, false).0), None),
             None => (None, None),
         };
         let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
@@ -606,6 +619,8 @@ impl Painter {
                 Stage::Detail => Step::Refine,
                 Stage::Tones => Step::Tones,
                 Stage::Granulate => Step::Refine,
+                Stage::Hatch(0) => Step::BlockIn,
+                Stage::Hatch(_) => Step::Refine,
             })
             .collect()
     }
@@ -646,6 +661,7 @@ impl Painter {
             Stage::Lines => self.lines(),
             Stage::Soften => self.soften(&canvas),
             Stage::Granulate => self.granulate(&canvas),
+            Stage::Hatch(k) => self.hatch(k),
             Stage::Detail => self.detail_pass(&canvas),
             Stage::Tones => self.tones(),
         };
@@ -679,6 +695,94 @@ impl Painter {
             y += r * 1.3;
         }
         Pass { blend: 1.0, step: Step::Refine, kind: ToolKind::Pencil, size: r * 2.4, density: 0.45, strokes }
+    }
+
+    /// Pencil hatching, layer `k`: parallel lines at the layer's angle, drawn only where the
+    /// picture is darker than the layer's threshold; the darkest tones get all four layers
+    /// crossing. A line breaks where the tone lightens and wobbles a little, as a hand's does.
+    fn hatch(&mut self, k: usize) -> Pass {
+        let (w, h) = (self.reference.w as f32, self.reference.h as f32);
+        let detail = self.opts.detail.clamp(0.0, 1.0);
+        let gap = (w.max(h) / (95.0 + 75.0 * detail) * self.opts.brush_scale.clamp(0.3, 3.0)).max(2.5);
+        let seen = self.reference.blur((gap * 0.6).round() as usize);
+        // Lu et al.'s tone: a pencil drawing is mostly bright paper; the picture's lightness is
+        // pushed up, so only the real darks gather many layers
+        let coloured = self.opts.colors == ColorMode::Full;
+        let dark = |c: [f32; 3]| {
+            let d = (1.0 - luma(c)).powf(1.35);
+            // coloured pencils lay a light colour too: its strength counts as tone
+            if coloured {
+                let chroma = c.iter().copied().fold(0.0f32, f32::max) - c.iter().copied().fold(1.0f32, f32::min);
+                d.max(chroma * 0.75)
+            } else {
+                d
+            }
+        };
+        // the picture's own range of tone spread over the layers (Lu et al. match the tone's
+        // histogram): a dark photograph still keeps its lights and only its darkest crossed
+        let mut tones: Vec<f32> = seen.px.iter().step_by(7).map(|c| dark(*c)).collect();
+        tones.sort_by(f32::total_cmp);
+        let at = |q: f32| tones.get(((tones.len().max(1) - 1) as f32 * q) as usize).copied().unwrap_or(0.0);
+        let (lo, hi) = (at(0.04), at(0.98).max(at(0.04) + 0.15));
+        let dark = |c: [f32; 3]| ((dark(c) - lo) / (hi - lo)).clamp(0.0, 1.0) * 0.95;
+        let thresholds = [0.12, 0.35, 0.58, 0.8];
+        let angles = [45.0f32, -45.0, 0.0, 70.0];
+        let th = thresholds[k.min(3)];
+        let a = (angles[k.min(3)] + self.slant.to_degrees() * 0.5).to_radians();
+        let (dx, dy) = (a.cos(), a.sin());
+        let (nx, ny) = (-dy, dx);
+        let colour = |c: [f32; 3]| -> [f32; 3] {
+            if self.opts.colors == ColorMode::Full {
+                // coloured pencils: the tone's own colour, each layer a little deeper
+                let f = 0.92 - 0.1 * k as f32;
+                [c[0] * f, c[1] * f, c[2] * f]
+            } else {
+                [0.3, 0.3, 0.32]
+            }
+        };
+        let reach = w.hypot(h) * 0.5;
+        let (cx, cy) = (w * 0.5, h * 0.5);
+        let step = gap * 0.5;
+        let mut strokes = Vec::new();
+        let mut off = -reach + self.rng.f() * gap;
+        while off < reach {
+            let mut run: Vec<(f32, f32)> = Vec::new();
+            let mut col = [0.0f32; 3];
+            let mut t = -reach;
+            let wobble = self.rng.s() * gap * 0.15;
+            while t <= reach + step {
+                let (x, y) = (cx + dx * t + nx * (off + wobble), cy + dy * t + ny * (off + wobble));
+                let inside = x >= 0.0 && y >= 0.0 && x < w && y < h;
+                let c = if inside { seen.at(x, y) } else { [1.0; 3] };
+                // the threshold dithers a little along the line, so layers end raggedly
+                // coloured pencils: a clear colour gets its first layer however light it is
+                let tinted = k == 0 && coloured && c.iter().copied().fold(0.0f32, f32::max) - c.iter().copied().fold(1.0f32, f32::min) > 0.15;
+                let on = inside && (tinted || dark(c) > th + self.rng.s() * 0.02);
+                if on {
+                    if run.is_empty() {
+                        col = [0.0; 3];
+                    }
+                    run.push((x, y));
+                    let cc = colour(c);
+                    for i in 0..3 {
+                        col[i] += cc[i];
+                    }
+                }
+                // a hand lifts after a while, too
+                if (!on || run.len() as f32 * step > gap * 18.0) && !run.is_empty() {
+                    if run.len() >= 2 {
+                        let n = run.len() as f32;
+                        let rgb = to_rgb(col.map(|v| v / n));
+                        strokes.push(PlannedStroke { points: pressure_along(&run, gap), rgb });
+                    }
+                    run.clear();
+                }
+                t += step;
+            }
+            off += gap * (1.0 + self.rng.s() * 0.12);
+        }
+        let step = if k == 0 { Step::BlockIn } else { Step::Refine };
+        Pass { blend: 1.0, step, kind: ToolKind::Pencil, size: gap * 0.5, density: 0.7, strokes }
     }
 
     fn soften(&mut self, canvas: &Img) -> Pass {
@@ -929,6 +1033,28 @@ impl Painter {
         if !self.mixes.is_empty() {
             // the colour as the palette can mix it
             color = nearest_mix(&self.mixes, color);
+        }
+        if self.opts.style == Style::Pointillism && jitter > 0.0 {
+            // Seurat's divisionism: not the colour itself but purer colours that the eye mixes
+            // into it; most dots the colour made purer, some its neighbours on the colour wheel,
+            // and in the shadows a few of its complement, in the lights a few near white
+            let base = seen.at(x, y);
+            let m = (base[0] + base[1] + base[2]) / 3.0;
+            let pure = base.map(|v| (m + (v - m) * 1.7).clamp(0.0, 1.0));
+            let r = self.rng.f();
+            color = if r < 0.55 {
+                pure
+            } else if r < 0.85 {
+                turn_hue(pure, self.rng.s().signum() * 0.45)
+            } else if luma(base) < 0.5 {
+                // the complement, dark: it greys and deepens the shadow as the eye mixes it
+                turn_hue(pure, std::f32::consts::PI).map(|v| v * 0.6)
+            } else {
+                pure.map(|v| v * 0.4 + 0.6)
+            };
+            if !self.mixes.is_empty() {
+                color = nearest_mix(&self.mixes, color);
+            }
         }
         if self.opts.style == Style::Pointillism {
             // a dot
@@ -1234,6 +1360,9 @@ impl Painter {
             let ink = if self.opts.style == Style::Watercolor {
                 // the wash's own colour, deepened: pigment gathered at its drying edge
                 [base[0] * 0.72, base[1] * 0.7, base[2] * 0.76]
+            } else if self.opts.style == Style::Pencil {
+                // graphite, or for coloured pencils the colour, deep
+                if self.opts.colors == ColorMode::Full { [base[0] * 0.45, base[1] * 0.42, base[2] * 0.45] } else { [0.22, 0.22, 0.24] }
             } else if matches!(self.opts.style, Style::Oekaki | Style::Manga) {
                 // a plain black pen
                 [0.06, 0.05, 0.07]
@@ -1254,6 +1383,10 @@ impl Painter {
         }
         // oekaki: an even pen of a few pixels, aliased
         let (kind, width) = if self.opts.style == Style::Oekaki { (ToolKind::Binary, (w.max(h) as f32 / 450.0).clamp(2.0, 6.0).round() * self.opts.line_width.clamp(0.3, 4.0)) } else { (ToolKind::Pencil, width) };
+        if self.opts.style == Style::Pencil {
+            // a pencil line: thin, a little grey, pressing harder along its middle
+            return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width * 0.85, density: 0.8, strokes };
+        }
         if self.opts.style == Style::Watercolor {
             // a soft, thin, see-through rim, not a drawn line
             return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width * 1.6, density: 0.4, strokes };
@@ -1508,6 +1641,17 @@ impl Pass {
                 blot: None,
                 texture: Some((cold_press(), 1.0, 100)),
                 paper: true,
+                by_min_density: false,
+                bristle: None,
+                tip: None,
+            }));
+        }
+        if style == Style::Pencil && self.kind == ToolKind::Pencil {
+            // graphite catches on the paper's tooth and skips its hollows
+            st.set_grain(Some(paint_core::stroke::Grain {
+                blot: None,
+                texture: Some((cold_press(), 0.35, 50)),
+                paper: false,
                 by_min_density: false,
                 bristle: None,
                 tip: None,
@@ -2211,6 +2355,16 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
         out.push(*l);
     }
     out
+}
+
+/// The colour turned `a` radians about the grey axis (its hue rotated, lightness kept).
+fn turn_hue(c: [f32; 3], a: f32) -> [f32; 3] {
+    let (sn, cs) = a.sin_cos();
+    let k = 1.0 / 3.0f32.sqrt();
+    // Rodrigues' rotation about (1,1,1)/√3
+    let dot = (c[0] + c[1] + c[2]) * k;
+    let cross = [k * (c[2] - c[1]), k * (c[0] - c[2]), k * (c[1] - c[0])];
+    [0, 1, 2].map(|i| (c[i] * cs + cross[i] * sn + k * dot * (1.0 - cs)).clamp(0.0, 1.0))
 }
 
 /// Points of a dense path, every half radius (so `pressure_along` can lay them out again).
