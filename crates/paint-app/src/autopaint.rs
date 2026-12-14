@@ -248,6 +248,12 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             ui.add(egui::Slider::new(&mut o.simplify, 0.0..=1.0).fixed_decimals(2));
             ui.end_row();
         }
+        if painterly && o.style != Style::Pointillism {
+            ui.label("");
+            ui.checkbox(&mut o.search, tr("Обдумывать каждый мазок"))
+                .on_hover_text(tr("Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее."));
+            ui.end_row();
+        }
         if painterly {
             ui.label(tr("Разброс цвета"));
             ui.add(egui::Slider::new(&mut o.color_jitter, 0.0..=3.0).fixed_decimals(1).suffix("×"));

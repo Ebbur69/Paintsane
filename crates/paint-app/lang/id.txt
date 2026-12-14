@@ -1657,3 +1657,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, dengan lapisan)
 Контуры: линии по рисунку образца и по настоящим краям, тонкие на концах, как тушью. = Garis: mengikuti gambar dan tepi nyata acuan, tipis di ujung, seperti tinta.
 Пиксели: картина по сетке, немногими цветами, с тёмными краями, чтобы читалась. = Piksel: gambar pada kisi, sedikit warna, tepi gelap agar terbaca.
 Растр: серые тона точками разного размера, как скринтон в манге. = Raster: abu-abu sebagai titik berbagai ukuran, seperti manga.
+Обдумывать каждый мазок = Pikirkan tiap goresan
+Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Tiap goresan dicoba dalam beberapa varian (lebih pendek, diputar, warna lain) dan yang paling mirip acuan dipakai. Lebih tepat dan biasanya lebih cepat.

@@ -1657,3 +1657,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, katmanlı)
 Контуры: линии по рисунку образца и по настоящим краям, тонкие на концах, как тушью. = Konturlar: örneğin çizimi ve gerçek kenarları boyunca, uçları ince, mürekkep gibi.
 Пиксели: картина по сетке, немногими цветами, с тёмными краями, чтобы читалась. = Pikseller: resim bir ızgarada, az renkle, okunması için koyu kenarlarla.
 Растр: серые тона точками разного размера, как скринтон в манге. = Tram: griler farklı boyutta noktalar olarak, mangadaki gibi.
+Обдумывать каждый мазок = Her darbeyi düşün
+Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Her darbe birkaç biçimde denenir (kısa, döndürülmüş, başka renk) ve örneğe en yakını kalır. Daha doğru ve genelde daha hızlı.

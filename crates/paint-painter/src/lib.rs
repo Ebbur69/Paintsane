@@ -221,6 +221,10 @@ pub struct Options {
     pub palette_paints: Palette,
     /// The centre of interest, chosen (canvas pixels); `None`: found in the picture.
     pub focus_point: Option<(f32, f32)>,
+    /// Each stroke is tried in a few variants (shorter, turned, its colour the mean under it),
+    /// and the one that brings the painting nearest the picture is kept; a stroke that would
+    /// make it worse is left out.
+    pub search: bool,
 }
 
 impl Default for Options {
@@ -247,6 +251,7 @@ impl Default for Options {
             harmony: Harmony::Original,
             palette_paints: Palette::Free,
             focus_point: None,
+            search: true,
         }
     }
 }
@@ -846,7 +851,9 @@ impl Painter {
                 let sx = (at.0 + self.rng.s() * grid * wander).clamp(0.0, w as f32 - 1.0);
                 let sy = (at.1 + self.rng.s() * grid * wander).clamp(0.0, h as f32 - 1.0);
                 if let Some(s) = self.curved_stroke(sx, sy, r, &seen, &grad, canvas, 1.0) {
-                    strokes.push(s);
+                    if let Some(s) = self.best_variant(s, r, &seen, canvas) {
+                        strokes.push(s);
+                    }
                 }
             }
         }
@@ -961,6 +968,84 @@ impl Painter {
             pts.push((x + a.cos() * r * 0.8, y + a.sin() * r * 0.8));
         }
         Some(PlannedStroke { points: pressure_along(&pts, r), rgb: to_rgb(color) })
+    }
+
+    /// Stroke planning (after the search of stroke-based rendering, e.g. Hertzmann's painting by
+    /// relaxation, and the stroke optimisers of recent work, done here without a network): the
+    /// stroke and a few variants of it are scored by how much nearer the picture they bring the
+    /// painting under them; the best is kept, none if all would make it worse.
+    fn best_variant(&mut self, s: PlannedStroke, r: f32, seen: &Img, canvas: &Img) -> Option<PlannedStroke> {
+        if !self.opts.search || s.points.len() < 2 || self.opts.style == Style::Pointillism {
+            return Some(s);
+        }
+        let colour = s.rgb.map(|v| v as f32 / 255.0);
+        let path: Vec<(f32, f32)> = s.points.iter().map(|p| (p.x, p.y)).collect();
+        // samples under a path: along it every half radius, across it at three places
+        let samples = |pts: &[(f32, f32)]| -> Vec<(f32, f32)> {
+            let mut out = Vec::new();
+            let mut since = f32::MAX;
+            for w in pts.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let len = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt().max(1e-4);
+                since += len;
+                if since < r * 0.5 {
+                    continue;
+                }
+                since = 0.0;
+                let (nx, ny) = (-(b.1 - a.1) / len, (b.0 - a.0) / len);
+                for k in [-0.55f32, 0.0, 0.55] {
+                    out.push((a.0 + nx * r * k, a.1 + ny * r * k));
+                }
+            }
+            out
+        };
+        let inside = |p: &(f32, f32)| p.0 >= 0.0 && p.1 >= 0.0 && p.0 < seen.w as f32 && p.1 < seen.h as f32;
+        let gain = |pts: &[(f32, f32)], c: [f32; 3]| -> f32 {
+            samples(pts).iter().filter(|p| inside(p)).map(|&(x, y)| {
+                let want = seen.at(x, y);
+                dist(want, canvas.at(x, y)) - dist(want, c)
+            }).sum()
+        };
+        // the colour that suits the whole stroke: the mean of the picture under it, keeping the
+        // touch of variation the stroke's own colour had
+        let under: Vec<[f32; 3]> = samples(&path).iter().filter(|p| inside(p)).map(|&(x, y)| seen.at(x, y)).collect();
+        let mean = if under.is_empty() { colour } else { [0, 1, 2].map(|i| under.iter().map(|c| c[i]).sum::<f32>() / under.len() as f32) };
+        let start = seen.at(path[0].0, path[0].1);
+        let mut mean_c = [0, 1, 2].map(|i| (mean[i] + colour[i] - start[i]).clamp(0.0, 1.0));
+        if !self.mixes.is_empty() {
+            mean_c = nearest_mix(&self.mixes, mean_c);
+        }
+        // shapes: as planned, cut to six tenths, and turned a little either way about its start
+        let turn = |pts: &[(f32, f32)], a: f32| -> Vec<(f32, f32)> {
+            let (sn, cs) = a.sin_cos();
+            let o = pts[0];
+            pts.iter().map(|&(x, y)| (o.0 + (x - o.0) * cs - (y - o.1) * sn, o.1 + (x - o.0) * sn + (y - o.1) * cs)).collect()
+        };
+        let cut = |f: f32| path[..((path.len() as f32 * f).ceil() as usize).clamp(2, path.len())].to_vec();
+        let shapes = [path.clone(), cut(0.6), cut(0.35), turn(&path, 0.15), turn(&path, -0.15), turn(&path, 0.4), turn(&path, -0.4)];
+        let mut best: Option<(f32, usize, [f32; 3])> = None;
+        for (k, sh) in shapes.iter().enumerate() {
+            for c in [colour, mean_c] {
+                // a longer stroke is favoured a little: one sure stroke rather than many dabs
+                let g = gain(sh, c) * if matches!(k, 1 | 2) { 0.92 } else { 1.0 };
+                if best.is_none_or(|b| g > b.0) {
+                    best = Some((g, k, c));
+                }
+            }
+        }
+        let (g, k, c) = best?;
+        if g <= 0.0 {
+            return None;
+        }
+        if k == 0 && c == colour {
+            return Some(s);
+        }
+        // the chosen shape keeps the planned pressure along it (by index, the shape is the same
+        // number of points or a prefix)
+        let points = shapes[k].iter().zip(&s.points).map(|(&(x, y), p)| InputPoint { x, y, pressure: p.pressure }).collect::<Vec<_>>();
+        // a cut stroke tapers at its new end, as a hand lifts
+        let points = if matches!(k, 1 | 2) { let pts: Vec<(f32, f32)> = points.iter().map(|p| (p.x, p.y)).collect(); pressure_along(&thin_out(&pts, r), r) } else { points };
+        Some(PlannedStroke { points, rgb: to_rgb(c) })
     }
 
     /// Anime: flat colour of the posterized reference, hard edged, big brushes first; each brush
@@ -2081,6 +2166,21 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
         .collect();
     if let Some(l) = path.last() {
         out.push(*l);
+    }
+    out
+}
+
+/// Points of a dense path, every half radius (so `pressure_along` can lay them out again).
+fn thin_out(pts: &[(f32, f32)], r: f32) -> Vec<(f32, f32)> {
+    let mut out = vec![pts[0]];
+    for &p in &pts[1..] {
+        let l = *out.last().unwrap_or(&p);
+        if ((p.0 - l.0).powi(2) + (p.1 - l.1).powi(2)).sqrt() >= r * 0.5 {
+            out.push(p);
+        }
+    }
+    if out.len() < 2 {
+        out.push(*pts.last().unwrap_or(&pts[0]));
     }
     out
 }

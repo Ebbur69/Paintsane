@@ -1656,3 +1656,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, con capas)
 Контуры: линии по рисунку образца и по настоящим краям, тонкие на концах, как тушью. = Contornos: líneas siguiendo el dibujo y los bordes reales del modelo, finas en los extremos, como tinta.
 Пиксели: картина по сетке, немногими цветами, с тёмными краями, чтобы читалась. = Píxeles: la imagen en una cuadrícula, con pocos colores y bordes oscuros para que se lea.
 Растр: серые тона точками разного размера, как скринтон в манге. = Trama: los grises como puntos de distinto tamaño, como en el manga.
+Обдумывать каждый мазок = Pensar cada trazo
+Каждый мазок пробуется в нескольких вариантах (короче, повёрнутый, другим цветом), и остаётся тот, что ближе всего к образцу. Точнее и обычно быстрее. = Cada trazo se prueba en varias variantes (más corto, girado, otro color) y se queda el más cercano al modelo. Más preciso y normalmente más rápido.
