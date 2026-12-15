@@ -33,7 +33,7 @@ enum Op {
     /// Заменить маску слоя (обратный шаг — прежняя маска).
     Mask { path: Vec<usize>, mask: Option<crate::layer::LayerMask> },
     /// Return tiles of the layer's paint height (impasto) to how they were.
-    Height { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u16>>)> },
+    Height { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u8>>)> },
     /// Real brushes: when the paint of these tiles was laid (`Layer::wet`), before.
     Wet { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u16>>)> },
     /// Заменить весь холст: размер, слои, выделение (для действий над холстом).
@@ -91,7 +91,8 @@ impl HistoryEntry {
                 Op::Remove { .. } | Op::TilesOnDisk { .. } => 0,
                 Op::TilesPacked { packed, .. } => packed.bytes(),
                 Op::Mask { mask, .. } => mask.as_ref().map_or(0, |m| m.hide.tiles.len() * TILE_LEN * 2),
-                Op::Height { tiles, .. } | Op::Wet { tiles, .. } => tiles.iter().filter(|(_, t)| t.is_some()).count() * TILE_LEN * 2,
+                Op::Height { tiles, .. } => tiles.iter().filter_map(|(_, t)| t.as_ref().map(Tile::bytes)).sum(),
+                Op::Wet { tiles, .. } => tiles.iter().filter_map(|(_, t)| t.as_ref().map(Tile::bytes)).sum(),
             })
             .sum::<usize>()
             + 64
@@ -424,6 +425,21 @@ impl Document {
             }
         }
         let mut ops = Vec::new();
+        // a stroke's wet stamps and relief are mostly one value per tile: shared, and the
+        // undo copies too
+        if !wet.is_empty() || !height.is_empty() {
+            if let Some(layer) = self.layer_mut(&live.path) {
+                layer.wet.share_solid(wet.iter().map(|(k, _)| *k));
+                layer.height.drop_empty(height.iter().map(|(k, _)| *k));
+            }
+            for (_, t) in wet.iter_mut() {
+                if let Some(tile) = t {
+                    if crate::tile::share_tile_u16(tile) {
+                        *t = None;
+                    }
+                }
+            }
+        }
         if !wet.is_empty() {
             ops.push(Op::Wet { path: live.path.clone(), tiles: wet });
         }
@@ -2497,21 +2513,22 @@ fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>, seco
     }
     layer.wet_clock = clock;
     layer.wet_seconds = seconds;
-    let mut before = Vec::new();
+    // wetness needs no pixel detail: one stamp per 4×4 pixels (`WET_BLOCK`), a 16th of the memory
+    let mut before: HashMap<Key, Option<Tile<u16>>> = HashMap::new();
     for (key, old) in originals {
         let now = layer.pixels.tiles.get(key);
         let px = |t: Option<&Tile<Px>>, i: usize| t.map_or([0; 4], |t| t.0[i]);
-        let mut tile: Option<Tile<u16>> = None;
         for i in 0..TILE_LEN {
             if px(now, i) != px(old.as_ref(), i) {
-                let t = tile.get_or_insert_with(|| layer.wet.tiles.get(key).cloned().unwrap_or_else(|| Tile::filled(0)));
-                t.0[i] = clock;
+                let (x, y) = (key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
+                let (bx, by) = (x.div_euclid(crate::stroke::WET_BLOCK), y.div_euclid(crate::stroke::WET_BLOCK));
+                let wk = crate::tile::key_of(bx, by);
+                before.entry(wk).or_insert_with(|| layer.wet.tiles.get(&wk).cloned());
+                layer.wet.set(bx, by, clock);
             }
         }
-        if let Some(t) = tile {
-            before.push((*key, layer.wet.tiles.insert(*key, t)));
-        }
     }
+    let before: Vec<(Key, Option<Tile<u16>>)> = before.into_iter().collect();
     if clock / 64 != old / 64 {
         // over an hour is longer than any paint stays open; long before the clock wraps around
         layer.wet.tiles.retain(|_, t| t.0.iter().any(|&s| s != 0 && clock.wrapping_sub(s) < 4000));

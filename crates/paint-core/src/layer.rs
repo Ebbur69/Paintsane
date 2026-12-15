@@ -74,8 +74,8 @@ pub struct Layer {
     pub effect: Option<crate::effects::Effect>,
     /// Impasto: the paint's height (0..32768), laid by brushes with thickness and the pen's
     /// pressure; empty for flat paint. Not written to `.sai2`.
-    pub height: crate::tile::MaskMap,
-    /// Real brushes: when each pixel's paint was laid, as the layer's stroke count
+    pub height: crate::tile::HeightMap,
+    /// Real brushes: when each 4×4 block's paint was laid (`stroke::WET_BLOCK`), as the layer's stroke count
     /// (`wet_clock`; 0: dry). Kept only for tiles a real brush painted, and dropped once they
     /// are dry, so flat painting costs no memory. Not written to `.sai2`.
     pub wet: crate::tile::MaskMap,
@@ -149,7 +149,7 @@ impl Layer {
             lock_all: false,
             selection_source: false,
             marked: false,
-            height: crate::tile::MaskMap::new(),
+            height: crate::tile::HeightMap::new(),
             wet: crate::tile::MaskMap::new(),
             wet_clock: 0,
             wet_seconds: 0.0,

@@ -308,6 +308,9 @@ impl Shape {
     }
 }
 use crate::mix::{Mixer, Sample};
+
+/// Real brushes' wetness is kept per block of this many pixels square (`Layer::wet`).
+pub const WET_BLOCK: i32 = 4;
 use crate::paper::PaperTexture;
 use std::sync::Arc;
 use crate::pixel::{Px, ONE};
@@ -1265,7 +1268,7 @@ impl Stroke {
         &mut self,
         pixels: &mut ColorMap,
         wet: &MaskMap,
-        height: &MaskMap,
+        height: &crate::tile::HeightMap,
         clock: u16,
         rgb: [u8; 3],
         preserve_opacity: bool,
@@ -1299,7 +1302,8 @@ impl Stroke {
                         (a.cos() * rad, a.sin() * rad)
                     };
                     let (x, y) = ((cx + ox).floor() as i32, (cy + oy).floor() as i32);
-                    let stamp = wet.tiles.get(&key_of(x, y)).map_or(0, |t| t.0[index_of(x, y)]);
+                    let (bx, by) = (x.div_euclid(WET_BLOCK), y.div_euclid(WET_BLOCK));
+                    let stamp = wet.tiles.get(&key_of(bx, by)).map_or(0, |t| t.0[index_of(bx, by)]);
                     if stamp == 0 {
                         continue;
                     }
@@ -1654,7 +1658,7 @@ fn lay_batch(
     sel: &crate::selection::Selection,
     originals: &mut HashMap<Key, Option<Tile<Px>>>,
     changed: &mut HashSet<Key>,
-    height: Option<&MaskMap>,
+    height: Option<&crate::tile::HeightMap>,
 ) {
     // плитка → отпечатки, чей прямоугольник её задевает
     let mut per_tile: HashMap<Key, Vec<usize>> = HashMap::new();
@@ -1711,7 +1715,7 @@ fn lay_batch(
                     let mut cov = cov * s as f32 / ONE as f32;
                     if d.skim > 0.0 {
                         // the valleys (no paint, thin paint) are reached only when pressed
-                        let h = hgt.map_or(0.0, |t| (t.0[i] as f32 / 32768.0 / 0.6).min(1.0));
+                        let h = hgt.map_or(0.0, |t| (t.0[i] as f32 / 255.0 / 0.6).min(1.0));
                         cov *= 1.0 - d.skim * (1.0 - h);
                     }
                     hit = true;

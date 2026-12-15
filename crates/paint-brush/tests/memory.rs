@@ -15,13 +15,12 @@ fn memory_report() {
         for l in &doc.layers {
             px += l.pixels.tiles.values().map(|t| t.bytes()).sum::<usize>();
             solid += l.pixels.tiles.values().filter(|t| t.0.iter().all(|p| *p == t.0[0])).count();
-            hgt += l.height.tiles.len();
-            wet += l.wet.tiles.len();
+            hgt += l.height.tiles.values().map(|t| t.bytes()).sum::<usize>();
+            wet += l.wet.tiles.values().map(|t| t.bytes()).sum::<usize>();
         }
-        let tl = paint_core::tile::TILE_LEN;
         eprintln!(
             "{what:28} pixels {:7.1} MB ({} tiles, {solid} one colour)  height {:5.1} MB  wet {:5.1} MB  undo {:7.1} MB",
-            mb(px), doc.layers.iter().map(|l| l.pixels.tiles.len()).sum::<usize>(), mb(hgt * tl * 2), mb(wet * tl * 2), mb(doc.history_bytes())
+            mb(px), doc.layers.iter().map(|l| l.pixels.tiles.len()).sum::<usize>(), mb(hgt), mb(wet), mb(doc.history_bytes())
         );
     };
     report(&doc, "empty canvas");

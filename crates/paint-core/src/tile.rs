@@ -133,6 +133,59 @@ pub fn share_tile(t: &mut Tile<Px>) -> bool {
     false
 }
 
+/// As `share_tile`, for a map of numbers (impasto height, wet stamps): `true` when it is all 0.
+pub fn share_tile_u16(t: &mut Tile<u16>) -> bool {
+    use std::sync::{Arc, Mutex, OnceLock, Weak};
+    static SHARED: OnceLock<Mutex<HashMap<u16, Weak<[u16]>>>> = OnceLock::new();
+    if matches!(t.0, TileBuf::Shared(_)) {
+        return false;
+    }
+    let Some(v) = t.solid() else { return false };
+    if v == 0 {
+        return true;
+    }
+    let mut map = SHARED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let buf = match map.get(&v).and_then(Weak::upgrade) {
+        Some(a) => a,
+        None => {
+            let a: Arc<[u16]> = Arc::from(vec![v; TILE_LEN]);
+            if map.len() > 1024 {
+                map.retain(|_, w| w.strong_count() > 0);
+            }
+            map.insert(v, Arc::downgrade(&a));
+            a
+        }
+    };
+    t.0 = TileBuf::Shared(buf);
+    false
+}
+
+/// Impasto: the paint's height, 0..255 (8 bits are plenty once the relief is smoothed).
+pub type HeightMap = TileMap<u8>;
+
+impl TileMap<u8> {
+    /// All-zero tiles (at `keys`) go: no paint, no memory.
+    pub fn drop_empty(&mut self, keys: impl IntoIterator<Item = Key>) {
+        for key in keys {
+            if self.tiles.get(&key).is_some_and(|t| t.0.iter().all(|&v| v == 0)) {
+                self.tiles.remove(&key);
+            }
+        }
+    }
+}
+
+impl TileMap<u16> {
+    /// One-value tiles (at `keys`) share their memory; all-zero ones go.
+    pub fn share_solid(&mut self, keys: impl IntoIterator<Item = Key>) {
+        for key in keys {
+            let Some(t) = self.tiles.get_mut(&key) else { continue };
+            if share_tile_u16(t) {
+                self.tiles.remove(&key);
+            }
+        }
+    }
+}
+
 impl TileMap<Px> {
     /// Tiles of one colour (at `keys`) share one buffer per colour; fully clear ones go.
     pub fn share_solid(&mut self, keys: impl IntoIterator<Item = Key>) {

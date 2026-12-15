@@ -185,12 +185,12 @@ pub fn apply(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), fx
     }
 }
 
-/// The paint's thickness laid along a finished stroke into a layer's `height` (0..32768):
+/// The paint's thickness laid along a finished stroke into a layer's `height` (0..255):
 /// each point a dab as wide as the brush there, raised by the pen's pressure and the brush's
 /// thickness, a little higher at its rim (paint pushed aside piles up at the stroke's edges);
 /// over paint already there it piles up, and an eraser scrapes it away. Returns the tiles as
 /// they were (for undo) and the tiles changed.
-pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::InputPoint], params: &crate::brush::BrushParams) -> Vec<(Key, Option<crate::tile::Tile<u16>>)> {
+pub fn lay_relief(height: &mut crate::tile::HeightMap, trail: &[crate::stroke::InputPoint], params: &crate::brush::BrushParams) -> Vec<(Key, Option<crate::tile::Tile<u8>>)> {
     use std::collections::HashMap;
     let erase = params.erase;
     // thinned paint lies flatter
@@ -200,7 +200,7 @@ pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::Inp
         return Vec::new();
     }
     let push = if erase { 0.0 } else { params.real.map_or(0.0, |r| r.push.clamp(0.0, 1.0)) };
-    let mut backup: HashMap<Key, Option<crate::tile::Tile<u16>>> = HashMap::new();
+    let mut backup: HashMap<Key, Option<crate::tile::Tile<u8>>> = HashMap::new();
     if push > 0.0 {
         push_paint(height, trail, params, thick, push, &mut backup);
     }
@@ -257,7 +257,7 @@ pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::Inp
         }
         let key = (x.div_euclid(TILE), y.div_euclid(TILE));
         backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
-        let h = height.get(x, y) as f32 / 32768.0;
+        let h = height.get(x, y) as f32 / 255.0;
         // how much the stroke takes hold here: fully inside, easing to nothing at its edge
         let t = ((1.0 - d) / 0.45).clamp(0.0, 1.0);
         let cover = t * t * (3.0 - 2.0 * t);
@@ -272,7 +272,7 @@ pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::Inp
             let ridge = (-((d - 0.8) / 0.13).powi(2)).exp() * (p * thick * 0.3 + (h - body).max(0.0) * 0.4) * (r / 14.0).clamp(0.15, 1.0);
             (h + cover * (body - h) + ridge).clamp(0.0, 1.0)
         };
-        height.set(x, y, (new * 32768.0).round() as u16);
+        height.set(x, y, (new * 255.0).round() as u8);
     }
     backup.into_iter().collect()
 }
@@ -328,24 +328,24 @@ pub fn water_marks(pixels: &mut crate::tile::ColorMap, originals: &std::collecti
 /// ridges at the stroke's sides, the rest heaped up where the blade lifts off. Height is paint:
 /// what is taken here is put down there, none lost.
 fn push_paint(
-    height: &mut crate::tile::MaskMap,
+    height: &mut crate::tile::HeightMap,
     trail: &[crate::stroke::InputPoint],
     params: &crate::brush::BrushParams,
     thick: f32,
     push: f32,
-    backup: &mut std::collections::HashMap<Key, Option<crate::tile::Tile<u16>>>,
+    backup: &mut std::collections::HashMap<Key, Option<crate::tile::Tile<u8>>>,
 ) {
     const BINS: usize = 16;
     let mut carried = [0.0f32; BINS];
     let mut seen = std::collections::HashSet::new();
-    let mut add = |height: &mut crate::tile::MaskMap, x: i32, y: i32, v: f32| {
+    let mut add = |height: &mut crate::tile::HeightMap, x: i32, y: i32, v: f32| {
         if x < 0 || y < 0 {
             return;
         }
         let key = (x.div_euclid(TILE), y.div_euclid(TILE));
         backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
-        let h = height.get(x, y) as f32 / 32768.0;
-        height.set(x, y, ((h + v).clamp(0.0, 1.0) * 32768.0).round() as u16);
+        let h = height.get(x, y) as f32 / 255.0;
+        height.set(x, y, ((h + v).clamp(0.0, 1.0) * 255.0).round() as u8);
     };
     let mut last = (trail[0].x, trail[0].y, 1.0f32, 0.0f32, 1.0f32);
     for w in trail.windows(2) {
@@ -373,7 +373,7 @@ fn push_paint(
                     if along.abs() > 0.3 * r || across.abs() >= r || !seen.insert((px, py)) || px < 0 || py < 0 {
                         continue;
                     }
-                    let h = height.get(px, py) as f32 / 32768.0;
+                    let h = height.get(px, py) as f32 / 255.0;
                     let take = (h - body).max(0.0) * push;
                     if take > 0.0 {
                         let bin = (((across / r + 1.0) * 0.5 * BINS as f32) as usize).min(BINS - 1);
@@ -444,13 +444,13 @@ fn impasto(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), dept
         for x in 0..n {
             let (cx, cy) = (clamp(x0 + x, size.0), clamp(y0 + y, size.1));
             let p = layer.pixels.get(cx, cy);
-            let a = p[3] as f32 / 32768.0;
+            let a = p[3] as f32 / 255.0;
             if a > 0.0 {
                 any = true;
                 let l = (p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11) / 32768.0 / a.max(1e-3);
                 hgt[(y * n + x) as usize] = if laid {
                     // the laid thickness, with a touch of the paint's own grain on it
-                    layer.height.get(cx, cy) as f32 / 32768.0 * 0.55 + a * l * 0.05
+                    layer.height.get(cx, cy) as f32 / 255.0 * 0.55 + a * l * 0.05
                 } else {
                     a * (0.45 + 0.55 * l)
                 };
