@@ -1712,3 +1712,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, dengan lapisan)
 Пигмент оседает во впадинах бумаги. = Pigmen mengendap di lekukan kertas.
 Высушить слой = Keringkan lapisan
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = Semua cat basah lapisan langsung kering: goresan berikutnya di atasnya tanpa bercampur.
+Растекание = Aliran
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = Air membawa pigmen di sepanjang goresan dan ke cat basah di sebelahnya; di cat kering tepinya tetap tajam.

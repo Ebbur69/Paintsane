@@ -1712,3 +1712,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, katmanlı)
 Пигмент оседает во впадинах бумаги. = Pigment kâğıdın çukurlarına çöker.
 Высушить слой = Katmanı kurut
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = Katmandaki tüm ıslak boya hemen kurur: sonraki darbeler karışmadan üstte durur.
+Растекание = Yayılma
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = Su, pigmenti fırça darbesi boyunca ve yanındaki ıslak boyaya taşır; kuru boyada kenar keskin kalır.

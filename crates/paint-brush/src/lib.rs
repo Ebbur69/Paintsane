@@ -221,7 +221,7 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
         b.params.size = 50.0;
         b.grain.tex = TexChoice::File("~paper".to_string());
         b.grain.tex_strength = 0.5;
-        b.params.real = Some(RealParams { tint: 0.25, edge: 0.6, granulation: 0.3, ..Default::default() });
+        b.params.real = Some(RealParams { tint: 0.25, edge: 0.6, granulation: 0.3, flow: 0.5, open: 60.0, ..Default::default() });
         out.push(("Акварель: круглая", b));
     }
     // watercolour with a granulating pigment (ultramarine, burnt sienna): it settles in the
@@ -231,7 +231,7 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
         b.params.size = 60.0;
         b.grain.tex = TexChoice::File("~paper".to_string());
         b.grain.tex_strength = 0.4;
-        b.params.real = Some(RealParams { tint: 0.2, edge: 0.4, granulation: 1.0, ..Default::default() });
+        b.params.real = Some(RealParams { tint: 0.2, edge: 0.4, granulation: 1.0, flow: 0.6, open: 60.0, ..Default::default() });
         out.push(("Акварель: зернистая", b));
     }
     // dry media: the paper's grain catches the pigment; it never dries, so a stroke over it
@@ -528,6 +528,7 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
         s.read_f32(&k("real_wear"), &mut r.wear);
         s.read_f32(&k("real_edge"), &mut r.edge);
         s.read_f32(&k("real_granulation"), &mut r.granulation);
+        s.read_f32(&k("real_flow"), &mut r.flow);
         s.read_f32(&k("real_tint"), &mut r.tint);
         s.read_f32(&k("real_dry"), &mut r.dry);
         p.real = Some(r);
@@ -632,6 +633,7 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
         s.set(&k("real_wear"), r.wear);
         s.set(&k("real_edge"), r.edge);
         s.set(&k("real_granulation"), r.granulation);
+        s.set(&k("real_flow"), r.flow);
     }
     s.set(&k("hardness"), p.hardness);
     s.set(&k("spacing"), p.spacing);

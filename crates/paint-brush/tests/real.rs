@@ -47,7 +47,7 @@ fn real_paint_wet_and_dry() {
                 doc.layers[0].pixels.set(x, y, white);
             }
         }
-        let mut go = |doc: &mut Document, rgb: [u8; 3], across: bool| {
+        let go = |doc: &mut Document, rgb: [u8; 3], across: bool| {
             let mut st = flat.stroke(None);
             st.shape_colors = Some((rgb, [255, 255, 255]));
             for i in 0..=40 {
@@ -87,4 +87,49 @@ fn real_paint_wet_and_dry() {
     st.add_point(InputPoint { x: 12.0, y: 10.0, pressure: 1.0 });
     doc.live_finish(LiveStroke::new(vec![0], st, [0, 0, 0]));
     assert!(doc.layers[0].wet.tiles.len() <= 2, "dry tiles kept: {}", doc.layers[0].wet.tiles.len());
+}
+
+/// Watercolour flows: into a still wet wash the next colour runs and mixes; on a dry one it
+/// keeps its edge. Undo puts every pixel back (WATER_PNG=sheet.png to look).
+#[test]
+fn watercolour_flow() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let mut water = paint_brush::real_brushes().into_iter().find(|(n, _)| *n == "Акварель: круглая").unwrap().1;
+    if let Ok(f) = std::env::var("WATER_FLOW") {
+        if let Some(r) = water.params.real.as_mut() {
+            r.flow = f.parse().unwrap_or(r.flow);
+        }
+    }
+    let (w, h) = (700u32, 300u32);
+    let mut doc = Document::new(w, h);
+    let white = [32768u16, 32768, 32768, 32768];
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            doc.layers[0].pixels.set(x, y, white);
+        }
+    }
+    let stroke = |doc: &mut Document, rgb: [u8; 3], pts: &[(f32, f32)]| {
+        let mut st = water.stroke(None);
+        st.shape_colors = Some((rgb, [255, 255, 255]));
+        for &(x, y) in pts {
+            st.add_point(InputPoint { x, y, pressure: 0.8 });
+        }
+        doc.live_finish(LiveStroke::new(vec![0], st, rgb));
+    };
+    let line = |x0: f32, y0: f32, x1: f32, y1: f32| (0..=30).map(|i| (x0 + (x1 - x0) * i as f32 / 30.0, y0 + (y1 - y0) * i as f32 / 30.0)).collect::<Vec<_>>();
+    // left: blue, then yellow at once (wet in wet)
+    stroke(&mut doc, [40, 80, 200], &line(60.0, 150.0, 300.0, 150.0));
+    let before = doc.layers[0].pixels.clone();
+    stroke(&mut doc, [240, 200, 20], &line(180.0, 40.0, 180.0, 260.0));
+    // undo of the second stroke puts back the first exactly, flowed pixels too
+    doc.undo();
+    assert!(doc.layers[0].pixels == before, "undo left flowed pixels behind");
+    doc.redo();
+    // right: blue, dried, then yellow
+    stroke(&mut doc, [40, 80, 200], &line(400.0, 150.0, 640.0, 150.0));
+    doc.layers[0].wet.tiles.clear();
+    stroke(&mut doc, [240, 200, 20], &line(520.0, 40.0, 520.0, 260.0));
+    if let Ok(p) = std::env::var("WATER_PNG") {
+        paint_core::io::save_png(std::path::Path::new(&p), w, h, &doc.flatten()).unwrap();
+    }
 }

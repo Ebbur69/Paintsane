@@ -71,6 +71,9 @@ pub struct RealParams {
     pub edge: f32,
     /// Granulation (0..1): pigment settling into the paper's valleys.
     pub granulation: f32,
+    /// Watercolour's flow (0..1): pigment spreading in the wet stroke, feathering into the
+    /// paper and running into watercolour that is still wet.
+    pub flow: f32,
 }
 
 impl RealParams {

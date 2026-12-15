@@ -1711,3 +1711,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, mit Ebenen)
 Пигмент оседает во впадинах бумаги. = Pigment setzt sich in den Tälern des Papiers ab.
 Высушить слой = Ebene trocknen
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = Alle nasse Farbe der Ebene trocknet sofort: die nächsten Striche liegen darüber, ohne zu mischen.
+Растекание = Verlaufen
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = Das Wasser trägt das Pigment durch den Strich und in nasse Farbe daneben; auf trockener Farbe bleibt die Kante scharf.

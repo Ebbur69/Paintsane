@@ -1712,3 +1712,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, con livelli)
 Пигмент оседает во впадинах бумаги. = Il pigmento si deposita negli avvallamenti della carta.
 Высушить слой = Asciuga il livello
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = Tutto il colore bagnato del livello asciuga subito: le pennellate successive stanno sopra senza mescolarsi.
+Растекание = Sfumatura
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = L'acqua porta il pigmento lungo il tratto e nel colore bagnato accanto; sul colore asciutto il bordo resta netto.

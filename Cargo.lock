@@ -2427,6 +2427,7 @@ version = "1.4.10"
 dependencies = [
  "image-webp",
  "jpeg-encoder",
+ "miniz_oxide 0.8.9",
  "png 0.17.16",
  "tiff 0.9.1",
  "web-time",

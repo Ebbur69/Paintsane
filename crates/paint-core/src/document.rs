@@ -417,9 +417,19 @@ impl Document {
                 }
             }
         }
+        // watercolour: the pigment flows in the wet stroke and into wet paint next to it (after the
+        // edges, so they apply to this stroke alone)
+        if let Some(r) = live.stroke.params.real.filter(|r| r.flow > 0.0) {
+            if !live.originals.is_empty() {
+                if let Some(layer) = self.layer_mut(&live.path) {
+                    let clock = wet_now(layer, live.seconds);
+                    crate::effects::water_flow(&mut layer.pixels, &mut live.originals, &layer.wet, clock, r.open_seconds(), r.flow);
+                }
+            }
+        }
         // real brushes: the paint just laid is wet; the clock moves on
         let mut wet = Vec::new();
-        if live.stroke.is_real() && !live.originals.is_empty() {
+        if (live.stroke.is_real() || live.stroke.params.real.is_some_and(|r| r.flow > 0.0)) && !live.originals.is_empty() {
             if let Some(layer) = self.layer_mut(&live.path) {
                 wet = stamp_wet(layer, &live.originals, live.seconds);
             }

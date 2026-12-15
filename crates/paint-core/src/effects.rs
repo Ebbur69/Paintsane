@@ -323,6 +323,181 @@ pub fn water_marks(pixels: &mut crate::tile::ColorMap, originals: &std::collecti
     }
 }
 
+/// Watercolour flowing (Curtis et al. 1997, much simplified, and only once, as the stroke is
+/// finished): the pigment, carried by the water, evens out across the wet stroke, creeps a
+/// little into the paper around it (more along the paper's valleys) and runs into watercolour
+/// that is still wet (`wet` stamps against `clock`, `open` seconds), mixing with it. Pigment is
+/// only moved, not made: neighbours trade it in proportion to the water both hold. Works on the
+/// stroke's area alone; tiles it changes beyond the stroke are kept in `originals` for undo.
+pub fn water_flow(
+    pixels: &mut crate::tile::ColorMap,
+    originals: &mut std::collections::HashMap<Key, Option<crate::tile::Tile<crate::pixel::Px>>>,
+    wet: &crate::tile::MaskMap,
+    clock: u16,
+    open: f32,
+    flow: f32,
+) {
+    use std::collections::HashSet;
+    let flow = flow.clamp(0.0, 1.0);
+    // the margin the water can reach
+    let reach = 4 + (8.0 * flow) as i32;
+    // in chunks of 4×4 tiles with a margin, so a stroke across the canvas never needs a
+    // canvas-sized buffer; the writes wait until every chunk has read the paint
+    const CHUNK: i32 = 4 * TILE;
+    let chunks: HashSet<(i32, i32)> = originals.keys().map(|k| (k.0.div_euclid(4), k.1.div_euclid(4))).collect();
+    let halo = reach + 8;
+    let mut writes: Vec<(i32, i32, crate::pixel::Px)> = Vec::new();
+    for &(cx, cy) in &chunks {
+        let (x0, y0) = (cx * CHUNK - halo, cy * CHUNK - halo);
+        let (x1, y1) = ((cx + 1) * CHUNK + halo, (cy + 1) * CHUNK + halo);
+        let keep = |gx: i32, gy: i32| {
+            let c = (gx.div_euclid(CHUNK), gy.div_euclid(CHUNK));
+            c == (cx, cy) || !chunks.contains(&c)
+        };
+        flow_region(pixels, originals, wet, clock, open, flow, reach, (x0, y0, x1, y1), &keep, &mut writes);
+    }
+    for (gx, gy, q) in writes {
+        let key = crate::tile::key_of(gx, gy);
+        if !originals.contains_key(&key) {
+            originals.insert(key, pixels.tiles.get(&key).cloned());
+        }
+        pixels.set(gx, gy, q);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn flow_region(
+    pixels: &crate::tile::ColorMap,
+    originals: &std::collections::HashMap<Key, Option<crate::tile::Tile<crate::pixel::Px>>>,
+    wet: &crate::tile::MaskMap,
+    clock: u16,
+    open: f32,
+    flow: f32,
+    reach: i32,
+    (x0, y0, x1, y1): (i32, i32, i32, i32),
+    keep: &dyn Fn(i32, i32) -> bool,
+    writes: &mut Vec<(i32, i32, crate::pixel::Px)>,
+) {
+    use crate::pixel::ONE;
+    let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    let one = ONE as f32;
+    let paper = crate::paper::texture_of("papertex", "~paper");
+    let mut col = vec![[0.0f32; 4]; w * h];
+    let mut water = vec![0.0f32; w * h];
+    let mut fresh = vec![false; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (gx, gy) = (x0 + x as i32, y0 + y as i32);
+            let i = y * w + x;
+            let px = pixels.get(gx, gy);
+            col[i] = px.map(|v| v as f32 / one);
+            let key = crate::tile::key_of(gx, gy);
+            let before = originals.get(&key).map(|t| t.as_ref().map_or([0; 4], |t| t.0[crate::tile::index_of(gx, gy)]));
+            // the new stroke's water
+            if before.is_some_and(|b| b != px) {
+                water[i] = 1.0;
+                fresh[i] = true;
+                continue;
+            }
+            // watercolour laid before that is still wet
+            let (bx, by) = (gx.div_euclid(crate::stroke::WET_BLOCK), gy.div_euclid(crate::stroke::WET_BLOCK));
+            let stamp = wet.tiles.get(&crate::tile::key_of(bx, by)).map_or(0, |t| t.0[crate::tile::index_of(bx, by)]);
+            if stamp != 0 && px[3] > 0 {
+                water[i] = (1.0 - clock.wrapping_sub(stamp) as f32 / open.max(1.0)).max(0.0) * 0.8;
+            }
+        }
+    }
+    // old wet paint takes part only near the new stroke, its water fading with the distance:
+    // a box blur (rows, then columns, by running sums) of where the new stroke is
+    let mut near: Vec<f32> = fresh.iter().map(|&f| f as u8 as f32).collect();
+    let r = reach as usize;
+    let blur = |v: &mut Vec<f32>, len: usize, count: usize, at: &dyn Fn(usize, usize) -> usize| {
+        let mut out = vec![0.0f32; v.len()];
+        for line in 0..count {
+            let mut sum = vec![0.0f32; len + 1];
+            for i in 0..len {
+                sum[i + 1] = sum[i] + v[at(line, i)];
+            }
+            for i in 0..len {
+                let (lo, hi) = (i.saturating_sub(r), (i + r + 1).min(len));
+                out[at(line, i)] = (sum[hi] - sum[lo]) / (2 * r + 1) as f32;
+            }
+        }
+        *v = out;
+    };
+    blur(&mut near, w, h, &|y, x| y * w + x);
+    blur(&mut near, h, w, &|x, y| y * w + x);
+    for i in 0..w * h {
+        if !fresh[i] {
+            water[i] *= (near[i] * 2.5).min(1.0) * 0.6;
+        }
+    }
+    // dry paper next to the stroke takes a little water: the stroke's edge feathers, more along
+    // the paper's valleys
+    let valley = |gx: i32, gy: i32| paper.as_ref().map_or(0.5, |t| 1.0 - t.gray[(gy.rem_euclid(t.height as i32) as usize) * t.width + gx.rem_euclid(t.width as i32) as usize] as f32 / 255.0);
+    for _ in 0..2 {
+        let prev = water.clone();
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let i = y * w + x;
+                if prev[i] > 0.0 {
+                    continue;
+                }
+                let near = prev[i - 1].max(prev[i + 1]).max(prev[i - w]).max(prev[i + w]);
+                if near > 0.5 {
+                    water[i] = 0.35 * flow * valley(x0 + x as i32, y0 + y as i32) * 2.0;
+                }
+            }
+        }
+    }
+    // the water evens the pigment out: neighbours trade it by the water both hold
+    let steps = 6 + (50.0 * flow) as usize;
+    let rate = 0.2;
+    for _ in 0..steps {
+        let prev = col.clone();
+        for y in 1..h - 1 {
+            for x in 1..w - 1 {
+                let i = y * w + x;
+                let wi = water[i];
+                if wi <= 0.0 {
+                    continue;
+                }
+                let mut d = [0.0f32; 4];
+                for j in [i - 1, i + 1, i - w, i + w] {
+                    let k = rate * wi.min(water[j]);
+                    if k <= 0.0 {
+                        continue;
+                    }
+                    for c in 0..4 {
+                        d[c] += k * (prev[j][c] - prev[i][c]);
+                    }
+                }
+                for c in 0..4 {
+                    col[i][c] = (prev[i][c] + d[c]).clamp(0.0, 1.0);
+                }
+                col[i][3] = col[i][3].max(col[i][0]).max(col[i][1]).max(col[i][2]);
+            }
+        }
+    }
+    // what moved, for the caller to write
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if water[i] <= 0.0 {
+                continue;
+            }
+            let (gx, gy) = (x0 + x as i32, y0 + y as i32);
+            if !keep(gx, gy) {
+                continue;
+            }
+            let q = col[i].map(|v| (v * one).round() as u16);
+            if q != pixels.get(gx, gy) {
+                writes.push((gx, gy, q));
+            }
+        }
+    }
+}
+
 /// A painting knife moves the paint (Okaichi et al. 2008, the idea): the paint above the new
 /// layer under the blade is carried along, a little of it spilling over the blade's ends into
 /// ridges at the stroke's sides, the rest heaped up where the blade lifts off. Height is paint:

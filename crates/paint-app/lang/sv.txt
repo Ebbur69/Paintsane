@@ -1712,3 +1712,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, med lager)
 Пигмент оседает во впадинах бумаги. = Pigmentet sjunker ner i papperets dalar.
 Высушить слой = Torka lagret
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = All våt färg i lagret torkar direkt: nästa drag läggs ovanpå utan att blandas.
+Растекание = Vattenflöde
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = Vattnet för pigmentet genom draget och in i våt färg bredvid; på torr färg förblir kanten skarp.

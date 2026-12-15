@@ -1711,3 +1711,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, con capas)
 Пигмент оседает во впадинах бумаги. = El pigmento se asienta en los valles del papel.
 Высушить слой = Secar la capa
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = Toda la pintura húmeda de la capa se seca: los siguientes trazos quedan encima sin mezclarse.
+Растекание = Fluidez
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = El agua lleva el pigmento por el trazo y hacia la pintura húmeda de al lado; sobre pintura seca el borde queda nítido.

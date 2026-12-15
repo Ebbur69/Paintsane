@@ -1712,3 +1712,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, with layers)
 Пигмент оседает во впадинах бумаги. = Pigment settles in the paper's valleys.
 Высушить слой = Dry the layer
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = All the layer's wet paint dries at once: the next strokes lie on top without mixing.
+Растекание = Flow
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = Water carries the pigment through the stroke and into wet paint next to it; on dry paint the edge stays sharp.

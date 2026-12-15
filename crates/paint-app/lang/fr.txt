@@ -1711,3 +1711,5 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, avec calques)
 Пигмент оседает во впадинах бумаги. = Le pigment se dépose dans les creux du papier.
 Высушить слой = Sécher le calque
 Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь. = Toute la peinture humide du calque sèche aussitôt : les touches suivantes se posent dessus sans se mêler.
+Растекание = Diffusion
+Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким. = L'eau entraîne le pigment dans le trait et dans la peinture humide voisine ; sur peinture sèche, le bord reste net.

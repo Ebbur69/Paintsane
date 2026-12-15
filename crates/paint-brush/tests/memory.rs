@@ -39,7 +39,7 @@ fn memory_report() {
         seed ^= seed << 5;
         (seed % 10000) as f32 / 10000.0
     };
-    let mut strokes = |doc: &mut Document, layer: usize, brush: &paint_brush::Brush, n: usize, rnd: &mut dyn FnMut() -> f32| {
+    let strokes = |doc: &mut Document, layer: usize, brush: &paint_brush::Brush, n: usize, rnd: &mut dyn FnMut() -> f32| {
         for _ in 0..n {
             let (x0, y0) = (rnd() * w as f32, rnd() * h as f32);
             let (dx, dy) = (rnd() * 600.0 - 300.0, rnd() * 600.0 - 300.0);
