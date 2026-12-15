@@ -5617,7 +5617,7 @@ app.open_canvas_dialog(d == "resolution")
                 Ok((doc, warnings)) => {
                     self.prepare_tab();
                     self.stop_recording();
-                    self.doc = doc;
+                    self.doc = doc; self.doc.share_solid_tiles();
                     self.nav = None;
                     self.nav_dirty.clear();
                     self.had_vectors = false;
@@ -5649,7 +5649,7 @@ app.open_canvas_dialog(d == "resolution")
                     self.prepare_tab();
                     self.had_vectors = false;
                     self.stop_recording();
-                    self.doc = loaded.document;
+                    self.doc = loaded.document; self.doc.share_solid_tiles();
                     self.notes = loaded.warnings;
                     self.status = trf(
                         "Открыт {0} — {1}×{2}, слоёв {3}, за {4} с",
@@ -5677,7 +5677,7 @@ app.open_canvas_dialog(d == "resolution")
                 // кривые слоёв контура и фигур теперь сохраняются как были
                 self.had_vectors = false;
                 self.stop_recording();
-                self.doc = loaded.document;
+                self.doc = loaded.document; self.doc.share_solid_tiles();
                 self.nav = None;
                 self.nav_dirty.clear();
                 self.notes = loaded.warnings;
@@ -13720,7 +13720,7 @@ impl PaintApp {
                     match paint_formats::sai2_doc::load(&file) {
                         Ok(loaded) => {
                             self.stop_recording();
-                            self.doc = loaded.document;
+                            self.doc = loaded.document; self.doc.share_solid_tiles();
                             self.nav = None;
                             self.nav_dirty.clear();
                             self.file = (!original.is_empty()).then(|| PathBuf::from(&original));
@@ -16139,6 +16139,15 @@ impl eframe::App for PaintApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // a CJK font only once a layer's name needs one (13–19 MB otherwise saved)
+        if !i18n::cjk_needed() {
+            fn any(layers: &[paint_core::Layer]) -> bool {
+                layers.iter().any(|l| i18n::has_cjk(&l.name) || l.children.as_deref().is_some_and(any))
+            }
+            if any(&self.doc.layers) {
+                i18n::need_cjk(ctx);
+            }
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(rs) = frame.wgpu_render_state() {
             gpu_filter::set_current(&rs.device, &rs.queue);
@@ -16911,8 +16920,9 @@ fn menu_item(label: &'static str, shortcut: &str) -> egui::Button<'static> {
 /// computer's memory (an older PC or tablet with 4 GB gets 512 MB, with 2 GB — 256 MB).
 fn default_history_mb() -> u32 {
     match total_ram_mb() {
-        Some(ram) => (ram / 8).clamp(128, 1024) as u32,
-        None => 1024,
+        // undo steps are packed in memory and older ones go to disk: a small share is plenty
+        Some(ram) => (ram / 32).clamp(64, 256) as u32,
+        None => 256,
     }
 }
 

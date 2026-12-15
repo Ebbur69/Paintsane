@@ -871,7 +871,7 @@ fn shift_whole_pixels_parallel_reusing(src: &ColorMap, dx: i32, dy: i32, previou
                             visible = true;
                         }
                     }
-                    visible.then(|| (key, Tile(pixels.into_boxed_slice())))
+                    visible.then(|| (key, Tile(pixels.into_boxed_slice().into())))
                 }).collect::<Vec<_>>()
             })
         }).collect();

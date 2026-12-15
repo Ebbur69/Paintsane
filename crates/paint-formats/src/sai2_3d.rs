@@ -155,7 +155,7 @@ pub fn puppet_from_block(b: &[u8]) -> Option<paint_core::puppet::Puppet> {
         let x = i32::from_le_bytes(raw[o..o + 4].try_into().ok()?);
         let y = i32::from_le_bytes(raw[o + 4..o + 8].try_into().ok()?);
         let px: Vec<[u16; 4]> = raw[o + 8..o + size].as_chunks::<8>().0.iter().map(|c| [0, 1, 2, 3].map(|k| u16::from_le_bytes([c[k * 2], c[k * 2 + 1]]))).collect();
-        src.tiles.insert((x, y), Tile(px.into_boxed_slice()));
+        src.tiles.insert((x, y), Tile(px.into_boxed_slice().into()));
     }
     let mut p = paint_core::puppet::Puppet::new(src);
     p.read_text(text);

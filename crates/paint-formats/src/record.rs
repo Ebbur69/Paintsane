@@ -244,7 +244,7 @@ impl Recorder {
     fn layer_full(&self, l: &Layer) {
         self.send(Job::Clear(l.uid));
         for (k, t) in &l.pixels.tiles {
-            self.send(Job::Tile { uid: l.uid, key: *k, px: Some(t.0.clone()) });
+            self.send(Job::Tile { uid: l.uid, key: *k, px: Some(Box::from(&*t.0)) });
         }
     }
 
@@ -317,7 +317,7 @@ impl Recorder {
             }
             let Some(l) = find(&doc.layers, uid) else { continue };
             for k in keys {
-                self.send(Job::Tile { uid, key: k, px: l.pixels.tiles.get(&k).map(|t| t.0.clone()) });
+                self.send(Job::Tile { uid, key: k, px: l.pixels.tiles.get(&k).map(|t| Box::from(&*t.0)) });
             }
         }
         self.frame(doc, !changes.is_empty());
@@ -781,7 +781,7 @@ fn encode(reader: &mut Reader, pick: &HashSet<usize>, hold_frames: u32, fps: u32
                     Some(z) => {
                         if let Some(raw) = inflate_tile(&z) {
                             let t: Vec<paint_core::pixel::Px> = raw.as_chunks::<4>().0.iter().map(|c| from_rgba8(*c)).collect();
-                            m.tiles.insert(key, Tile(t.into_boxed_slice()));
+                            m.tiles.insert(key, Tile(t.into_boxed_slice().into()));
                         }
                     }
                     None => {

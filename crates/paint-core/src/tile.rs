@@ -17,11 +17,139 @@ pub fn index_of(x: i32, y: i32) -> usize {
 
 /// Плитка значений типа `T` (цвет слоя или покрытие штриха).
 #[derive(Clone, PartialEq, Debug)]
-pub struct Tile<T: Copy>(pub Box<[T]>);
+pub struct Tile<T: Copy>(pub TileBuf<T>);
 
 impl<T: Copy> Tile<T> {
     pub fn filled(v: T) -> Self {
-        Tile(vec![v; TILE_LEN].into_boxed_slice())
+        Tile(TileBuf::Own(vec![v; TILE_LEN].into_boxed_slice()))
+    }
+
+    /// Memory the tile holds of its own (a shared one-colour tile: next to none).
+    pub fn bytes(&self) -> usize {
+        match &self.0 {
+            TileBuf::Own(b) => std::mem::size_of_val(&**b),
+            TileBuf::Shared(_) => 16,
+        }
+    }
+
+    /// Whether every value is the same.
+    pub fn solid(&self) -> Option<T>
+    where
+        T: PartialEq,
+    {
+        let first = self.0[0];
+        self.0.iter().all(|v| *v == first).then_some(first)
+    }
+}
+
+/// A tile's values: its own, or shared by all tiles of one colour (a filled background is
+/// one tile's memory, not one per tile). Writing to a shared tile first gives it its own copy.
+#[derive(Clone, Debug)]
+pub enum TileBuf<T: Copy> {
+    Own(Box<[T]>),
+    Shared(std::sync::Arc<[T]>),
+}
+
+impl<T: Copy> std::ops::Deref for TileBuf<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        match self {
+            TileBuf::Own(b) => b,
+            TileBuf::Shared(a) => a,
+        }
+    }
+}
+
+impl<T: Copy> std::ops::DerefMut for TileBuf<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
+        if let TileBuf::Shared(a) = self {
+            *self = TileBuf::Own(a.to_vec().into_boxed_slice());
+        }
+        match self {
+            TileBuf::Own(b) => b,
+            TileBuf::Shared(_) => unreachable!(),
+        }
+    }
+}
+
+impl<T: Copy> TileBuf<T> {
+    pub fn into_vec(self) -> Vec<T> {
+        match self {
+            TileBuf::Own(b) => b.into_vec(),
+            TileBuf::Shared(a) => a.to_vec(),
+        }
+    }
+}
+
+impl<T: Copy + PartialEq> PartialEq for TileBuf<T> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl<T: Copy> From<Box<[T]>> for TileBuf<T> {
+    fn from(b: Box<[T]>) -> Self {
+        TileBuf::Own(b)
+    }
+}
+
+impl<T: Copy> From<Vec<T>> for TileBuf<T> {
+    fn from(v: Vec<T>) -> Self {
+        TileBuf::Own(v.into_boxed_slice())
+    }
+}
+
+impl<T: Copy> FromIterator<T> for TileBuf<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(it: I) -> Self {
+        TileBuf::Own(it.into_iter().collect())
+    }
+}
+
+/// A one-colour tile takes the shared buffer of its colour. Returns whether it is fully clear
+/// (then it is left as it is: the caller drops it).
+pub fn share_tile(t: &mut Tile<Px>) -> bool {
+    use std::sync::{Arc, Mutex, OnceLock, Weak};
+    static SHARED: OnceLock<Mutex<HashMap<Px, Weak<[Px]>>>> = OnceLock::new();
+    if matches!(t.0, TileBuf::Shared(_)) {
+        return false;
+    }
+    let Some(v) = t.solid() else { return false };
+    if v[3] == 0 {
+        return true;
+    }
+    let mut map = SHARED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    let buf = match map.get(&v).and_then(Weak::upgrade) {
+        Some(a) => a,
+        None => {
+            let a: Arc<[Px]> = Arc::from(vec![v; TILE_LEN]);
+            if map.len() > 256 {
+                map.retain(|_, w| w.strong_count() > 0);
+            }
+            map.insert(v, Arc::downgrade(&a));
+            a
+        }
+    };
+    t.0 = TileBuf::Shared(buf);
+    false
+}
+
+impl TileMap<Px> {
+    /// Tiles of one colour (at `keys`) share one buffer per colour; fully clear ones go.
+    pub fn share_solid(&mut self, keys: impl IntoIterator<Item = Key>) {
+        let shared = ();
+        let _ = shared;
+        for key in keys {
+            let Some(t) = self.tiles.get_mut(&key) else { continue };
+            if share_tile(t) {
+                self.tiles.remove(&key);
+            }
+        }
+    }
+
+    /// `share_solid` over every tile.
+    pub fn share_all(&mut self) {
+        let keys: Vec<Key> = self.tiles.keys().copied().collect();
+        self.share_solid(keys);
     }
 }
 

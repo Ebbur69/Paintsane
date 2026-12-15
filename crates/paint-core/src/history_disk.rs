@@ -18,7 +18,7 @@ pub fn ram_budget() -> usize {
     std::env::var("PAINT_HISTORY_RAM").ok().and_then(|v| v.parse().ok()).unwrap_or_else(|| RAM_BUDGET.load(Ordering::Relaxed))
 }
 
-static RAM_BUDGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1 << 30);
+static RAM_BUDGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(256 << 20);
 
 /// Сколько памяти держит история до переноса шагов на диск (окно «Настройки»).
 pub fn set_ram_budget(bytes: usize) {

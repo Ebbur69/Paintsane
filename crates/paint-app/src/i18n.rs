@@ -182,9 +182,8 @@ pub fn install_fonts(ctx: &egui::Context) {
             fonts.families.entry(family).or_default().push("cjk".into());
         }
     }
-    // Browser: the language names 日本語, 简体中文, 한국어 from a tiny built-in piece of Noto
-    // (4 KB), so the language menu is readable before any big font is fetched
-    #[cfg(target_arch = "wasm32")]
+    // the language names 日本語, 简体中文, 한국어 from a tiny built-in piece of Noto (4 KB), so the
+    // language menu is readable without a big font (fetched, or read, only when needed)
     for (name, data) in [("names-cjk", &include_bytes!("../fonts/names-cjk.otf")[..]), ("names-ko", &include_bytes!("../fonts/names-ko.otf")[..])] {
         fonts.font_data.insert(name.into(), egui::FontData::from_static(data));
         fonts.families.entry(egui::FontFamily::Proportional).or_default().push(name.into());
@@ -197,6 +196,26 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 const CJK_SCALE: f32 = 0.94;
 
+/// Desktop: a Chinese, Japanese or Korean system font is read (13–19 MB) only for those
+/// languages, or once the text needs it (`need_cjk`): layer names from a Japanese file.
+static CJK_NEEDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether `text` has characters only a CJK font has.
+pub fn has_cjk(text: &str) -> bool {
+    text.chars().any(|c| ('\u{2E80}'..='\u{9FFF}').contains(&c) || ('\u{AC00}'..='\u{D7AF}').contains(&c) || ('\u{F900}'..='\u{FAFF}').contains(&c) || ('\u{FF00}'..='\u{FFEF}').contains(&c))
+}
+
+/// The text shown needs a CJK font: read it now (once).
+pub fn need_cjk(ctx: &egui::Context) {
+    if !CJK_NEEDED.swap(true, std::sync::atomic::Ordering::Relaxed) && !matches!(code(), "ja" | "zh" | "ko") {
+        install_fonts(ctx);
+    }
+}
+
+pub fn cjk_needed() -> bool {
+    CJK_NEEDED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Файл шрифта и номер начертания в коллекции `.ttc`. Берём светлые начертания: шрифт
 /// интерфейса (Ubuntu Light) тонкий, обычные иероглифы рядом с ним выглядят жирно.
 fn cjk_font(lang: &str) -> Option<(Vec<u8>, u32)> {
@@ -207,6 +226,9 @@ fn cjk_font(lang: &str) -> Option<(Vec<u8>, u32)> {
         _ => 0,
     };
     let mut candidates: Vec<(String, u32)> = Vec::new();
+    if !matches!(lang, "ja" | "zh" | "ko") && !cjk_needed() {
+        return None;
+    }
     if cfg!(windows) {
         let dir = std::env::var("WINDIR").unwrap_or_else(|_| "C:\\Windows".into()) + "\\Fonts\\";
         let names: &[&str] = match lang {

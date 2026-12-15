@@ -14,6 +14,8 @@ enum Op {
     Tiles { path: Vec<usize>, tiles: TileBackup },
     /// То же, плитки выгружены на диск (`history_disk`).
     TilesOnDisk { path: Vec<usize>, spill: crate::history_disk::Spill },
+    /// `Tiles`, compressed in memory (an older undo step: `pack.rs`).
+    TilesPacked { path: Vec<usize>, packed: crate::pack::Packed },
     /// Вставить слой на место `path` (последний номер — место в стопке).
     Insert { path: Vec<usize>, layer: Box<Layer> },
     /// Убрать слой с места `path`.
@@ -67,18 +69,18 @@ struct HistoryEntry(Vec<Op>);
 pub const HISTORY_STEPS: usize = 100;
 /// И не больше этой памяти на шаги, которые нельзя выгрузить на диск (слои целиком, холст);
 /// плитки сверх `history_disk::ram_budget` уходят на диск.
-pub const HISTORY_BYTES: usize = 2 << 30;
+pub const HISTORY_BYTES: usize = 512 << 20;
 
 impl HistoryEntry {
     /// Сколько памяти занимает шаг (плитки и слои — по их пикселям).
     fn bytes(&self) -> usize {
         fn layer_bytes(l: &Layer) -> usize {
-            l.pixels.tiles.len() * TILE_LEN * 8 + l.children.as_ref().map_or(0, |c| c.iter().map(layer_bytes).sum())
+            l.pixels.tiles.values().map(Tile::bytes).sum::<usize>() + l.children.as_ref().map_or(0, |c| c.iter().map(layer_bytes).sum())
         }
         self.0
             .iter()
             .map(|op| match op {
-                Op::Tiles { tiles, .. } => tiles.iter().filter(|(_, t)| t.is_some()).count() * TILE_LEN * 8,
+                Op::Tiles { tiles, .. } => tiles.iter().filter_map(|(_, t)| t.as_ref().map(Tile::bytes)).sum(),
                 Op::Insert { layer, .. } => layer_bytes(layer),
                 Op::Canvas { layers, selection, .. } => layers.iter().map(layer_bytes).sum::<usize>() + selection.tiles.len() * TILE_LEN * 2,
                 Op::Selection { mask } => mask.tiles.len() * TILE_LEN * 2,
@@ -87,6 +89,7 @@ impl HistoryEntry {
                 Op::Anim { anim, .. } => anim.as_ref().map_or(0, |a| a.keys.len() * 16),
                 Op::Puppet { puppet, .. } => puppet.as_ref().map_or(0, |p| p.source.tiles.len() * TILE_LEN * 8 + p.pins.len() * 64),
                 Op::Remove { .. } | Op::TilesOnDisk { .. } => 0,
+                Op::TilesPacked { packed, .. } => packed.bytes(),
                 Op::Mask { mask, .. } => mask.as_ref().map_or(0, |m| m.hide.tiles.len() * TILE_LEN * 2),
                 Op::Height { tiles, .. } | Op::Wet { tiles, .. } => tiles.iter().filter(|(_, t)| t.is_some()).count() * TILE_LEN * 2,
             })
@@ -202,6 +205,11 @@ impl Document {
             }
         }
         doc
+    }
+
+    /// Memory the undo and redo steps hold in RAM (bytes).
+    pub fn history_bytes(&self) -> usize {
+        self.undo.iter().chain(self.redo.iter()).map(|e| e.bytes()).sum()
     }
 
     pub fn add_layer(&mut self, name: &str) -> usize {
@@ -445,7 +453,7 @@ impl Document {
                         out.push(Change::Tiles { uid: l.uid, keys: tiles.iter().map(|(k, _)| *k).collect() });
                     }
                 }
-                Op::TilesOnDisk { path, .. } | Op::Vector { path, .. } | Op::Scene { path, .. } | Op::Anim { path, .. } | Op::Puppet { path, .. } | Op::Mask { path, .. } => {
+                Op::TilesOnDisk { path, .. } | Op::TilesPacked { path, .. } | Op::Vector { path, .. } | Op::Scene { path, .. } | Op::Anim { path, .. } | Op::Puppet { path, .. } | Op::Mask { path, .. } => {
                     if let Some(l) = self.layer(path) {
                         out.push(Change::Layer(l.uid));
                     }
@@ -476,9 +484,36 @@ impl Document {
         }
     }
 
-    fn push(&mut self, ops: Vec<Op>) {
+    fn push(&mut self, mut ops: Vec<Op>) {
         self.journal_ops(&ops, true);
+        // one-colour tiles share their memory: in the layer and in the step
+        for op in ops.iter_mut() {
+            if let Op::Tiles { path, tiles } = op {
+                for (_, t) in tiles.iter_mut() {
+                    if let Some(tile) = t {
+                        crate::tile::share_tile(tile);
+                    }
+                }
+                let keys: Vec<Key> = tiles.iter().map(|(k, _)| *k).collect();
+                if let Some(layer) = self.layer_mut(path) {
+                    layer.pixels.share_solid(keys);
+                }
+            }
+        }
         self.push_raw(ops);
+    }
+
+    /// Every layer's one-colour tiles share their memory (after a file is opened).
+    pub fn share_solid_tiles(&mut self) {
+        fn walk(layers: &mut [Layer]) {
+            for l in layers {
+                l.pixels.share_all();
+                if let Some(c) = l.children.as_mut() {
+                    walk(c);
+                }
+            }
+        }
+        walk(&mut self.layers);
     }
 
     fn push_raw(&mut self, ops: Vec<Op>) {
@@ -489,6 +524,18 @@ impl Document {
         while self.undo.len() > HISTORY_STEPS {
             self.undo.remove(0);
         }
+        // older steps (all but the last two, so undo stays instant) are packed in memory
+        let n = self.undo.len();
+        for e in self.undo.iter_mut().take(n.saturating_sub(2)) {
+            for op in e.0.iter_mut() {
+                if let Op::Tiles { path, tiles } = op {
+                    if tiles.iter().any(|(_, t)| matches!(t, Some(Tile(crate::tile::TileBuf::Own(_))))) {
+                        let packed = crate::pack::pack(std::mem::take(tiles));
+                        *op = Op::TilesPacked { path: std::mem::take(path), packed };
+                    }
+                }
+            }
+        }
         // сверх бюджета памяти — старые плитки на диск, начиная с самых старых шагов
         let budget = crate::history_disk::ram_budget();
         let mut total: usize = self.undo.iter().map(HistoryEntry::bytes).sum();
@@ -496,9 +543,21 @@ impl Document {
         while total > budget && i + 1 < self.undo.len() {
             let before = self.undo[i].bytes();
             for op in self.undo[i].0.iter_mut() {
+                if let Op::TilesPacked { path, .. } = op {
+                    // to disk as plain tiles (the disk format)
+                    let path = std::mem::take(path);
+                    let Op::TilesPacked { packed, .. } = std::mem::replace(op, Op::Remove { path: Vec::new() }) else { unreachable!() };
+                    *op = match crate::pack::unpack(packed) {
+                        Some(tiles) => Op::Tiles { path, tiles },
+                        None => Op::Tiles { path, tiles: Vec::new() },
+                    };
+                }
                 if let Op::Tiles { path, tiles } = op {
                     if let Some(spill) = crate::history_disk::spill(tiles) {
                         *op = Op::TilesOnDisk { path: std::mem::take(path), spill };
+                    } else {
+                        let packed = crate::pack::pack(std::mem::take(tiles));
+                        *op = Op::TilesPacked { path: std::mem::take(path), packed };
                     }
                 }
             }
@@ -533,6 +592,10 @@ impl Document {
             }
             Op::TilesOnDisk { path, spill } => {
                 let tiles = crate::history_disk::load(&spill)?;
+                self.apply_op(Op::Tiles { path, tiles })
+            }
+            Op::TilesPacked { path, packed } => {
+                let tiles = crate::pack::unpack(packed)?;
                 self.apply_op(Op::Tiles { path, tiles })
             }
             Op::Insert { path, layer } => {
@@ -1483,7 +1546,7 @@ impl Document {
             let mut buf = vec![[0f32; 4]; TILE_LEN];
             render_group(&solo, *key, &mut buf, &self.rcx());
             let tile: Vec<Px> = buf.iter().map(|c| from_f32(*c)).collect();
-            tiles.push((*key, (!tile.iter().all(|p| p[3] == 0)).then(|| Tile(tile.into_boxed_slice()))));
+            tiles.push((*key, (!tile.iter().all(|p| p[3] == 0)).then(|| Tile(tile.into_boxed_slice().into()))));
         }
         let mut layer = self.layer(path).cloned().unwrap_or_else(|| Layer::new(""));
         layer.styles = None;
@@ -1748,7 +1811,7 @@ impl Document {
             if tile.iter().all(|p| p[3] == 0) {
                 tiles.push((*key, None));
             } else {
-                tiles.push((*key, Some(Tile(tile.into_boxed_slice()))));
+                tiles.push((*key, Some(Tile(tile.into_boxed_slice().into()))));
             }
         }
         let second = if keep_upper {
@@ -1776,7 +1839,7 @@ impl Document {
         let mut layer = None;
         for op in &e.0 {
             let (k, path): (StepKind, Option<&[usize]>) = match op {
-                Op::Tiles { path, .. } | Op::TilesOnDisk { path, .. } | Op::Height { path, .. } | Op::Wet { path, .. } => (StepKind::Paint, Some(path)),
+                Op::Tiles { path, .. } | Op::TilesOnDisk { path, .. } | Op::TilesPacked { path, .. } | Op::Height { path, .. } | Op::Wet { path, .. } => (StepKind::Paint, Some(path)),
                 Op::Insert { layer: l, .. } => {
                     layer = layer.or(Some(l.name.clone()));
                     (if forward { StepKind::NewLayer } else { StepKind::DeleteLayer }, None)

@@ -20,6 +20,7 @@ pub mod mix;
 pub mod history_disk;
 pub mod paper;
 pub mod real;
+pub mod pack;
 pub mod pigment;
 pub mod pixel;
 pub mod puppet;

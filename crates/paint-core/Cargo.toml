@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 # std::time::Instant/SystemTime panic in the browser; this is the std type on desktop
 web-time = "1"
+miniz_oxide = "0.8.9"
 image-webp = "0.2"
 jpeg-encoder = "0.6"
 png = "0.17"
