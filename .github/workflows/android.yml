@@ -48,7 +48,7 @@ jobs:
           mkdir -p android/app/src/main/assets/www/fonts
           cd android/app/src/main/assets/www/fonts
           for f in NotoSansJP-Light.otf NotoSansSC-Light.otf NotoSansKR-Light.otf LICENSE-OFL.txt; do
-            curl -sSfLO "https://ebbur69.github.io/Paintsane/fonts/$f"
+            curl -sSfLO --retry 5 --retry-delay 10 --retry-all-errors "https://ebbur69.github.io/Paintsane/fonts/$f"
           done
 
       - uses: actions/setup-java@v4
