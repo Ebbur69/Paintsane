@@ -360,6 +360,8 @@ fn hair_diameter(b: &Bristle, diameter: f32, pressure: f32) -> f32 {
 
 /// Волоски этого штриха: смещения с разбросом и сглаженное направление.
 struct Hairs {
+    /// The stroke's own number: each hair's paint and when it runs dry.
+    seed: u32,
     offsets: Vec<(f32, f32)>,
     angle: Option<f32>,
     turns: std::collections::VecDeque<f32>,
@@ -550,6 +552,8 @@ struct Pending {
     grain: Option<DabGrain>,
     /// Своя краска отпечатка (кисть-разброс с цветом у каждой формы), с предумножением.
     color: Option<[f64; 4]>,
+    /// Real brushes: this hair's paint, times the brush's (red, green, blue).
+    tint: [f32; 3],
 }
 
 
@@ -607,6 +611,10 @@ pub struct Stroke {
     /// Путь от начала штриха до текущего отпечатка, px; скорость — путь за событие ввода.
     travel: f32,
     at: f32,
+    /// Real brushes: the paint left on the brush (1 full … 0 dry), and the hair being laid's
+    /// own paint.
+    load_now: f32,
+    hair_tint: [f32; 3],
     speed: f32,
     /// Зерно случайностей мазка (кисть-разброс): у каждого мазка своё.
     pub seed: u64,
@@ -629,6 +637,8 @@ impl Stroke {
             last: None,
             bin_prev: None,
             hairs: None,
+            load_now: 1.0,
+            hair_tint: [1.0; 3],
             carry: 0.0,
             dab_count: 0,
             trail: Vec::new(),
@@ -920,7 +930,8 @@ impl Stroke {
                     (u + ju * k, v + jv * k)
                 })
                 .collect();
-            Hairs { offsets, angle: None, turns: Default::default(), prev: None }
+            let seed = p.x.to_bits() ^ p.y.to_bits().rotate_left(11);
+            Hairs { seed, offsets, angle: None, turns: Default::default(), prev: None }
         });
         if b.direction == 1 {
             let prev = hairs.prev.replace((p.x, p.y));
@@ -958,16 +969,33 @@ impl Stroke {
         let radius = diameter / 2.0 * HAIR_SPREAD;
         let hair_d = hair_diameter(b, diameter, p.pressure);
         let offsets = hairs.offsets.clone();
+        let seed = hairs.seed;
+        let real = self.params.real;
+        let load = self.load_now;
         // волоски у SAI рисуются своим жёстким отпечатком, мягкость кисти на них не влияет
         let hard = |s: &Self| s.sai_dab_with(p.pressure, hair_d, Some(0.0));
         let o = hard(self).opacity(self.step_at(p.pressure));
-        for (u, v) in offsets {
+        for (i, (u, v)) in offsets.into_iter().enumerate() {
+            let mut density = density;
+            if let Some(r) = real {
+                // as the paint runs out, the hairs drop out one by one (dry brush)
+                let keep = load + (1.0 - r.dry.clamp(0.0, 1.0)) - crate::real::hash(i as u32, seed);
+                if keep <= 0.0 {
+                    continue;
+                }
+                density *= (keep * 6.0).min(1.0);
+                // each hair's own paint: a little lighter or darker, warmer or cooler
+                let a = r.tint * 0.2 * (crate::real::hash(i as u32 + 1000, seed) * 2.0 - 1.0);
+                let b = r.tint * 0.08 * (crate::real::hash(i as u32 + 2000, seed) * 2.0 - 1.0);
+                self.hair_tint = [1.0 + a + b, 1.0 + a, 1.0 + a - b];
+            }
             let (ox, oy) = (u * radius, v * radius);
             let hp = InputPoint { x: p.x + ox * cs - oy * sn, y: p.y + ox * sn + oy * cs, ..p };
             let shape = Shape::Sai(hard(self), o);
             let with_grain = self.grain.as_ref().is_some_and(|g| g.texture.is_some());
             self.emit(hp, shape, density, hair_d, with_grain, None);
         }
+        self.hair_tint = [1.0; 3];
     }
 
     /// Отпечаток — в маску штриха и в очередь; при симметрии — и его отражения (как один штрих,
@@ -987,7 +1015,7 @@ impl Stroke {
             self.dab_count += 1;
             let grain = if with_grain { self.dab_grain(q, diameter, shape.outer() + 1.0) } else { None };
             if self.is_mixing() {
-                self.pending.push(Pending { x: q.x, y: q.y, pressure: q.pressure, shape: shape.clone(), grain, color });
+                self.pending.push(Pending { x: q.x, y: q.y, pressure: q.pressure, shape: shape.clone(), grain, color, tint: self.hair_tint });
             } else {
                 self.queued.push(Placed::new(q, shape.clone(), density, grain));
             }
@@ -1016,7 +1044,12 @@ impl Stroke {
             }
         };
         let diameter = self.params.diameter_at(p.pressure) * fx.size;
-        let density = (self.params.density_at(p.pressure) * fx.density).min(1.0);
+        let mut density = (self.params.density_at(p.pressure) * fx.density).min(1.0);
+        // a real brush's paint runs out along the stroke
+        if let Some(r) = self.params.real.filter(|r| r.load > 0.0) {
+            self.load_now = (-self.at / (r.load * self.params.size.max(1.0))).exp();
+            density *= 0.35 + 0.65 * self.load_now;
+        }
         if density <= 0.0 || diameter <= 0.05 {
             return;
         }
@@ -1497,6 +1530,13 @@ fn lay_batch(
             // У обычной круглой кисти нет цвета в отдельных точках отпечатка. Не ищем его
             // у каждого пикселя большой Акварели; цветной stamp и свои цвета оставлены ниже.
             let plain = d.color.is_none() && !matches!(&d.shape, Shape::Stamp(st, ..) if st.color.is_some());
+            // a real brush's hair: its own paint
+            let paint = if d.tint == [1.0; 3] {
+                paint
+            } else {
+                let t = d.tint;
+                [0, 1, 2, 3].map(|c| if c == 3 { paint[3] } else { (paint[c] * t[c] as f64).clamp(0.0, paint[3]) })
+            };
             for_rows(d, mask, ty0..ty0 + TILE, tx0..tx0 + TILE, |y, ra, rb, covs| {
                 if y < ty0 || y >= ty0 + TILE {
                     return;

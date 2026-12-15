@@ -142,6 +142,97 @@ pub enum ToolKind {
     BinSelErs,
 }
 
+/// The "Real brushes": natural media made of our own hairs, tips, canvas and paper
+/// (`paint_core::real`), paint that runs out along the stroke and hairs each with their own
+/// paint. Each with its name (a translation key).
+pub fn real_brushes() -> Vec<(&'static str, Brush)> {
+    use paint_core::brush::RealParams;
+    let real = |load: f32, tint: f32, dry: f32| Some(RealParams { load, tint, dry });
+    let hairy = |name: &str, size: f32, hair: f32, blending: f32, thickness: f32, r: Option<RealParams>, tex: &str, tex_strength: f32| {
+        let mut b = ToolKind::Brush.new_brush();
+        b.params.size = size;
+        // a bristle brush barely narrows with pressure: pressure presses the hairs onto the
+        // canvas (as in natural-media painters, whose bristle brushes take no size from it)
+        b.params.min_size = 0.7;
+        b.params.density = 1.0;
+        b.params.density_by_pressure = false;
+        b.params.thickness = thickness;
+        b.params.real = r;
+        b.params.mix = Some(MixParams::new(blending, 0.0, 0.85));
+        b.grain.bristle = Some(name.to_string());
+        b.grain.hair_size = hair;
+        b.grain.hair_min = 0.4;
+        b.grain.randomize = 0.3;
+        b.grain.direction = 1;
+        if !tex.is_empty() {
+            b.grain.tex = TexChoice::File(tex.to_string());
+            b.grain.tex_strength = tex_strength;
+            b.grain.tex_scale = 100;
+        }
+        b
+    };
+    let mut out = vec![
+        ("Масло: круглая", hairy("~round", 36.0, 0.65, 0.12, 0.6, real(12.0, 0.45, 0.6), "~canvas", 0.3)),
+        ("Масло: плоская", hairy("~flat", 50.0, 0.55, 0.12, 0.7, real(10.0, 0.45, 0.7), "~canvas", 0.3)),
+        ("Масло: филберт", hairy("~filbert", 44.0, 0.6, 0.15, 0.6, real(10.0, 0.4, 0.6), "~canvas", 0.3)),
+        ("Грабли", hairy("~rake", 46.0, 0.45, 0.1, 0.4, real(12.0, 0.5, 0.5), "~canvas", 0.3)),
+        ("Веер", hairy("~fan", 60.0, 0.4, 0.35, 0.2, real(8.0, 0.35, 0.7), "", 0.0)),
+        ("Сухая кисть", hairy("~dry", 50.0, 0.4, 0.05, 0.3, real(4.0, 0.45, 1.0), "~canvas", 0.6)),
+        // a blender smooths the paint flat as it blends (as a knife or a dry brush flattens
+        // impasto): a very thin "thickness" levels the relief under it
+        ("Растушёвщик", hairy("~round", 50.0, 0.7, 0.9, 0.02, None, "", 0.0)),
+        ("Гуашь", hairy("~flat", 40.0, 0.6, 0.08, 0.15, real(16.0, 0.2, 0.3), "~paper", 0.35)),
+    ];
+    // the painting knife: a flat blade laying thick paint, mixing it on the canvas
+    {
+        let mut b = ToolKind::Brush.new_brush();
+        b.params.size = 48.0;
+        b.params.min_size = 0.6;
+        b.params.density_by_pressure = false;
+        b.params.thickness = 0.9;
+        b.params.real = real(9.0, 0.0, 0.2);
+        b.params.mix = Some(MixParams::new(0.3, 0.0, 0.85));
+        b.params.spacing = 0.05;
+        b.grain.tip = Some("~knife".to_string());
+        b.grain.tip_follow = true;
+        b.grain.tip_angle = 90.0;
+        b.grain.tip_ratio = 1.0;
+        out.push(("Мастихин", b));
+    }
+    // watercolour, round: wet, the paper's grain showing
+    {
+        let mut b = ToolKind::Water.new_brush();
+        b.params.size = 50.0;
+        b.grain.tex = TexChoice::File("~paper".to_string());
+        b.grain.tex_strength = 0.5;
+        b.params.real = real(0.0, 0.25, 0.0);
+        out.push(("Акварель: круглая", b));
+    }
+    // dry media: the paper's grain catches the pastel and the charcoal
+    for (name, size, strength) in [("Пастель", 30.0, 0.75), ("Уголь", 14.0, 0.7)] {
+        let mut b = ToolKind::Pencil.new_brush();
+        b.params.size = size;
+        b.params.hardness = 0.6;
+        b.params.min_size = 0.5;
+        b.params.density_by_pressure = true;
+        b.params.min_density = 0.1;
+        b.grain.tex = TexChoice::File("~paper".to_string());
+        b.grain.tex_strength = strength;
+        out.push((name, b));
+    }
+    for (_, b) in out.iter_mut() {
+        b.extra = "Real".to_string();
+        // a loaded brush lays paint however lightly it touches (light pressure only smudging
+        // is a digital habit)
+        if let Some(m) = b.params.mix.as_mut() {
+            if b.params.real.is_some() {
+                m.blend_by_pressure = false;
+            }
+        }
+    }
+    out
+}
+
 impl ToolKind {
     /// В порядке меню SAI.
     pub const ALL: [ToolKind; 20] = [
@@ -398,6 +489,12 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
     s.read_f32(&k("density"), &mut p.density);
     s.read_f32(&k("min_density"), &mut p.min_density);
     s.read_f32(&k("thickness"), &mut p.thickness);
+    if let Some(load) = s.f32(&k("real_load")) {
+        let mut r = paint_core::brush::RealParams { load, tint: 0.0, dry: 0.0 };
+        s.read_f32(&k("real_tint"), &mut r.tint);
+        s.read_f32(&k("real_dry"), &mut r.dry);
+        p.real = Some(r);
+    }
     s.read_f32(&k("hardness"), &mut p.hardness);
     s.read_f32(&k("spacing"), &mut p.spacing);
     s.read_f32(&k("sharpness"), &mut p.sharpness);
@@ -487,6 +584,11 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
     s.set(&k("min_density"), p.min_density);
     if p.thickness > 0.0 {
         s.set(&k("thickness"), p.thickness);
+    }
+    if let Some(r) = p.real {
+        s.set(&k("real_load"), r.load);
+        s.set(&k("real_tint"), r.tint);
+        s.set(&k("real_dry"), r.dry);
     }
     s.set(&k("hardness"), p.hardness);
     s.set(&k("spacing"), p.spacing);

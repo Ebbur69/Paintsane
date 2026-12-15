@@ -417,6 +417,12 @@ pub fn texture_of(kind: &str, name: &str) -> Option<Arc<PaperTexture>> {
     if let Some(t) = cache.lock().unwrap().get(&key) {
         return Some(t.clone());
     }
+    // the real brushes' own canvas and papers, made in code
+    if let Some(t) = name.starts_with('~').then(|| crate::real::texture(name)).flatten() {
+        let t = Arc::new(t);
+        cache.lock().unwrap().insert(key, t.clone());
+        return Some(t);
+    }
     let found = dirs(kind).into_iter().find_map(|d| {
         let bytes = crate::fs::read(d.join(format!("{name}.bmp"))).ok()?;
         PaperTexture::from_bmp(&bytes).map(Arc::new)
@@ -434,6 +440,11 @@ pub fn stamp_of(name: &str) -> Option<Arc<crate::stroke::Stamp>> {
     let cache = CACHE.get_or_init(Default::default);
     if let Some(s) = cache.lock().unwrap().get(name) {
         return Some(s.clone());
+    }
+    if let Some(s) = name.starts_with('~').then(|| crate::real::stamp(name)).flatten() {
+        let s = Arc::new(s);
+        cache.lock().unwrap().insert(name.to_string(), s.clone());
+        return Some(s);
     }
     let found = dirs("tips").into_iter().find_map(|d| {
         let (w, h, rgba) = crate::io::decode_png(&crate::fs::read(d.join(format!("{name}.png"))).ok()?).ok()?;
@@ -544,6 +555,11 @@ pub fn bristle_of(name: &str) -> Option<Arc<Vec<(f32, f32)>>> {
     let cache = CACHE.get_or_init(Default::default);
     if let Some(h) = cache.lock().unwrap().get(name) {
         return Some(h.clone());
+    }
+    if let Some(h) = name.starts_with('~').then(|| crate::real::hairs(name)).flatten() {
+        let h = Arc::new(h);
+        cache.lock().unwrap().insert(name.to_string(), h.clone());
+        return Some(h);
     }
     let found = dirs("bristle").into_iter().find_map(|d| hairs_from_bmp(&crate::fs::read(d.join(format!("{name}.bmp"))).ok()?)).map(Arc::new);
     if let Some(h) = &found {

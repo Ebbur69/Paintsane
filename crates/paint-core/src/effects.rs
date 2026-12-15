@@ -226,6 +226,9 @@ pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::Inp
         let l = (dx * dx + dy * dy).sqrt();
         if l > 1e-4 { (dx / l, dy / l) } else { (1.0, 0.0) }
     };
+    // a real brush's paint runs out: so does its thickness
+    let fade = params.real.filter(|r| r.load > 0.0).map(|r| r.load * params.size.max(1.0));
+    let mut went = 0.0f32;
     let first = if trail.len() > 1 { heading(trail[0], trail[1]) } else { (1.0, 0.0) };
     dab(trail[0].x, trail[0].y, trail[0].pressure, first);
     for w in trail.windows(2) {
@@ -236,8 +239,10 @@ pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::Inp
         let n = (len / (r * 0.3).max(0.5)).ceil().max(1.0) as usize;
         for k in 1..=n {
             let t = k as f32 / n as f32;
-            dab(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.pressure + (b.pressure - a.pressure) * t, dir);
+            let left = fade.map_or(1.0, |f| (-(went + len * t) / f).exp());
+            dab(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, (a.pressure + (b.pressure - a.pressure) * t) * left, dir);
         }
+        went += len;
     }
     let mut backup: HashMap<Key, Option<crate::tile::Tile<u16>>> = HashMap::new();
     for ((x, y), (d, p, off, r)) in own {

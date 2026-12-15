@@ -3221,6 +3221,10 @@ app.open_canvas_dialog(d == "resolution")
                         act = Some((g, 23));
                         ui.close_menu();
                     }
+                    if ui.button(tr("Настоящие кисти")).on_hover_text(tr("Масло щетиной, мастихин, гуашь, акварель, пастель и уголь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок.")).clicked() {
+                        act = Some((g, 24));
+                        ui.close_menu();
+                    }
                     if ui.button("Retro group: Oekaki / MS Paint").on_hover_text("Spray can, screentones, dither and pixel pens").clicked() {
                         act = Some((g, 20));
                         ui.close_menu();
@@ -3252,6 +3256,18 @@ app.open_canvas_dialog(d == "resolution")
             }
             Some((g, 2)) => self.group_rename = Some((g, self.tool_groups[g].clone())),
             Some((_, 20)) => self.add_retro_group(),
+            Some((_, 24)) => {
+                // natural media of our own (paint_brush::real_brushes), in a group of their own
+                self.tool_groups.push(tr("Настоящие кисти").to_string());
+                let group = self.tool_groups.len() - 1;
+                for (name, mut brush) in paint_brush::real_brushes() {
+                    brush.custom = Some(tr(name).to_string());
+                    self.brushes.push(BrushTool { brush, key: None, reserved: None, before_restore: None, group, lib_id: None });
+                }
+                self.tool_group = group;
+                self.tool = Tool::Brush;
+                self.brush = self.brushes.iter().position(|b| b.group == group).unwrap_or(self.brush);
+            }
             Some((g, 22)) => {
                 // a flat nib at a fixed angle: thin when moving along it, wide across it
                 for (name, angle, ratio, size, follow) in [("Ribbon", 45.0, 0.08, 40.0, false), ("Ribbon wide", 30.0, 0.05, 90.0, false), ("Ribbon follow", 90.0, 0.12, 40.0, true)] {

@@ -41,6 +41,21 @@ pub struct BrushParams {
     /// Impasto: how thick the paint lies (0: flat, 1: very thick); with the pen's pressure it
     /// builds the layer's height (`Layer::height`), shown by the Impasto layer effect.
     pub thickness: f32,
+    /// A real brush's paint (`real.rs`): how it runs out and differs from hair to hair.
+    pub real: Option<RealParams>,
+}
+
+/// How a real brush holds its paint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RealParams {
+    /// How far the paint lasts, in brush sizes (0: it never runs out).
+    pub load: f32,
+    /// How much each hair's paint differs from the next (0..1): streaks of lighter and darker,
+    /// warmer and cooler along the stroke.
+    pub tint: f32,
+    /// How ragged the stroke's end gets as the paint runs out (0..1): the hairs drop out one by
+    /// one into dry-brush streaks.
+    pub dry: f32,
 }
 
 impl Default for BrushParams {
@@ -64,6 +79,7 @@ impl Default for BrushParams {
             scatter: None,
             effect: None,
             thickness: 0.0,
+            real: None,
         }
     }
 }
