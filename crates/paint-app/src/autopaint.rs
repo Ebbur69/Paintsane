@@ -54,6 +54,7 @@ pub(crate) struct Dialog {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sheet {
     Ground,
+    Sketch,
     Under,
     Paint,
     Accents,
@@ -74,6 +75,7 @@ fn sheet_of(s: Step) -> Sheet {
         Step::Flat => Sheet::Flat,
         Step::Lines => Sheet::Lines,
         Step::Tones => Sheet::Tones,
+        Step::Sketch => Sheet::Sketch,
     }
 }
 
@@ -89,12 +91,14 @@ fn explain(s: Step) -> &'static str {
         Step::Lines => tr("Контуры: линии по рисунку образца и по настоящим краям, тонкие на концах, как тушью."),
         Step::Pixels => tr("Пиксели: картина по сетке, немногими цветами, с тёмными краями, чтобы читалась."),
         Step::Tones => tr("Растр: серые тона точками разного размера, как скринтон в манге."),
+        Step::Sketch => tr("Набросок: сначала крупные формы и контуры фигур, тонкими светлыми линиями. Краска потом ложится по нему, и местами он просвечивает."),
     }
 }
 
 fn sheet_name(s: Sheet) -> &'static str {
     match s {
         Sheet::Ground => tr("Грунт"),
+        Sheet::Sketch => tr("Набросок"),
         Sheet::Under => tr("Подмалёвок"),
         Sheet::Paint => tr("Живопись"),
         Sheet::Accents => tr("Акценты"),
@@ -257,6 +261,12 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             ui.add(egui::Slider::new(&mut o.simplify, 0.0..=1.0).fixed_decimals(2));
             ui.end_row();
         }
+        if painterly && !matches!(o.style, Style::Pointillism | Style::Pencil) {
+            ui.label("");
+            ui.checkbox(&mut o.sketch, tr("Сначала набросок"))
+                .on_hover_text(tr("Сначала тонкими линиями крупные формы и контуры фигур, потом краска. Кисть по ширине формы, готовые места не переписываются, а местами просвечивают прежние шаги."));
+            ui.end_row();
+        }
         if matches!(o.style, Style::Oil | Style::Impressionism) {
             ui.label("");
             ui.checkbox(&mut d.impasto, tr("Импасто"))
@@ -369,6 +379,7 @@ fn step_name(s: Step) -> &'static str {
         Step::Lines => tr("Контуры"),
         Step::Soften => tr("Смешивание"),
         Step::Tones => tr("Растр"),
+        Step::Sketch => tr("Набросок"),
     }
 }
 

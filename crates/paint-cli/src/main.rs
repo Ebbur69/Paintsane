@@ -236,6 +236,7 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "freedom" => opts.freedom = v,
             "search" => opts.search = v > 0.5,
             "regions" => opts.by_region = v > 0.5,
+            "sketch" => opts.sketch = v > 0.5,
             "palette" => opts.palette_paints = paint_painter::Palette::ALL[(v as usize).min(4)],
             "harmony" => opts.harmony = [paint_painter::Harmony::Original, paint_painter::Harmony::Warm, paint_painter::Harmony::Cool, paint_painter::Harmony::Vivid][(v as usize).min(3)],
             _ => {}

@@ -1666,3 +1666,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, dengan lapisan)
    Толщина =    Ketebalan
    Свет, ° =    Cahaya, °
 Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Cat tebal bertekstur: goresan berbayang dan berkilau seperti minyak. Efek layer, bisa diubah nanti.
+Набросок = Sketsa
+Сначала набросок = Sketsa dulu
+Сначала тонкими линиями крупные формы и контуры фигур, потом краска. Кисть по ширине формы, готовые места не переписываются, а местами просвечивают прежние шаги. = Pertama bentuk besar dan garis tepi figur dengan garis tipis, lalu cat. Kuas mengikuti lebar bentuk, bagian selesai tidak dicat ulang, dan langkah sebelumnya kadang terlihat.
+Набросок: сначала крупные формы и контуры фигур, тонкими светлыми линиями. Краска потом ложится по нему, и местами он просвечивает. = Sketsa: pertama bentuk besar dan garis tepi figur, dengan garis tipis terang. Cat mengikutinya, dan kadang ia tampak.

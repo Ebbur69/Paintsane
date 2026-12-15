@@ -1666,3 +1666,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, katmanlı)
    Толщина =    Kalınlık
    Свет, ° =    Işık, °
 Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Kalın boya kabartması: darbeler gölge düşürür ve yağlı boya gibi parlar. Katman efekti, sonra değiştirilebilir.
+Набросок = Eskiz
+Сначала набросок = Önce eskiz
+Сначала тонкими линиями крупные формы и контуры фигур, потом краска. Кисть по ширине формы, готовые места не переписываются, а местами просвечивают прежние шаги. = Önce büyük biçimler ve figür hatları ince çizgilerle, sonra boya. Fırça biçimin genişliğine uyar, biten yerler yeniden boyanmaz, yer yer önceki adımlar görünür.
+Набросок: сначала крупные формы и контуры фигур, тонкими светлыми линиями. Краска потом ложится по нему, и местами он просвечивает. = Eskiz: önce büyük biçimler ve figür hatları, ince açık çizgilerle. Boya onu izler ve yer yer görünür.

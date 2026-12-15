@@ -178,6 +178,8 @@ enum Stage {
     Tones,
     /// Watercolour: pigment settling in the paper's hollows.
     Granulate,
+    /// The underdrawing (`Step::Sketch`).
+    Sketch,
     /// Oil: the flat block-in blended, along the forms and inside each area, as a painter
     /// softens the joins of the first colours with a dry brush or a finger.
     Blend,
@@ -236,6 +238,9 @@ pub struct Options {
     /// Paint the picture area by area (sky, then mountain, then water…), big background areas
     /// first, the centre of interest last, instead of strokes all over at once.
     pub by_region: bool,
+    /// Draw the big shapes and outlines first, thin and light (an underdrawing that may show
+    /// through the paint here and there).
+    pub sketch: bool,
 }
 
 impl Default for Options {
@@ -264,6 +269,7 @@ impl Default for Options {
             focus_point: None,
             search: true,
             by_region: true,
+            sketch: true,
         }
     }
 }
@@ -288,6 +294,9 @@ pub enum Step {
     Soften,
     /// Manga: the screentone.
     Tones,
+    /// The underdrawing: the big shapes and the figures' outlines, light and thin, before any
+    /// colour.
+    Sketch,
 }
 
 /// One pass: strokes of one brush at one size.
@@ -473,6 +482,11 @@ pub struct Painter {
     /// The picture's areas of one colour (`regions`): each pixel's area, and each area's turn.
     region: Vec<u32>,
     region_turn: Vec<f32>,
+    /// How much fine drawing each area has on average (a flat sky needs no small brush).
+    region_fine: Vec<f32>,
+    /// Half the width of the form at each pixel: the distance to the edge of its area (only
+    /// edges between areas of some size count). A brush wider than the form does not go there.
+    room: Vec<f32>,
     /// How much each place matters, 0..1: high at the centre of interest (detail, hard edges),
     /// low away from it (big strokes, lost edges).
     focus: Vec<f32>,
@@ -577,6 +591,10 @@ impl Painter {
                 if ground_tone(&opts, &reference).is_some() {
                     p.push(Stage::Ground);
                 }
+                // the drawing first, on the toned ground, as a painter lays in the shapes
+                if opts.sketch && opts.style != Style::Pointillism {
+                    p.push(Stage::Sketch);
+                }
                 for k in 0..radii.len() {
                     p.push(Stage::Paint(k));
                     // after the flat colours of the first two brushes: blend them (oil)
@@ -616,8 +634,17 @@ impl Painter {
             None => (None, None),
         };
         let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
-        let (region, region_turn) = regions(&reference, &focus);
-        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, focus, coarse, mixes, rng, slant }
+        let (region, region_turn, region_size) = regions(&reference, &focus);
+        let edge_soft = reference.blur((reference.w.max(reference.h) / 160).max(1));
+        let room = room_map(&region, &region_size, &edge_soft, reference.w, reference.h);
+        let mut region_fine = vec![0.0f32; region_size.len()];
+        for (i, &id) in region.iter().enumerate() {
+            region_fine[id as usize] += fine[i];
+        }
+        for (f, &n) in region_fine.iter_mut().zip(&region_size) {
+            *f /= n.max(1) as f32;
+        }
+        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, room, focus, coarse, mixes, rng, slant }
     }
 
     /// The steps of the painting, pass by pass.
@@ -637,6 +664,7 @@ impl Painter {
                 Stage::Tones => Step::Tones,
                 Stage::Granulate => Step::Refine,
                 Stage::Blend => Step::Soften,
+                Stage::Sketch => Step::Sketch,
                 Stage::Hatch(0) => Step::BlockIn,
                 Stage::Hatch(_) => Step::Refine,
             })
@@ -680,6 +708,7 @@ impl Painter {
             Stage::Soften => self.soften(&canvas),
             Stage::Granulate => self.granulate(&canvas),
             Stage::Blend => self.blend(&canvas),
+            Stage::Sketch => self.sketch(),
             Stage::Hatch(k) => self.hatch(k),
             Stage::Detail => self.detail_pass(&canvas),
             Stage::Tones => self.tones(),
@@ -1001,6 +1030,27 @@ impl Painter {
         let grid = if self.opts.style == Style::Pointillism { r * 1.4 } else { r }.max(1.0);
         let (w, h) = (seen.w, seen.h);
         let mut strokes = Vec::new();
+        let last = k + 1 == self.radii.len();
+        let painterly = !matches!(self.opts.style, Style::Pointillism) && self.opts.style.painterly();
+        // each area's state at this pass: how far it still is from the picture. An area that is
+        // right is left alone, as a painter leaves a finished passage (no repainting it for
+        // nothing); an area with no fine drawing gets no small brush
+        let settled: Vec<bool> = if painterly && !first {
+            let n = self.region_turn.len();
+            let (mut e, mut c) = (vec![0.0f32; n], vec![0.0f32; n]);
+            let step = (r * 0.5).max(2.0) as usize;
+            for y in (0..h).step_by(step) {
+                for x in (0..w).step_by(step) {
+                    let id = self.region[y * w + x] as usize;
+                    e[id] += dist(seen.at(x as f32, y as f32), canvas.at(x as f32, y as f32));
+                    c[id] += 1.0;
+                }
+            }
+            let level = k as f32 / (self.radii.len().max(2) - 1) as f32;
+            (0..n).map(|i| c[i] > 0.0 && (e[i] / c[i] < threshold * 0.7 || (level > 0.5 && self.region_fine[i] < 0.12))).collect()
+        } else {
+            Vec::new()
+        };
         let cols = (w as f32 / grid).ceil() as usize;
         let rows = (h as f32 / grid).ceil() as usize;
         for gy in 0..rows {
@@ -1038,13 +1088,36 @@ impl Painter {
                         continue;
                     }
                 }
+                if painterly {
+                    let (id, _) = self.region_at(at.0, at.1);
+                    // a finished area, and the centre of interest is not part of it
+                    if settled.get(id as usize).copied().unwrap_or(false) && self.focus_at(at.0, at.1) < 0.7 {
+                        continue;
+                    }
+                    // the form is narrower than this brush: the smaller brush comes for it (the
+                    // smallest goes everywhere)
+                    if !last && self.room_at(at.0, at.1) < r * 0.45 {
+                        continue;
+                    }
+                    // thin paint away from the subject: here and there the step before shows
+                    // (the ground, the drawing, the block-in), as in a painting
+                    let f = self.focus_at(at.0, at.1);
+                    if self.rng.f() < 0.08 * (1.0 - f) * if first { 0.5 } else { 1.0 } {
+                        continue;
+                    }
+                }
                 // a little wander, so the strokes do not stand in a grid
                 let wander = if self.opts.style == Style::Pointillism { 0.6 } else { 0.3 };
                 let sx = (at.0 + self.rng.s() * grid * wander).clamp(0.0, w as f32 - 1.0);
                 let sy = (at.1 + self.rng.s() * grid * wander).clamp(0.0, h as f32 - 1.0);
                 if let Some(s) = self.curved_stroke(sx, sy, r, &seen, &grad, canvas, 1.0) {
-                    if let Some(s) = self.best_variant(s, r, &seen, canvas) {
-                        strokes.push(s);
+                    if let Some(mut s) = self.best_variant(s, r, &seen, canvas) {
+                        if painterly {
+                            self.shape_to_form(&mut s, r);
+                        }
+                        if s.points.len() >= 2 {
+                            strokes.push(s);
+                        }
                     }
                 }
             }
@@ -1524,6 +1597,65 @@ impl Painter {
         Pass { blend: 1.0, step: Step::Pixels, kind: ToolKind::Pencil, size: cell + 1.0, density: 1.0, strokes }
     }
 
+    /// Half the form's width at a point (`room_map`).
+    fn room_at(&self, x: f32, y: f32) -> f32 {
+        let (w, h) = (self.reference.w, self.reference.h);
+        self.room[(y.max(0.0) as usize).min(h - 1) * w + (x.max(0.0) as usize).min(w - 1)]
+    }
+
+    /// A stroke fitted to the form it is in: it narrows where the form narrows (the brush
+    /// pressed less), and on the subject it stops at the edge of its area, so the subject's
+    /// edges are found and sharp; away from it the stroke may run over and the edge is lost.
+    fn shape_to_form(&self, s: &mut PlannedStroke, r: f32) {
+        let start = s.points[0];
+        let (home, _) = self.region_at(start.x, start.y);
+        let found = self.focus_at(start.x, start.y) > 0.45;
+        if found {
+            if let Some(cut) = s.points.iter().position(|p| self.region_at(p.x, p.y).0 != home && self.room_at(p.x, p.y) < 1.5) {
+                s.points.truncate(cut.max(1));
+                if s.points.len() < 2 {
+                    // a single touch: a short dab where it started
+                    let p = s.points[0];
+                    s.points.push(InputPoint { x: p.x + 0.3, y: p.y, pressure: p.pressure });
+                }
+            }
+        }
+        for p in s.points.iter_mut() {
+            // the brush as wide as the form: pressure is its width
+            let fit = (self.room_at(p.x, p.y) * 2.4 / r).clamp(0.5, 1.0);
+            p.pressure = (p.pressure * fit).clamp(0.05, 1.0);
+        }
+    }
+
+    /// The underdrawing: the outlines of the big shapes (the picture posterized coarsely) and
+    /// of the figures, light thin lines in a warm brown or graphite, a little firmer where the
+    /// shape is clear; drawn on the toned ground, under all the paint.
+    fn sketch(&mut self) -> Pass {
+        let detail = self.opts.detail.clamp(0.0, 1.0);
+        let coarse = posterize(&self.reference, (detail * 0.35).min(0.3), 0, false).0;
+        // the line tracer, as for anime contours, on the coarse shapes
+        let saved_style = self.opts.style;
+        let saved_poster = self.poster.replace(coarse);
+        self.opts.style = Style::Anime;
+        let mut pass = self.lines();
+        self.opts.style = saved_style;
+        self.poster = saved_poster;
+        let ink: [u8; 3] = if saved_style == Style::Watercolor { [112, 112, 120] } else { [108, 82, 64] };
+        for s in pass.strokes.iter_mut() {
+            s.rgb = ink;
+            // a searching line: light, now and then pressed where the shape is sure
+            let sure = 0.55 + 0.45 * self.rng.f();
+            for p in s.points.iter_mut() {
+                p.pressure = (p.pressure * sure).clamp(0.05, 1.0);
+            }
+        }
+        pass.step = Step::Sketch;
+        pass.kind = ToolKind::Pencil;
+        pass.size = (pass.size * 0.8).max(1.0);
+        pass.density = 0.55;
+        pass
+    }
+
     /// The area at a point and its turn (0 first … 1 last).
     fn region_at(&self, x: f32, y: f32) -> (u32, f32) {
         let (w, h) = (self.reference.w, self.reference.h);
@@ -1600,7 +1732,8 @@ impl Pass {
         b.params.size_by_pressure = true;
         match (style, self.kind) {
             (Style::Oil, ToolKind::Brush) => {
-                b.params.min_size = 0.7;
+                // pressure is the stroke's width (fitted to the form, `shape_to_form`)
+                b.params.min_size = 0.3;
                 b.params.hardness = 0.75;
                 b.grain.tip_ratio = 0.42;
                 b.grain.tip_follow = true;
@@ -1614,7 +1747,7 @@ impl Pass {
             }
             (Style::Impressionism, ToolKind::Brush) => {
                 // a loaded flat brush: short thick touches, little blending
-                b.params.min_size = 0.8;
+                b.params.min_size = 0.35;
                 b.params.hardness = 0.85;
                 b.grain.tip_ratio = 0.55;
                 b.grain.tip_follow = true;
@@ -1632,7 +1765,7 @@ impl Pass {
                 b.params.min_size = 1.0;
             }
             (Style::Watercolor, ToolKind::Water) => {
-                b.params.min_size = 0.6;
+                b.params.min_size = 0.3;
                 b.params.hardness = 0.5;
                 // glazes over glazes mix as pigment do
                 if let Some(m) = b.params.mix.as_mut() {
@@ -2440,7 +2573,7 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
 /// picture, each connected patch of one colour an area. Each area's turn (0..1): big areas
 /// first, and those far from the centre of interest before those near it (background before
 /// subject, after region-by-region painting order as in recent stroke-ordering work).
-fn regions(reference: &Img, focus: &[f32]) -> (Vec<u32>, Vec<f32>) {
+fn regions(reference: &Img, focus: &[f32]) -> (Vec<u32>, Vec<f32>, Vec<usize>) {
     let (w, h) = (reference.w, reference.h);
     let soft = reference.blur((w.max(h) / 160).max(1));
     let centres = kmeans(&soft.px, 8);
@@ -2496,7 +2629,71 @@ fn regions(reference: &Img, focus: &[f32]) -> (Vec<u32>, Vec<f32>) {
     for (rank, &i) in order.iter().enumerate() {
         turn[i] = rank as f32 / n;
     }
-    (id, turn)
+    (id, turn, sizes)
+}
+
+/// Half the form's width at each pixel: the distance (chamfer, 3-4) to the nearest edge between
+/// two areas that are both bigger than a speck. Small areas (texture, noise) are no edge.
+fn room_map(region: &[u32], sizes: &[usize], soft: &Img, w: usize, h: usize) -> Vec<f32> {
+    let big = (w * h / 2500).max(16);
+    // an edge: two big areas, and a real step in colour between them (k-means also cuts a
+    // smooth gradient into bands, and those borders are no edge of a form)
+    let is_big = |i: usize| sizes[region[i] as usize] >= big;
+    let differ = |i: usize, j: usize| region[i] != region[j] && is_big(j) && dist(soft.px[i], soft.px[j]) > 0.06;
+    const FAR: f32 = 1.0e6;
+    let mut d = vec![FAR; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            if !is_big(i) {
+                continue;
+            }
+            let edge = (x + 1 < w && differ(i, i + 1)) || (y + 1 < h && differ(i, i + w)) || (x > 0 && differ(i, i - 1)) || (y > 0 && differ(i, i - w));
+            if edge {
+                d[i] = 0.0;
+            }
+        }
+    }
+    // two passes of the 3-4 chamfer
+    for y in 0..h {
+        for x in 0..w {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x > 0 {
+                v = v.min(d[i - 1] + 1.0);
+            }
+            if y > 0 {
+                v = v.min(d[i - w] + 1.0);
+                if x > 0 {
+                    v = v.min(d[i - w - 1] + 1.414);
+                }
+                if x + 1 < w {
+                    v = v.min(d[i - w + 1] + 1.414);
+                }
+            }
+            d[i] = v;
+        }
+    }
+    for y in (0..h).rev() {
+        for x in (0..w).rev() {
+            let i = y * w + x;
+            let mut v = d[i];
+            if x + 1 < w {
+                v = v.min(d[i + 1] + 1.0);
+            }
+            if y + 1 < h {
+                v = v.min(d[i + w] + 1.0);
+                if x + 1 < w {
+                    v = v.min(d[i + w + 1] + 1.414);
+                }
+                if x > 0 {
+                    v = v.min(d[i + w - 1] + 1.414);
+                }
+            }
+            d[i] = v;
+        }
+    }
+    d
 }
 
 /// The colour turned `a` radians about the grey axis (its hue rotated, lightness kept).

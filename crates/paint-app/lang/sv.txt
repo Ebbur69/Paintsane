@@ -1666,3 +1666,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, med lager)
    Толщина =    Tjocklek
    Свет, ° =    Ljus, °
 Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Tjock färg i relief: dragen kastar skugga och glänser som olja. En lagereffekt som går att ändra efteråt.
+Набросок = Skiss
+Сначала набросок = Skissa först
+Сначала тонкими линиями крупные формы и контуры фигур, потом краска. Кисть по ширине формы, готовые места не переписываются, а местами просвечивают прежние шаги. = Först de stora formerna och figurernas konturer med tunna linjer, sedan färg. Penseln följer formens bredd, färdiga partier målas inte om, och här och där skymtar tidigare steg fram.
+Набросок: сначала крупные формы и контуры фигур, тонкими светлыми линиями. Краска потом ложится по нему, и местами он просвечивает. = Skiss: först de stora formerna och figurernas konturer, med tunna ljusa linjer. Färgen följer den sedan, och här och där skymtar den fram.

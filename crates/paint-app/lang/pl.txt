@@ -1666,3 +1666,7 @@ SAI 2 (.sai2, со слоями) = SAI 2 (.sai2, z warstwami)
    Толщина =    Grubość
    Свет, ° =    Światło, °
 Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом. = Gęsta farba w reliefie: pociągnięcia rzucają cień i lśnią jak olej. Efekt warstwy, można go potem zmienić.
+Набросок = Szkic
+Сначала набросок = Najpierw szkic
+Сначала тонкими линиями крупные формы и контуры фигур, потом краска. Кисть по ширине формы, готовые места не переписываются, а местами просвечивают прежние шаги. = Najpierw duże formy i kontury postaci cienkimi liniami, potem farba. Pędzel dopasowuje się do szerokości formy, gotowe miejsca nie są poprawiane, a gdzieniegdzie prześwitują wcześniejsze etapy.
+Набросок: сначала крупные формы и контуры фигур, тонкими светлыми линиями. Краска потом ложится по нему, и местами он просвечивает. = Szkic: najpierw duże formy i kontury postaci cienkimi jasnymi liniami. Farba podąża za nim, a miejscami on prześwituje.
