@@ -531,7 +531,6 @@ impl Painter {
         if opts.style.painterly() && opts.style != Style::Pencil {
             simplify(&mut reference, opts.simplify.clamp(0.0, 1.0));
         }
-        let coarse = reference.blur((cw.max(ch) / 40).max(2)).gradient();
         let detail = opts.detail.clamp(0.0, 1.0);
         // freedom paints with bigger brushes
         let scale = opts.brush_scale.clamp(0.2, 4.0) * (1.0 + freedom * 0.8);
@@ -663,6 +662,7 @@ impl Painter {
             *f /= n.max(1) as f32;
         }
         let region_tones = region_tones(&reference, &region, region_size.len());
+        let coarse = flow_field(&reference, &region, region_size.len(), slant);
         Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, region_tones, room, focus, coarse, mixes, rng, slant }
     }
 
@@ -1072,12 +1072,13 @@ impl Painter {
         } else {
             Vec::new()
         };
-        let cols = (w as f32 / grid).ceil() as usize;
-        let rows = (h as f32 / grid).ceil() as usize;
-        for gy in 0..rows {
-            for gx in 0..cols {
-                let x0 = gx as f32 * grid;
-                let y0 = gy as f32 * grid;
+        // the places to look at: spread evenly but without a grid (Poisson-disc sampling), as a
+        // painter's touches fall
+        let spots = self.scatter(w as f32, h as f32, grid * 0.85);
+        for (cx, cy) in spots {
+            {
+                let x0 = (cx - grid * 0.5).max(0.0);
+                let y0 = (cy - grid * 0.5).max(0.0);
                 // the cell's error, and where it is greatest
                 let step = (grid / 4.0).max(1.0);
                 let (mut sum, mut cnt, mut worst, mut at) = (0.0f32, 0.0f32, -1.0f32, (x0, y0));
@@ -1243,7 +1244,6 @@ impl Painter {
                 // flat at this size: along the big form around it, or else the hand's own slant;
                 // each stroke a little different, as a hand never repeats itself
                 let [cx, cy] = self.coarse[gi];
-                let cm = (cx * cx + cy * cy).sqrt();
                 // inside a narrow form (an arm, a strand of hair, a branch): along its length,
                 // as the brush follows the form rather than the picture's slant
                 let room = self.room_at(px, py);
@@ -1253,11 +1253,9 @@ impl Painter {
                 if self.opts.style.painterly() && room < (r * 1.5).min(narrow) && rm > r * 0.25 {
                     let a = (-ry).atan2(rx) + self.rng.s() * 0.2;
                     (a.cos(), a.sin())
-                } else if cm > 0.0015 {
-                    let a = (cx / cm).atan2(-cy / cm) + self.rng.s() * 0.3;
-                    (a.cos(), a.sin())
                 } else {
-                    let a = self.slant + self.rng.s() * (0.45 + self.opts.freedom.clamp(0.0, 1.0) * 1.2);
+                    // the flow along the picture's edges, or the flat area's one direction
+                    let a = cy.atan2(cx) + self.rng.s() * (0.2 + self.opts.freedom.clamp(0.0, 1.0) * 1.0);
                     (a.cos(), a.sin())
                 }
             };
@@ -1660,6 +1658,60 @@ impl Painter {
             let fit = (self.room_at(p.x, p.y) * 2.4 / r).clamp(0.5, 1.0);
             p.pressure = (p.pressure * fit).clamp(0.05, 1.0);
         }
+    }
+
+    /// Points spread evenly over w×h, none nearer than `gap` to another, no grid (Bridson's
+    /// Poisson-disc sampling).
+    fn scatter(&mut self, w: f32, h: f32, gap: f32) -> Vec<(f32, f32)> {
+        let gap = gap.max(0.75);
+        let cell = gap / std::f32::consts::SQRT_2;
+        let (gw, gh) = ((w / cell).ceil() as usize + 1, (h / cell).ceil() as usize + 1);
+        let mut grid = vec![u32::MAX; gw * gh];
+        let mut pts: Vec<(f32, f32)> = Vec::new();
+        let mut active: Vec<usize> = Vec::new();
+        let at = |p: (f32, f32)| ((p.0 / cell) as usize).min(gw - 1) + ((p.1 / cell) as usize).min(gh - 1) * gw;
+        let first = (self.rng.f() * w, self.rng.f() * h);
+        grid[at(first)] = 0;
+        pts.push(first);
+        active.push(0);
+        while !active.is_empty() {
+            let k = ((self.rng.f() * active.len() as f32) as usize).min(active.len() - 1);
+            let base = pts[active[k]];
+            let mut placed = false;
+            for _ in 0..12 {
+                let a = self.rng.f() * std::f32::consts::TAU;
+                let d = gap * (1.0 + self.rng.f());
+                let q = (base.0 + a.cos() * d, base.1 + a.sin() * d);
+                if q.0 < 0.0 || q.1 < 0.0 || q.0 >= w || q.1 >= h {
+                    continue;
+                }
+                let (qx, qy) = ((q.0 / cell) as isize, (q.1 / cell) as isize);
+                let mut ok = true;
+                'near: for yy in (qy - 2).max(0)..=(qy + 2).min(gh as isize - 1) {
+                    for xx in (qx - 2).max(0)..=(qx + 2).min(gw as isize - 1) {
+                        let i = grid[yy as usize * gw + xx as usize];
+                        if i != u32::MAX {
+                            let o = pts[i as usize];
+                            if (o.0 - q.0).powi(2) + (o.1 - q.1).powi(2) < gap * gap {
+                                ok = false;
+                                break 'near;
+                            }
+                        }
+                    }
+                }
+                if ok {
+                    grid[at(q)] = pts.len() as u32;
+                    active.push(pts.len());
+                    pts.push(q);
+                    placed = true;
+                    break;
+                }
+            }
+            if !placed {
+                active.swap_remove(k);
+            }
+        }
+        pts
     }
 
     /// The lines of movement: for each main form (the biggest areas, the subject's first), one
@@ -2769,6 +2821,97 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
 /// picture, each connected patch of one colour an area. Each area's turn (0..1): big areas
 /// first, and those far from the centre of interest before those near it (background before
 /// subject, after region-by-region painting order as in recent stroke-ordering work).
+/// The directions strokes take where the brush finds no edge of its own: the edge tangent flow
+/// (Kang, Lee and Chui, 2007), the tangent to the light's edges carried smoothly from the
+/// strong edges into the flat places, the stronger edge leading; in a flat area (a sky, a
+/// wall) one direction for the whole area, its own if it has one, else the hand's slant, as a
+/// painter lays a sky with strokes all one way rather than in rings around each cloud.
+fn flow_field(reference: &Img, region: &[u32], n: usize, slant: f32) -> Vec<[f32; 2]> {
+    let (w, h) = (reference.w, reference.h);
+    // worked out small (at most 256 across), then read at each pixel
+    let s = (w.max(h) as f32 / 256.0).max(1.0);
+    let (sw, sh) = (((w as f32 / s).ceil() as usize).max(2), ((h as f32 / s).ceil() as usize).max(2));
+    let soft = reference.blur((s * 1.5).round().max(1.0) as usize);
+    let small = Img { w: sw, h: sh, px: (0..sw * sh).map(|i| soft.at((i % sw) as f32 * s, (i / sw) as f32 * s)).collect() };
+    let grad = small.gradient();
+    let mag: Vec<f32> = grad.iter().map(|g| (g[0] * g[0] + g[1] * g[1]).sqrt()).collect();
+    let top = mag.iter().cloned().fold(1e-6f32, f32::max);
+    let gm: Vec<f32> = mag.iter().map(|m| m / top).collect();
+    let mut t: Vec<[f32; 2]> = grad.iter().zip(&mag).map(|(g, &m)| if m > 1e-6 { [-g[1] / m, g[0] / m] } else { [slant.cos(), slant.sin()] }).collect();
+    let rad = 4isize;
+    for _ in 0..3 {
+        let mut next = t.clone();
+        for y in 0..sh as isize {
+            for x in 0..sw as isize {
+                let i = y as usize * sw + x as usize;
+                let (tx, ty) = (t[i][0], t[i][1]);
+                let mut acc = [0.0f32; 2];
+                for dy in -rad..=rad {
+                    for dx in -rad..=rad {
+                        if dx * dx + dy * dy > rad * rad {
+                            continue;
+                        }
+                        let (xx, yy) = (x + dx, y + dy);
+                        if xx < 0 || yy < 0 || xx >= sw as isize || yy >= sh as isize {
+                            continue;
+                        }
+                        let j = yy as usize * sw + xx as usize;
+                        let dot = tx * t[j][0] + ty * t[j][1];
+                        let wm = (1.0 + (gm[j] - gm[i]).tanh()) * 0.5;
+                        let k = dot.signum() * wm * dot.abs();
+                        acc[0] += k * t[j][0];
+                        acc[1] += k * t[j][1];
+                    }
+                }
+                let l = (acc[0] * acc[0] + acc[1] * acc[1]).sqrt();
+                if l > 1e-6 {
+                    next[i] = [acc[0] / l, acc[1] / l];
+                }
+            }
+        }
+        t = next;
+    }
+    // each area's own direction (the edge strength weighted mean of its doubled angles) and
+    // how much edge it has
+    let mut acc = vec![[0.0f32; 4]; n];
+    for y in 0..h {
+        for x in 0..w {
+            let id = region[y * w + x] as usize;
+            let i = ((y as f32 / s) as usize).min(sh - 1) * sw + ((x as f32 / s) as usize).min(sw - 1);
+            let (c, sn) = (t[i][0] * t[i][0] - t[i][1] * t[i][1], 2.0 * t[i][0] * t[i][1]);
+            let a = &mut acc[id];
+            a[0] += gm[i] * c;
+            a[1] += gm[i] * sn;
+            a[2] += gm[i];
+            a[3] += 1.0;
+        }
+    }
+    let area: Vec<Option<[f32; 2]>> = acc
+        .iter()
+        .map(|a| {
+            let mean = a[2] / a[3].max(1.0);
+            if mean > 0.06 {
+                return None;
+            }
+            // flat: its own direction if it has a clear one, else the hand's slant
+            let coherent = (a[0] * a[0] + a[1] * a[1]).sqrt() / a[2].max(1e-6);
+            let ang = if coherent > 0.3 { a[1].atan2(a[0]) / 2.0 } else { slant };
+            Some([ang.cos(), ang.sin()])
+        })
+        .collect();
+    (0..w * h)
+        .map(|p| {
+            let (x, y) = (p % w, p / w);
+            let i = ((y as f32 / s) as usize).min(sh - 1) * sw + ((x as f32 / s) as usize).min(sw - 1);
+            match area[region[p] as usize] {
+                // on a real edge the edge still leads, even in a flat area
+                Some(d) if gm[i] < 0.15 => d,
+                _ => t[i],
+            }
+        })
+        .collect()
+}
+
 /// Each area's shadow, middle and light: the mean colour of its darkest, middle and lightest
 /// third, and the lightness where the middle and the light begin.
 fn region_tones(reference: &Img, region: &[u32], n: usize) -> Vec<([[f32; 3]; 3], [f32; 2])> {
