@@ -6954,11 +6954,14 @@ app.open_canvas_dialog(d == "resolution")
         self.last_point = Some(p);
         let rgb = self.stroke_color(&mut stroke);
         if self.line_from.is_some() {
-            self.live = Some(LiveStroke::new(self.selected.clone(), stroke, rgb));
+            let mut live = LiveStroke::new(self.selected.clone(), stroke, rgb);
+            live.seconds = self.started.elapsed().as_secs_f64();
+            self.live = Some(live);
             self.straight_to(p);
             return;
         }
         let mut live = LiveStroke::new(self.selected.clone(), stroke, rgb);
+        live.seconds = self.started.elapsed().as_secs_f64();
         let q = self.smoother.push(p);
         self.shift_lock = None;
         let anti = self.brushes[tool_index].anti_hook;
@@ -6990,6 +6993,7 @@ app.open_canvas_dialog(d == "resolution")
         self.attach_dynamics(&mut stroke, tool_index);
         let rgb = self.stroke_color(&mut stroke);
         let mut live = LiveStroke::new(self.selected.clone(), stroke, rgb);
+        live.seconds = self.started.elapsed().as_secs_f64();
         live.stroke.add_point(a);
         if (p.x - a.x).hypot(p.y - a.y) > 0.01 {
             live.stroke.add_point(p);
@@ -10383,6 +10387,12 @@ app.open_canvas_dialog(d == "resolution")
     /// Колонка цвета и инструментов: `color` и `tools` — какие её части рисовать (в отделённом
     /// окне и во вкладке — одна).
     fn left_panel(&mut self, ui: &mut egui::Ui, color: bool, tools: bool) {
+        // "dry the layer" from the real brushes' settings: its wet paint dries at once
+        if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paintsane_dry_layer"))).unwrap_or(false) {
+            if let Some(l) = self.doc.layer_mut(&self.selected) {
+                l.wet.tiles.clear();
+            }
+        }
         if color {
         // Переключатели панели цвета, как у образца: круг, ползунки RGB, ползунки HSV — каждый
         // показывается или прячется отдельно.
@@ -11107,6 +11117,33 @@ app.open_canvas_dialog(d == "resolution")
                     brush.thickness = (v.round() / 100.0).clamp(0.0, 1.0);
                 }
             });
+        }
+        if let Some(r) = brush.real.as_mut() {
+            // a real brush's paint (paint_core::brush::RealParams)
+            let mut slider = |ui: &mut egui::Ui, label: &str, tip: &str, v: &mut f32, scale: f32, max: f32| {
+                sai_ui::row(ui, label, lw, true, |ui| {
+                    let mut t = *v * scale;
+                    let text = format!("{:.0}", t);
+                    if sai_ui::bar(ui, &mut t, 0.0, max, text, w, true).on_hover_text(tip).changed() {
+                        *v = (t.round() / scale).clamp(0.0, max / scale);
+                    }
+                });
+            };
+            if r.load > 0.0 {
+                slider(ui, tr("Запас краски"), tr("Сколько краски в кисти: насколько хватает мазка, в размерах кисти."), &mut r.load, 1.0, 40.0);
+                slider(ui, tr("Высыхание, с"), tr("Сколько секунд краска остаётся сырой: сырую следующий мазок подхватывает и смешивает, сухую только перекрывает."), &mut r.open, 1.0, 3600.0);
+            }
+            slider(ui, tr("Разбавитель"), tr("Жидкая краска прозрачнее и ложится площе."), &mut r.thin, 100.0, 100.0);
+            if r.push > 0.0 {
+                slider(ui, tr("Сдвиг краски"), tr("Сколько краски мастихин сдвигает к краям мазка и в конец, а не разглаживает."), &mut r.push, 100.0, 100.0);
+            }
+            if r.edge > 0.0 || r.granulation > 0.0 {
+                slider(ui, tr("Тёмный край"), tr("Пигмент уходит к краю мазка, который сохнет последним."), &mut r.edge, 100.0, 100.0);
+                slider(ui, tr("Грануляция"), tr("Пигмент оседает во впадинах бумаги."), &mut r.granulation, 100.0, 100.0);
+            }
+            if ui.button(tr("Высушить слой")).on_hover_text(tr("Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь.")).clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_dry_layer"), true));
+            }
         }
         if let Some(mix) = brush.mix.as_mut() {
             // Смешивание с холстом (как у Кисти, Акварели и Маркера в SAI).

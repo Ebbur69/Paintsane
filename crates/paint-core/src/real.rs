@@ -13,7 +13,7 @@ use crate::stroke::Stamp;
 /// The real brushes' own names (for the pickers).
 pub const BRISTLES: [&str; 6] = ["~round", "~flat", "~filbert", "~rake", "~fan", "~dry"];
 pub const TEXTURES: [&str; 3] = ["~canvas", "~linen", "~paper"];
-pub const STAMPS: [&str; 1] = ["~knife"];
+pub const STAMPS: [&str; 2] = ["~knife", "~blade"];
 
 /// A small repeatable random number generator (each brush the same every time).
 struct Rng(u64);
@@ -140,6 +140,20 @@ pub fn texture(name: &str) -> Option<PaperTexture> {
 /// A brush tip picture.
 pub fn stamp(name: &str) -> Option<Stamp> {
     match name {
+        // a clean blade: straight edges, soft ends
+        "~blade" => {
+            let (w, h) = (128usize, 128usize);
+            let alpha = (0..w * h)
+                .map(|i| {
+                    let u = (i % w) as f32 / (w - 1) as f32 * 2.0 - 1.0;
+                    let v = (i / w) as f32 / (h - 1) as f32 * 2.0 - 1.0;
+                    let ends = ((0.98 - u.abs()) / 0.08).clamp(0.0, 1.0);
+                    let edge = ((0.18 - v.abs()) / 0.04).clamp(0.0, 1.0);
+                    (ends * edge * 255.0) as u8
+                })
+                .collect();
+            Some(Stamp { width: w, height: h, alpha, color: None })
+        }
         // a painting knife: a flat blade, its edge a little ragged where the paint breaks
         "~knife" => {
             let (w, h) = (128usize, 128usize);

@@ -46,7 +46,7 @@ pub struct BrushParams {
 }
 
 /// How a real brush holds its paint.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct RealParams {
     /// How far the paint lasts, in brush sizes (0: it never runs out).
     pub load: f32,
@@ -56,15 +56,27 @@ pub struct RealParams {
     /// How ragged the stroke's end gets as the paint runs out (0..1): the hairs drop out one by
     /// one into dry-brush streaks.
     pub dry: f32,
-    /// How long the paint stays wet, in strokes (0: the default, 40). Wet paint is picked up
-    /// and mixed by the next stroke; dry paint is only painted over.
+    /// How long the paint stays wet, in seconds (0: the default, 120). Wet paint is picked up
+    /// and mixed by the next stroke; dry paint is only painted over. Each stroke counts as at
+    /// least two seconds.
     pub open: f32,
+    /// Thinners (0..1): thinner paint is more transparent and lies flatter.
+    pub thin: f32,
+    /// How much paint the tool pushes ahead and aside instead of levelling it (0..1): a painting
+    /// knife's ridges at its sides and the end of the stroke.
+    pub push: f32,
+    /// A stick's tip wears flat along the stroke (0..1): pastel and crayon get broader.
+    pub wear: f32,
+    /// Watercolour's dark edge (0..1): pigment carried to where the wet stroke dried last.
+    pub edge: f32,
+    /// Granulation (0..1): pigment settling into the paper's valleys.
+    pub granulation: f32,
 }
 
 impl RealParams {
-    /// Strokes the paint stays wet.
-    pub fn open_strokes(&self) -> f32 {
-        if self.open > 0.0 { self.open } else { 40.0 }
+    /// Seconds the paint stays wet.
+    pub fn open_seconds(&self) -> f32 {
+        if self.open > 0.0 { self.open.min(3600.0) } else { 120.0 }
     }
 }
 

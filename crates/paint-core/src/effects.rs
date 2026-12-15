@@ -193,9 +193,16 @@ pub fn apply(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), fx
 pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::InputPoint], params: &crate::brush::BrushParams) -> Vec<(Key, Option<crate::tile::Tile<u16>>)> {
     use std::collections::HashMap;
     let erase = params.erase;
-    let thick = if erase { 1.0 } else { params.thickness.clamp(0.0, 1.0) };
+    // thinned paint lies flatter
+    let thin = params.real.map_or(0.0, |r| r.thin.clamp(0.0, 1.0));
+    let thick = if erase { 1.0 } else { params.thickness.clamp(0.0, 1.0) * (1.0 - 0.8 * thin) };
     if trail.is_empty() || thick <= 0.0 {
         return Vec::new();
+    }
+    let push = if erase { 0.0 } else { params.real.map_or(0.0, |r| r.push.clamp(0.0, 1.0)) };
+    let mut backup: HashMap<Key, Option<crate::tile::Tile<u16>>> = HashMap::new();
+    if push > 0.0 {
+        push_paint(height, trail, params, thick, push, &mut backup);
     }
     // the stroke's own shape first: at each pixel its distance from the stroke's middle line
     // (the nearest dab, in radii), the pressure there and the offset across the stroke (for
@@ -244,7 +251,6 @@ pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::Inp
         }
         went += len;
     }
-    let mut backup: HashMap<Key, Option<crate::tile::Tile<u16>>> = HashMap::new();
     for ((x, y), (d, p, off, r)) in own {
         if x < 0 || y < 0 {
             continue;
@@ -269,6 +275,152 @@ pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::Inp
         height.set(x, y, (new * 32768.0).round() as u16);
     }
     backup.into_iter().collect()
+}
+
+/// Watercolour as it dries (Curtis et al. 1997, the look; Lei & Chang 2004, done per pixel):
+/// the pigment is carried to the stroke's edge, which dries last, and darkens there (`edge`);
+/// pigment settles into the paper's valleys (`granulation`, from the real brushes' `~paper`).
+/// Only the pixels the stroke changed (`originals` holds them before) are touched.
+pub fn water_marks(pixels: &mut crate::tile::ColorMap, originals: &std::collections::HashMap<Key, Option<crate::tile::Tile<crate::pixel::Px>>>, edge: f32, granulation: f32) {
+    use crate::pixel::ONE;
+    let paper = crate::paper::texture_of("papertex", "~paper");
+    let one = ONE as f32;
+    let mut out = Vec::new();
+    for (key, old) in originals {
+        let Some(now) = pixels.tiles.get(key) else { continue };
+        for i in 0..crate::tile::TILE_LEN {
+            let before = old.as_ref().map_or([0; 4], |t| t.0[i]);
+            let px = now.0[i];
+            if px == before || px[3] == 0 {
+                continue;
+            }
+            let (x, y) = (key.0 * TILE + (i as i32 % TILE), key.1 * TILE + (i as i32 / TILE));
+            let a = px[3] as f32 / one;
+            // the edge: how much the cover falls off within two pixels
+            let mut low = a;
+            for (dx, dy) in [(2, 0), (-2, 0), (0, 2), (0, -2), (1, 1), (-1, -1), (1, -1), (-1, 1)] {
+                low = low.min(pixels.get(x + dx, y + dy)[3] as f32 / one);
+            }
+            let e = ((a - low) * 2.0).clamp(0.0, 1.0) * edge;
+            // the paper: 0 in a valley, 1 on a peak
+            let g = paper.as_ref().map_or(0.5, |t| t.gray[(y.rem_euclid(t.height as i32) as usize) * t.width + x.rem_euclid(t.width as i32) as usize] as f32 / 255.0);
+            let settle = granulation * (0.5 - g) * 1.2;
+            // more pigment: more cover and a deeper colour (the same hue)
+            let more = (e * 0.8 + settle).clamp(-0.6, 1.0);
+            let na = (a * (1.0 + more * 0.6)).clamp(0.0, 1.0);
+            let deepen = 1.0 + more.max(0.0) * 1.5;
+            let mut q = [0u16; 4];
+            for c in 0..3 {
+                let v = (px[c] as f32 / one / a).clamp(0.0, 1.0);
+                q[c] = (v.powf(deepen) * na * one).round() as u16;
+            }
+            q[3] = (na * one).round() as u16;
+            out.push((x, y, q));
+        }
+    }
+    for (x, y, q) in out {
+        pixels.set(x, y, q);
+    }
+}
+
+/// A painting knife moves the paint (Okaichi et al. 2008, the idea): the paint above the new
+/// layer under the blade is carried along, a little of it spilling over the blade's ends into
+/// ridges at the stroke's sides, the rest heaped up where the blade lifts off. Height is paint:
+/// what is taken here is put down there, none lost.
+fn push_paint(
+    height: &mut crate::tile::MaskMap,
+    trail: &[crate::stroke::InputPoint],
+    params: &crate::brush::BrushParams,
+    thick: f32,
+    push: f32,
+    backup: &mut std::collections::HashMap<Key, Option<crate::tile::Tile<u16>>>,
+) {
+    const BINS: usize = 16;
+    let mut carried = [0.0f32; BINS];
+    let mut seen = std::collections::HashSet::new();
+    let mut add = |height: &mut crate::tile::MaskMap, x: i32, y: i32, v: f32| {
+        if x < 0 || y < 0 {
+            return;
+        }
+        let key = (x.div_euclid(TILE), y.div_euclid(TILE));
+        backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
+        let h = height.get(x, y) as f32 / 32768.0;
+        height.set(x, y, ((h + v).clamp(0.0, 1.0) * 32768.0).round() as u16);
+    };
+    let mut last = (trail[0].x, trail[0].y, 1.0f32, 0.0f32, 1.0f32);
+    for w in trail.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let len = dx.hypot(dy);
+        if len < 1e-3 {
+            continue;
+        }
+        let (fx, fy) = (dx / len, dy / len);
+        let r = (params.diameter_at(a.pressure.max(b.pressure)) * 0.5).max(1.0);
+        let n = (len / (r * 0.25).max(0.5)).ceil().max(1.0) as usize;
+        for k in 1..=n {
+            let t = k as f32 / n as f32;
+            let (cx, cy) = (a.x + dx * t, a.y + dy * t);
+            let p = a.pressure + (b.pressure - a.pressure) * t;
+            let body = p * thick * 0.6;
+            // under the blade: across it (-r..r) and a sliver along it
+            let reach = r.ceil() as i32 + 1;
+            for py in (cy as i32 - reach)..=(cy as i32 + reach) {
+                for px in (cx as i32 - reach)..=(cx as i32 + reach) {
+                    let (ox, oy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+                    let along = ox * fx + oy * fy;
+                    let across = -ox * fy + oy * fx;
+                    if along.abs() > 0.3 * r || across.abs() >= r || !seen.insert((px, py)) || px < 0 || py < 0 {
+                        continue;
+                    }
+                    let h = height.get(px, py) as f32 / 32768.0;
+                    let take = (h - body).max(0.0) * push;
+                    if take > 0.0 {
+                        let bin = (((across / r + 1.0) * 0.5 * BINS as f32) as usize).min(BINS - 1);
+                        carried[bin] += take;
+                        add(height, px, py, -take);
+                    }
+                }
+            }
+            // the blade's ends spill a little to the sides
+            for (bin, side) in [(0usize, -1.0f32), (BINS - 1, 1.0)] {
+                for j in [bin, if side < 0.0 { 1 } else { BINS - 2 }] {
+                    let out = carried[j] * 0.08;
+                    if out <= 0.0 {
+                        continue;
+                    }
+                    carried[j] -= out;
+                    let spots = (r * 0.5).max(1.0) as i32;
+                    for s in 0..spots {
+                        let off = side * r * (1.02 + 0.25 * s as f32 / spots as f32);
+                        add(height, (cx - fy * off) as i32, (cy + fx * off) as i32, out / spots as f32);
+                    }
+                }
+            }
+            last = (cx, cy, fx, fy, r);
+        }
+    }
+    // where the blade lifts off: the carried paint heaps up past the stroke's end
+    let (cx, cy, fx, fy, r) = last;
+    for (bin, c) in carried.iter().enumerate() {
+        if *c <= 0.0 {
+            continue;
+        }
+        let across = ((bin as f32 + 0.5) / BINS as f32 * 2.0 - 1.0) * r;
+        let width = (2.0 * r / BINS as f32).max(1.0);
+        let depth = (r * 0.7).max(3.0);
+        let cells = (width.ceil() * depth.ceil()).max(1.0);
+        for i in 0..width.ceil() as i32 {
+            for j in 0..depth.ceil() as i32 {
+                let a = r * 1.02 + j as f32;
+                let s = across + i as f32 - width * 0.5;
+                // a heap: rounded, highest near the blade
+                let t = j as f32 / depth;
+                let bump = (std::f32::consts::PI * t).sin().powf(0.7) * (1.0 - 0.4 * t);
+                add(height, (cx + fx * a - fy * s) as i32, (cy + fy * a + fx * s) as i32, (c / cells * 1.4 * bump).min(0.12));
+            }
+        }
+    }
 }
 
 /// Impasto on one tile: a height from the paint (its cover, and a little of its lightness, so

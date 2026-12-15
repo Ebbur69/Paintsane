@@ -100,12 +100,15 @@ pub struct LiveStroke {
     pub path: Vec<usize>,
     pub stroke: Stroke,
     pub rgb: [u8; 3],
+    /// The app's clock (seconds) when the stroke was made: real brushes' paint dries with it
+    /// (0: no clock, each stroke counts as two seconds).
+    pub seconds: f64,
     originals: HashMap<Key, Option<Tile<Px>>>,
 }
 
 impl LiveStroke {
     pub fn new(path: Vec<usize>, stroke: Stroke, rgb: [u8; 3]) -> Self {
-        Self { path, stroke, rgb, originals: HashMap::new() }
+        Self { path, stroke, rgb, seconds: 0.0, originals: HashMap::new() }
     }
 }
 
@@ -293,7 +296,7 @@ impl Document {
                 return Vec::new();
             };
             let preserve = layer.preserve_opacity;
-            let clock = layer.wet_clock;
+            let clock = wet_now(layer, live.seconds);
             let keys = live.stroke.paint_real(&mut layer.pixels, &layer.wet, &layer.height, clock, live.rgb, preserve, &sel, &mut live.originals);
             self.selection = sel;
             live.stroke.take_touched();
@@ -397,11 +400,19 @@ impl Document {
                 }
             }
         }
+        // watercolour: dark edges and granulation, where the stroke laid paint
+        if let Some(r) = live.stroke.params.real.filter(|r| r.edge > 0.0 || r.granulation > 0.0) {
+            if !live.originals.is_empty() {
+                if let Some(layer) = self.layer_mut(&live.path) {
+                    crate::effects::water_marks(&mut layer.pixels, &live.originals, r.edge, r.granulation);
+                }
+            }
+        }
         // real brushes: the paint just laid is wet; the clock moves on
         let mut wet = Vec::new();
         if live.stroke.is_real() && !live.originals.is_empty() {
             if let Some(layer) = self.layer_mut(&live.path) {
-                wet = stamp_wet(layer, &live.originals);
+                wet = stamp_wet(layer, &live.originals, live.seconds);
             }
         }
         let mut ops = Vec::new();
@@ -2415,12 +2426,14 @@ pub(crate) fn blend_paint(px: Px, rgb: [u8; 3], m: u32, preserve: bool) -> Px {
 /// Real brushes: the pixels a stroke changed (`originals` holds them before) get the layer's next
 /// stroke clock as their wet stamp. Returns the stamp tiles before (for undo). Every 64 strokes
 /// the tiles whose paint is all dry are dropped: wetness costs memory only where paint is wet.
-fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>) -> Vec<(Key, Option<Tile<u16>>)> {
-    let mut clock = layer.wet_clock.wrapping_add(1);
+fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>, seconds: f64) -> Vec<(Key, Option<Tile<u16>>)> {
+    let old = layer.wet_clock;
+    let mut clock = wet_now(layer, seconds);
     if clock == 0 {
         clock = 1;
     }
     layer.wet_clock = clock;
+    layer.wet_seconds = seconds;
     let mut before = Vec::new();
     for (key, old) in originals {
         let now = layer.pixels.tiles.get(key);
@@ -2436,9 +2449,16 @@ fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>) -> V
             before.push((*key, layer.wet.tiles.insert(*key, t)));
         }
     }
-    if clock % 64 == 0 {
-        // 1000 strokes is longer than any paint stays open; long before the clock wraps around
-        layer.wet.tiles.retain(|_, t| t.0.iter().any(|&s| s != 0 && clock.wrapping_sub(s) < 1000));
+    if clock / 64 != old / 64 {
+        // over an hour is longer than any paint stays open; long before the clock wraps around
+        layer.wet.tiles.retain(|_, t| t.0.iter().any(|&s| s != 0 && clock.wrapping_sub(s) < 4000));
     }
     before
+}
+
+/// The layer's wet clock now (seconds, wrapping): it moves on with the app's clock `seconds`,
+/// and at least two seconds a stroke.
+fn wet_now(layer: &Layer, seconds: f64) -> u16 {
+    let passed = if seconds > 0.0 && layer.wet_seconds > 0.0 { (seconds - layer.wet_seconds).clamp(0.0, 3600.0) } else { 0.0 };
+    layer.wet_clock.wrapping_add((passed.round() as u16).max(2))
 }

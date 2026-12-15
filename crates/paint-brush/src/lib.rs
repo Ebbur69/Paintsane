@@ -148,7 +148,7 @@ pub enum ToolKind {
 pub fn real_brushes() -> Vec<(&'static str, Brush)> {
     use paint_core::brush::RealParams;
     // oil stays open for many strokes, gouache dries almost at once
-    let real = |load: f32, tint: f32, dry: f32| Some(RealParams { load, tint, dry, open: 60.0 });
+    let real = |load: f32, tint: f32, dry: f32| Some(RealParams { load, tint, dry, open: 900.0, ..Default::default() });
     let hairy = |name: &str, size: f32, hair: f32, blending: f32, thickness: f32, r: Option<RealParams>, tex: &str, tex_strength: f32| {
         let mut b = ToolKind::Brush.new_brush();
         b.params.size = size;
@@ -182,23 +182,38 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
         // a blender smooths the paint flat as it blends (as a knife or a dry brush flattens
         // impasto): a very thin "thickness" levels the relief under it
         ("Растушёвщик", hairy("~round", 50.0, 0.7, 0.9, 0.02, None, "", 0.0)),
-        ("Гуашь", hairy("~flat", 40.0, 0.6, 0.08, 0.15, real(16.0, 0.2, 0.3).map(|r| RealParams { open: 6.0, ..r }), "~paper", 0.35)),
+        ("Гуашь", hairy("~flat", 40.0, 0.6, 0.08, 0.15, real(16.0, 0.2, 0.3).map(|r| RealParams { open: 20.0, edge: 0.15, ..r }), "~paper", 0.35)),
     ];
-    // the painting knife: a flat blade laying thick paint, mixing it on the canvas
-    {
+    // painting knives: a flat blade that lays thick paint, pushes it into ridges at its sides
+    // and heaps it where it lifts off; they differ in paint, push and how much canvas shows
+    // (name, blade, thickness, push, blending, paint load, dry, thinners, canvas, grain)
+    for (name, tip, thick, push, blend, load, dry, thin, tex, grain) in [
+        ("Мастихин", "~knife", 0.9, 0.8, 0.3, 9.0, 0.2, 0.0, "", 0.0),
+        ("Мастихин: гладкий", "~blade", 0.4, 0.6, 0.6, 6.0, 0.1, 0.0, "~canvas", 0.3),
+        ("Мастихин: масляный", "~blade", 1.0, 0.95, 0.35, 12.0, 0.1, 0.0, "", 0.0),
+        ("Мастихин: сухой", "~knife", 0.5, 0.5, 0.2, 2.5, 0.8, 0.0, "~canvas", 0.65),
+        ("Мастихин: зернистый", "~knife", 0.7, 0.6, 0.3, 8.0, 0.3, 0.0, "~canvas", 0.85),
+        ("Мастихин: пятно", "~blade", 0.2, 0.3, 0.4, 4.0, 0.4, 0.6, "~paper", 1.0),
+        ("Скребок", "~blade", 0.04, 1.0, 0.95, 1.5, 0.0, 0.5, "", 0.0),
+    ] {
         let mut b = ToolKind::Brush.new_brush();
         b.params.size = 48.0;
         b.params.min_size = 0.6;
         b.params.density_by_pressure = false;
-        b.params.thickness = 0.9;
-        b.params.real = real(9.0, 0.0, 0.2);
-        b.params.mix = Some(MixParams::new(0.3, 0.0, 0.85));
+        b.params.thickness = thick;
+        b.params.real = Some(RealParams { load, tint: 0.0, dry, open: 900.0, thin, push, ..Default::default() });
+        b.params.mix = Some(MixParams::new(blend, 0.0, 0.85));
         b.params.spacing = 0.05;
-        b.grain.tip = Some("~knife".to_string());
+        b.grain.tip = Some(tip.to_string());
         b.grain.tip_follow = true;
         b.grain.tip_angle = 90.0;
         b.grain.tip_ratio = 1.0;
-        out.push(("Мастихин", b));
+        if !tex.is_empty() {
+            b.grain.tex = TexChoice::File(tex.to_string());
+            b.grain.tex_strength = grain;
+            b.grain.tex_scale = 100;
+        }
+        out.push((name, b));
     }
     // watercolour, round: wet, the paper's grain showing
     {
@@ -206,17 +221,32 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
         b.params.size = 50.0;
         b.grain.tex = TexChoice::File("~paper".to_string());
         b.grain.tex_strength = 0.5;
-        b.params.real = real(0.0, 0.25, 0.0);
+        b.params.real = Some(RealParams { tint: 0.25, edge: 0.6, granulation: 0.3, ..Default::default() });
         out.push(("Акварель: круглая", b));
     }
-    // dry media: the paper's grain catches the pastel and the charcoal
-    for (name, size, strength) in [("Пастель", 30.0, 0.75), ("Уголь", 14.0, 0.7)] {
+    // watercolour with a granulating pigment (ultramarine, burnt sienna): it settles in the
+    // paper's valleys
+    {
+        let mut b = ToolKind::Water.new_brush();
+        b.params.size = 60.0;
+        b.grain.tex = TexChoice::File("~paper".to_string());
+        b.grain.tex_strength = 0.4;
+        b.params.real = Some(RealParams { tint: 0.2, edge: 0.4, granulation: 1.0, ..Default::default() });
+        out.push(("Акварель: зернистая", b));
+    }
+    // dry media: the paper's grain catches the pigment; it never dries, so a stroke over it
+    // smudges and mixes it (pigment both ways between stick and paper, Van Laerhoven); the
+    // stick wears flat along the stroke. Wax crayon hardly smudges.
+    // (name, size, grain, smudge, wear)
+    for (name, size, strength, smudge, wear) in [("Пастель", 30.0, 0.75, 0.6, 0.4), ("Уголь", 14.0, 0.7, 0.7, 0.2), ("Восковой мелок", 22.0, 0.85, 0.05, 0.7)] {
         let mut b = ToolKind::Pencil.new_brush();
         b.params.size = size;
         b.params.hardness = 0.6;
         b.params.min_size = 0.5;
         b.params.density_by_pressure = true;
         b.params.min_density = 0.1;
+        b.params.mix = Some(MixParams::new(smudge, 0.0, 0.85));
+        b.params.real = Some(RealParams { load: 60.0, open: 3600.0, wear, ..Default::default() });
         b.grain.tex = TexChoice::File("~paper".to_string());
         b.grain.tex_strength = strength;
         out.push((name, b));
@@ -491,8 +521,13 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
     s.read_f32(&k("min_density"), &mut p.min_density);
     s.read_f32(&k("thickness"), &mut p.thickness);
     if let Some(load) = s.f32(&k("real_load")) {
-        let mut r = paint_core::brush::RealParams { load, tint: 0.0, dry: 0.0, open: 0.0 };
+        let mut r = paint_core::brush::RealParams { load, ..Default::default() };
         s.read_f32(&k("real_open"), &mut r.open);
+        s.read_f32(&k("real_thin"), &mut r.thin);
+        s.read_f32(&k("real_push"), &mut r.push);
+        s.read_f32(&k("real_wear"), &mut r.wear);
+        s.read_f32(&k("real_edge"), &mut r.edge);
+        s.read_f32(&k("real_granulation"), &mut r.granulation);
         s.read_f32(&k("real_tint"), &mut r.tint);
         s.read_f32(&k("real_dry"), &mut r.dry);
         p.real = Some(r);
@@ -592,6 +627,11 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
         s.set(&k("real_tint"), r.tint);
         s.set(&k("real_dry"), r.dry);
         s.set(&k("real_open"), r.open);
+        s.set(&k("real_thin"), r.thin);
+        s.set(&k("real_push"), r.push);
+        s.set(&k("real_wear"), r.wear);
+        s.set(&k("real_edge"), r.edge);
+        s.set(&k("real_granulation"), r.granulation);
     }
     s.set(&k("hardness"), p.hardness);
     s.set(&k("spacing"), p.spacing);

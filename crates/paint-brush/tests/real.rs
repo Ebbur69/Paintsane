@@ -61,7 +61,7 @@ fn real_paint_wet_and_dry() {
         assert!(!doc.layers[0].wet.tiles.is_empty(), "the stroke left no wet paint");
         if dry {
             // long enough for oil to dry
-            doc.layers[0].wet_clock += 200;
+            doc.layers[0].wet_clock += 2000;
         }
         go(&mut doc, [240, 210, 20], false);
         let px = doc.layers[0].pixels.get(150, 150);
@@ -80,7 +80,7 @@ fn real_paint_wet_and_dry() {
     assert!(doc.layers[0].wet.tiles.len() < tiles || doc.layers[0].wet.tiles.is_empty());
     // dry paint costs no memory: after a while the wet tiles are dropped
     let (mut doc, _) = cross(true);
-    doc.layers[0].wet_clock = doc.layers[0].wet_clock.wrapping_add(2000) / 64 * 64 + 63;
+    doc.layers[0].wet_clock = doc.layers[0].wet_clock.wrapping_add(5000) / 64 * 64 + 63;
     let flat2 = flat.clone();
     let mut st = flat2.stroke(None);
     st.add_point(InputPoint { x: 10.0, y: 10.0, pressure: 1.0 });

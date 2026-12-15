@@ -81,6 +81,8 @@ pub struct Layer {
     pub wet: crate::tile::MaskMap,
     /// Real brushes' strokes on this layer so far (never 0 once one was made).
     pub wet_clock: u16,
+    /// The app's clock (seconds) at the last real stroke on this layer.
+    pub wet_seconds: f64,
     /// Стили слоя: обводка, тень, свечение, наложение цвета (`style.rs`).
     pub styles: Option<Box<crate::style::Styles>>,
     /// Слой коррекции: вместо пикселей — коррекция цвета всего, что ниже (`adjust.rs`).
@@ -150,6 +152,7 @@ impl Layer {
             height: crate::tile::MaskMap::new(),
             wet: crate::tile::MaskMap::new(),
             wet_clock: 0,
+            wet_seconds: 0.0,
             vector: None,
             scene3d: None,
             clipping: false,
