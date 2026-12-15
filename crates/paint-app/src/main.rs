@@ -3209,15 +3209,15 @@ app.open_canvas_dialog(d == "resolution")
                         act = Some((g, 1));
                         ui.close_menu();
                     }
-                    if ui.button("Add Clone tool").on_hover_text("Copy one part of the picture onto another (Procreate Clone, Photoshop stamp)").clicked() {
+                    if ui.button(tr("Добавить штамп")).on_hover_text(tr("Копирует одну часть картинки на другую (Клон в Procreate, штамп в Photoshop).")).clicked() {
                         act = Some((g, 21));
                         ui.close_menu();
                     }
-                    if ui.button("Add Ribbon brushes").on_hover_text("Flat calligraphy nibs: the band twists as the stroke turns").clicked() {
+                    if ui.button(tr("Добавить ленточные кисти")).on_hover_text(tr("Плоское каллиграфическое перо: лента поворачивается вместе с мазком.")).clicked() {
                         act = Some((g, 22));
                         ui.close_menu();
                     }
-                    if ui.button("Brush from selection").on_hover_text("The selected part of the current layer (or all of it) becomes a brush shape").clicked() {
+                    if ui.button(tr("Кисть из выделения")).on_hover_text(tr("Выделенная часть текущего слоя (или весь слой) становится формой кисти.")).clicked() {
                         act = Some((g, 23));
                         ui.close_menu();
                     }
@@ -3225,7 +3225,7 @@ app.open_canvas_dialog(d == "resolution")
                         act = Some((g, 24));
                         ui.close_menu();
                     }
-                    if ui.button("Retro group: Oekaki / MS Paint").on_hover_text("Spray can, screentones, dither and pixel pens").clicked() {
+                    if ui.button(tr("Ретро-группа: оэкаки / MS Paint")).on_hover_text(tr("Баллончик, скринтоны, дизеринг и пиксельные перья.")).clicked() {
                         act = Some((g, 20));
                         ui.close_menu();
                     }
@@ -3270,9 +3270,9 @@ app.open_canvas_dialog(d == "resolution")
             }
             Some((g, 22)) => {
                 // a flat nib at a fixed angle: thin when moving along it, wide across it
-                for (name, angle, ratio, size, follow) in [("Ribbon", 45.0, 0.08, 40.0, false), ("Ribbon wide", 30.0, 0.05, 90.0, false), ("Ribbon follow", 90.0, 0.12, 40.0, true)] {
+                for (name, angle, ratio, size, follow) in [("Лента", 45.0, 0.08, 40.0, false), ("Лента широкая", 30.0, 0.05, 90.0, false), ("Лента по мазку", 90.0, 0.12, 40.0, true)] {
                     let mut b = ToolKind::Pencil.new_brush();
-                    b.custom = Some(name.to_string());
+                    b.custom = Some(tr(name).to_string());
                     b.params.size = size;
                     b.params.min_size = 0.7;
                     b.params.spacing = 0.03;
@@ -3285,13 +3285,13 @@ app.open_canvas_dialog(d == "resolution")
                 self.brush = self.brushes.len() - 3;
                 self.tool_group = g;
                 self.tool = Tool::Brush;
-                self.status = "Ribbon brushes added".to_string();
+                self.status = tr("Ленточные кисти добавлены").to_string();
             }
             Some((g, 23)) => self.brush_from_selection(g),
             Some((g, 21)) => {
                 let mut b = ToolKind::Smudge.new_brush();
                 b.clone = true;
-                b.custom = Some("Clone".to_string());
+                b.custom = Some(tr("Штамп").to_string());
                 b.params.size = 40.0;
                 b.params.hardness = 0.5;
                 b.params.density = 1.0;
@@ -3301,7 +3301,7 @@ app.open_canvas_dialog(d == "resolution")
                 self.tool_group = g;
                 self.tool = Tool::Brush;
                 self.clone_pick = true;
-                self.status = "Clone tool added: tap (or Alt+click) the place to copy from, then paint".to_string();
+                self.status = tr("Штамп добавлен: коснитесь (или Alt+щелчок) места, откуда копировать, затем рисуйте").to_string();
             }
             Some((k, 10)) => {
                 // готовая группа SAI 2: «Ver.1» или «Artistic»
@@ -4240,7 +4240,7 @@ app.open_canvas_dialog(d == "resolution")
                 self.brush = self.brushes.len() - 1;
                 self.tool_group = group;
                 self.tool = Tool::Brush;
-                self.status = format!("Brush \"{n}\" made from the selection");
+                self.status = trf("Кисть «{0}» сделана из выделения", &[&n]);
             }
             Err(e) => self.status = e,
         }
@@ -5464,11 +5464,11 @@ app.open_canvas_dialog(d == "resolution")
         let dither = tone("Dither 4x4", 8, &|x, y| BAYER[y % 4][x % 4] < 6);
         self.paper_names = None;
         self.grain_names = None;
-        self.tool_groups.push("Retro".to_string());
+        self.tool_groups.push(tr("Ретро").to_string());
         let group = self.tool_groups.len() - 1;
         let mut tools: Vec<paint_brush::Brush> = Vec::new();
-        let named = |mut b: paint_brush::Brush, name: &str| {
-            b.custom = Some(name.to_string());
+        let named = |mut b: paint_brush::Brush, name: &'static str| {
+            b.custom = Some(tr(name).to_string());
             b.extra = "Retro".to_string();
             b
         };
@@ -5488,7 +5488,7 @@ app.open_canvas_dialog(d == "resolution")
                 sc.count_jitter = 0.5;
                 sc.int_position = true;
             }
-            tools.push(named(b, "Spray can"));
+            tools.push(named(b, "Баллончик"));
         }
         // a softer airbrush-like spray with many small dots
         {
@@ -5505,17 +5505,17 @@ app.open_canvas_dialog(d == "resolution")
                 sc.int_position = true;
             }
             b.params.binary = true;
-            tools.push(named(b, "Spray fine"));
+            tools.push(named(b, "Мелкий распылитель"));
         }
         // Oekaki-style hard pen: aliased, a little pressure
         {
             let mut b = ToolKind::Binary.new_brush();
             b.params.size = 3.0;
             b.params.min_size = 0.4;
-            tools.push(named(b, "Oekaki pen"));
+            tools.push(named(b, "Перо оэкаки"));
         }
         // screentone pens: hard round pen filled with a tone pattern
-        for (tex, name) in [(half, "Tone 50%"), (quarter, "Tone 25%"), (light, "Tone 12%"), (dots, "Tone dots"), (dither, "Dither")] {
+        for (tex, name) in [(half, "Тон 50%"), (quarter, "Тон 25%"), (light, "Тон 12%"), (dots, "Тон точками"), (dither, "Дизеринг")] {
             let Some(tex) = tex else { continue };
             let mut b = ToolKind::Binary.new_brush();
             b.params.size = 24.0;
@@ -5529,7 +5529,7 @@ app.open_canvas_dialog(d == "resolution")
             self.brushes.push(BrushTool { brush, key: None, reserved: None, before_restore: None, group, lib_id: None });
         }
         self.tool_group = group;
-        self.status = "Retro tools added: spray can, Oekaki pen, screentones and dither".to_string();
+        self.status = tr("Добавлены ретро-инструменты: баллончик, перо оэкаки, скринтоны и дизеринг").to_string();
     }
 
     fn import_patterns(&mut self, path: &std::path::Path) {
@@ -9572,7 +9572,7 @@ app.open_canvas_dialog(d == "resolution")
             });
             self.anim_menu(ui);
             touch::top_menu(ui, keys::hint(tr("Выделение(S)")), |ui| {
-                if ui.button("Brush from selection").on_hover_text("The selected part of the current layer (or all of it) becomes a brush shape").clicked() {
+                if ui.button(tr("Кисть из выделения")).on_hover_text(tr("Выделенная часть текущего слоя (или весь слой) становится формой кисти.")).clicked() {
                     self.brush_from_selection(self.tool_group);
                     ui.close_menu();
                 }
