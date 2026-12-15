@@ -32,6 +32,8 @@ enum Op {
     Mask { path: Vec<usize>, mask: Option<crate::layer::LayerMask> },
     /// Return tiles of the layer's paint height (impasto) to how they were.
     Height { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u16>>)> },
+    /// Real brushes: when the paint of these tiles was laid (`Layer::wet`), before.
+    Wet { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u16>>)> },
     /// Заменить весь холст: размер, слои, выделение (для действий над холстом).
     Canvas { width: u32, height: u32, layers: Vec<Layer>, selection: MaskMap },
 }
@@ -86,7 +88,7 @@ impl HistoryEntry {
                 Op::Puppet { puppet, .. } => puppet.as_ref().map_or(0, |p| p.source.tiles.len() * TILE_LEN * 8 + p.pins.len() * 64),
                 Op::Remove { .. } | Op::TilesOnDisk { .. } => 0,
                 Op::Mask { mask, .. } => mask.as_ref().map_or(0, |m| m.hide.tiles.len() * TILE_LEN * 2),
-                Op::Height { tiles, .. } => tiles.iter().filter(|(_, t)| t.is_some()).count() * TILE_LEN * 2,
+                Op::Height { tiles, .. } | Op::Wet { tiles, .. } => tiles.iter().filter(|(_, t)| t.is_some()).count() * TILE_LEN * 2,
             })
             .sum::<usize>()
             + 64
@@ -283,6 +285,20 @@ impl Document {
     }
 
     fn live_paint(&mut self, live: &mut LiveStroke, finish: bool) -> Vec<Key> {
+        if live.stroke.is_real() {
+            // a real brush's paint: picks up the wet paint under it (`Stroke::paint_real`)
+            let sel = std::mem::take(&mut self.selection);
+            let Some(layer) = self.layer_mut(&live.path) else {
+                self.selection = sel;
+                return Vec::new();
+            };
+            let preserve = layer.preserve_opacity;
+            let clock = layer.wet_clock;
+            let keys = live.stroke.paint_real(&mut layer.pixels, &layer.wet, &layer.height, clock, live.rgb, preserve, &sel, &mut live.originals);
+            self.selection = sel;
+            live.stroke.take_touched();
+            return keys;
+        }
         if live.stroke.is_mixing() {
             // Смешивающая кисть рисует прямо в слой: краска зависит от того, что уже на холсте.
             let sel = std::mem::take(&mut self.selection);
@@ -381,7 +397,17 @@ impl Document {
                 }
             }
         }
+        // real brushes: the paint just laid is wet; the clock moves on
+        let mut wet = Vec::new();
+        if live.stroke.is_real() && !live.originals.is_empty() {
+            if let Some(layer) = self.layer_mut(&live.path) {
+                wet = stamp_wet(layer, &live.originals);
+            }
+        }
         let mut ops = Vec::new();
+        if !wet.is_empty() {
+            ops.push(Op::Wet { path: live.path.clone(), tiles: wet });
+        }
         if !live.originals.is_empty() {
             ops.push(Op::Tiles { path: live.path.clone(), tiles: live.originals.into_iter().collect() });
         }
@@ -418,6 +444,8 @@ impl Document {
                         out.push(Change::Tiles { uid: l.uid, keys: tiles.iter().map(|(k, _)| *k).collect() });
                     }
                 }
+                // wetness is not drawn and not saved
+                Op::Wet { .. } => {}
                 Op::Remove { path } if inverse => {
                     if let Some(l) = self.layer(path) {
                         out.push(Change::Layer(l.uid));
@@ -564,6 +592,20 @@ impl Document {
                 keys.sort_unstable();
                 keys.dedup();
                 Some((Op::Height { path, tiles: back }, keys))
+            }
+            Op::Wet { path, tiles } => {
+                let layer = self.layer_mut(&path)?;
+                let back = tiles
+                    .into_iter()
+                    .map(|(key, old)| {
+                        let now = match old {
+                            Some(t) => layer.wet.tiles.insert(key, t),
+                            None => layer.wet.tiles.remove(&key),
+                        };
+                        (key, now)
+                    })
+                    .collect();
+                Some((Op::Wet { path, tiles: back }, Vec::new()))
             }
             Op::Mask { path, mask } => {
                 let layer = self.layer_mut(&path)?;
@@ -1723,7 +1765,7 @@ impl Document {
         let mut layer = None;
         for op in &e.0 {
             let (k, path): (StepKind, Option<&[usize]>) = match op {
-                Op::Tiles { path, .. } | Op::TilesOnDisk { path, .. } | Op::Height { path, .. } => (StepKind::Paint, Some(path)),
+                Op::Tiles { path, .. } | Op::TilesOnDisk { path, .. } | Op::Height { path, .. } | Op::Wet { path, .. } => (StepKind::Paint, Some(path)),
                 Op::Insert { layer: l, .. } => {
                     layer = layer.or(Some(l.name.clone()));
                     (if forward { StepKind::NewLayer } else { StepKind::DeleteLayer }, None)
@@ -2368,4 +2410,35 @@ pub(crate) fn blend_paint(px: Px, rgb: [u8; 3], m: u32, preserve: bool) -> Px {
         out[3] = (m + (px[3] as u32 * inv + ONE / 2) / ONE).min(ONE) as u16;
     }
     out
+}
+
+/// Real brushes: the pixels a stroke changed (`originals` holds them before) get the layer's next
+/// stroke clock as their wet stamp. Returns the stamp tiles before (for undo). Every 64 strokes
+/// the tiles whose paint is all dry are dropped: wetness costs memory only where paint is wet.
+fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>) -> Vec<(Key, Option<Tile<u16>>)> {
+    let mut clock = layer.wet_clock.wrapping_add(1);
+    if clock == 0 {
+        clock = 1;
+    }
+    layer.wet_clock = clock;
+    let mut before = Vec::new();
+    for (key, old) in originals {
+        let now = layer.pixels.tiles.get(key);
+        let px = |t: Option<&Tile<Px>>, i: usize| t.map_or([0; 4], |t| t.0[i]);
+        let mut tile: Option<Tile<u16>> = None;
+        for i in 0..TILE_LEN {
+            if px(now, i) != px(old.as_ref(), i) {
+                let t = tile.get_or_insert_with(|| layer.wet.tiles.get(key).cloned().unwrap_or_else(|| Tile::filled(0)));
+                t.0[i] = clock;
+            }
+        }
+        if let Some(t) = tile {
+            before.push((*key, layer.wet.tiles.insert(*key, t)));
+        }
+    }
+    if clock % 64 == 0 {
+        // 1000 strokes is longer than any paint stays open; long before the clock wraps around
+        layer.wet.tiles.retain(|_, t| t.0.iter().any(|&s| s != 0 && clock.wrapping_sub(s) < 1000));
+    }
+    before
 }

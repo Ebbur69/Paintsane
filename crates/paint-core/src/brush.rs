@@ -56,6 +56,16 @@ pub struct RealParams {
     /// How ragged the stroke's end gets as the paint runs out (0..1): the hairs drop out one by
     /// one into dry-brush streaks.
     pub dry: f32,
+    /// How long the paint stays wet, in strokes (0: the default, 40). Wet paint is picked up
+    /// and mixed by the next stroke; dry paint is only painted over.
+    pub open: f32,
+}
+
+impl RealParams {
+    /// Strokes the paint stays wet.
+    pub fn open_strokes(&self) -> f32 {
+        if self.open > 0.0 { self.open } else { 40.0 }
+    }
 }
 
 impl Default for BrushParams {

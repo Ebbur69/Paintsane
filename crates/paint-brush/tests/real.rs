@@ -32,3 +32,59 @@ fn real_brushes_paint() {
         paint_core::io::save_png(std::path::Path::new(&p), w, h, &doc.flatten()).unwrap();
     }
 }
+
+/// Wet paint mixes as pigment (blue into yellow gives green); dry paint is painted over; the
+/// wetness is kept only while it is wet, and undo takes it back.
+#[test]
+fn real_paint_wet_and_dry() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let flat = paint_brush::real_brushes().into_iter().find(|(n, _)| *n == "Масло: плоская").unwrap().1;
+    let white = [32768u16, 32768, 32768, 32768];
+    let cross = |dry: bool| {
+        let mut doc = Document::new(300, 300);
+        for y in 0..300 {
+            for x in 0..300 {
+                doc.layers[0].pixels.set(x, y, white);
+            }
+        }
+        let mut go = |doc: &mut Document, rgb: [u8; 3], across: bool| {
+            let mut st = flat.stroke(None);
+            st.shape_colors = Some((rgb, [255, 255, 255]));
+            for i in 0..=40 {
+                let t = 20.0 + i as f32 * 6.5;
+                let (x, y) = if across { (t, 150.0) } else { (150.0, t) };
+                st.add_point(InputPoint { x, y, pressure: 0.9 });
+            }
+            doc.live_finish(LiveStroke::new(vec![0], st, rgb));
+        };
+        go(&mut doc, [30, 60, 200], true);
+        assert!(!doc.layers[0].wet.tiles.is_empty(), "the stroke left no wet paint");
+        if dry {
+            // long enough for oil to dry
+            doc.layers[0].wet_clock += 200;
+        }
+        go(&mut doc, [240, 210, 20], false);
+        let px = doc.layers[0].pixels.get(150, 150);
+        (doc, [px[0] as f32 / 32768.0, px[1] as f32 / 32768.0, px[2] as f32 / 32768.0])
+    };
+    let (mut doc, wet) = cross(false);
+    let (_, dry) = cross(true);
+    eprintln!("wet crossing {wet:?}, dry crossing {dry:?}");
+    // into wet blue, the yellow turns green: less red than over dry paint
+    assert!(wet[0] < dry[0] - 0.08, "no mixing: wet {wet:?} dry {dry:?}");
+    assert!(wet[1] > wet[0] && wet[1] > wet[2], "not green: {wet:?}");
+    // undo takes the second stroke's wetness back
+    let tiles = doc.layers[0].wet.tiles.len();
+    doc.undo();
+    doc.undo();
+    assert!(doc.layers[0].wet.tiles.len() < tiles || doc.layers[0].wet.tiles.is_empty());
+    // dry paint costs no memory: after a while the wet tiles are dropped
+    let (mut doc, _) = cross(true);
+    doc.layers[0].wet_clock = doc.layers[0].wet_clock.wrapping_add(2000) / 64 * 64 + 63;
+    let flat2 = flat.clone();
+    let mut st = flat2.stroke(None);
+    st.add_point(InputPoint { x: 10.0, y: 10.0, pressure: 1.0 });
+    st.add_point(InputPoint { x: 12.0, y: 10.0, pressure: 1.0 });
+    doc.live_finish(LiveStroke::new(vec![0], st, [0, 0, 0]));
+    assert!(doc.layers[0].wet.tiles.len() <= 2, "dry tiles kept: {}", doc.layers[0].wet.tiles.len());
+}

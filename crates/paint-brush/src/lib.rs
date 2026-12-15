@@ -147,7 +147,8 @@ pub enum ToolKind {
 /// paint. Each with its name (a translation key).
 pub fn real_brushes() -> Vec<(&'static str, Brush)> {
     use paint_core::brush::RealParams;
-    let real = |load: f32, tint: f32, dry: f32| Some(RealParams { load, tint, dry });
+    // oil stays open for many strokes, gouache dries almost at once
+    let real = |load: f32, tint: f32, dry: f32| Some(RealParams { load, tint, dry, open: 60.0 });
     let hairy = |name: &str, size: f32, hair: f32, blending: f32, thickness: f32, r: Option<RealParams>, tex: &str, tex_strength: f32| {
         let mut b = ToolKind::Brush.new_brush();
         b.params.size = size;
@@ -181,7 +182,7 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
         // a blender smooths the paint flat as it blends (as a knife or a dry brush flattens
         // impasto): a very thin "thickness" levels the relief under it
         ("Растушёвщик", hairy("~round", 50.0, 0.7, 0.9, 0.02, None, "", 0.0)),
-        ("Гуашь", hairy("~flat", 40.0, 0.6, 0.08, 0.15, real(16.0, 0.2, 0.3), "~paper", 0.35)),
+        ("Гуашь", hairy("~flat", 40.0, 0.6, 0.08, 0.15, real(16.0, 0.2, 0.3).map(|r| RealParams { open: 6.0, ..r }), "~paper", 0.35)),
     ];
     // the painting knife: a flat blade laying thick paint, mixing it on the canvas
     {
@@ -490,7 +491,8 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
     s.read_f32(&k("min_density"), &mut p.min_density);
     s.read_f32(&k("thickness"), &mut p.thickness);
     if let Some(load) = s.f32(&k("real_load")) {
-        let mut r = paint_core::brush::RealParams { load, tint: 0.0, dry: 0.0 };
+        let mut r = paint_core::brush::RealParams { load, tint: 0.0, dry: 0.0, open: 0.0 };
+        s.read_f32(&k("real_open"), &mut r.open);
         s.read_f32(&k("real_tint"), &mut r.tint);
         s.read_f32(&k("real_dry"), &mut r.dry);
         p.real = Some(r);
@@ -589,6 +591,7 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
         s.set(&k("real_load"), r.load);
         s.set(&k("real_tint"), r.tint);
         s.set(&k("real_dry"), r.dry);
+        s.set(&k("real_open"), r.open);
     }
     s.set(&k("hardness"), p.hardness);
     s.set(&k("spacing"), p.spacing);

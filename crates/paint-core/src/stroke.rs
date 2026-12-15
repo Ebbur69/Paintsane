@@ -554,6 +554,12 @@ struct Pending {
     color: Option<[f64; 4]>,
     /// Real brushes: this hair's paint, times the brush's (red, green, blue).
     tint: [f32; 3],
+    /// Real brushes: the first dab of a stamp carries where the brush touches (x, y, radius,
+    /// pressure): there the brush picks up wet paint and its reservoir changes.
+    stamp: Option<[f32; 4]>,
+    /// Real brushes: how much the dab skims over the valleys of the canvas and paint (0: it
+    /// reaches everywhere): a light, dry brush only touches the peaks.
+    skim: f32,
 }
 
 
@@ -615,6 +621,13 @@ pub struct Stroke {
     /// own paint.
     load_now: f32,
     hair_tint: [f32; 3],
+    /// Real brushes: the paint in the brush (sRGB 0..1): it starts as the colour and gets dirty
+    /// with the wet paint it picks up.
+    reservoir: Option<[f64; 3]>,
+    next_stamp: Option<[f32; 4]>,
+    last_stamp: Option<(f32, f32)>,
+    last_at: f32,
+    skim_now: f32,
     speed: f32,
     /// Зерно случайностей мазка (кисть-разброс): у каждого мазка своё.
     pub seed: u64,
@@ -639,6 +652,11 @@ impl Stroke {
             hairs: None,
             load_now: 1.0,
             hair_tint: [1.0; 3],
+            reservoir: None,
+            next_stamp: None,
+            last_stamp: None,
+            last_at: 0.0,
+            skim_now: 0.0,
             carry: 0.0,
             dab_count: 0,
             trail: Vec::new(),
@@ -966,7 +984,11 @@ impl Stroke {
         let angle = if b.direction == 1 { hairs.angle.unwrap_or(0.0) } else { 0.0 };
         let (sn, cs) = angle.sin_cos();
         // разлёт волосков: по ширине полосы живой SAI (47 px у размера 50 с Bristle.bmp)
-        let radius = diameter / 2.0 * HAIR_SPREAD;
+        let mut radius = diameter / 2.0 * HAIR_SPREAD;
+        if self.params.real.is_some() {
+            // pressed down, the hairs splay out
+            radius *= 0.8 + 0.4 * p.pressure;
+        }
         let hair_d = hair_diameter(b, diameter, p.pressure);
         let offsets = hairs.offsets.clone();
         let seed = hairs.seed;
@@ -1015,7 +1037,7 @@ impl Stroke {
             self.dab_count += 1;
             let grain = if with_grain { self.dab_grain(q, diameter, shape.outer() + 1.0) } else { None };
             if self.is_mixing() {
-                self.pending.push(Pending { x: q.x, y: q.y, pressure: q.pressure, shape: shape.clone(), grain, color, tint: self.hair_tint });
+                self.pending.push(Pending { x: q.x, y: q.y, pressure: q.pressure, shape: shape.clone(), grain, color, tint: self.hair_tint, stamp: self.next_stamp.take(), skim: self.skim_now });
             } else {
                 self.queued.push(Placed::new(q, shape.clone(), density, grain));
             }
@@ -1047,8 +1069,15 @@ impl Stroke {
         let mut density = (self.params.density_at(p.pressure) * fx.density).min(1.0);
         // a real brush's paint runs out along the stroke
         if let Some(r) = self.params.real.filter(|r| r.load > 0.0) {
-            self.load_now = (-self.at / (r.load * self.params.size.max(1.0))).exp();
+            // the brush spends its paint: faster when pressed (picking wet paint up refills it,
+            // `paint_real`)
+            let step = (self.at - self.last_at).max(0.0);
+            self.last_at = self.at;
+            self.load_now *= (-step * (0.4 + 0.6 * p.pressure) / (r.load * self.params.size.max(1.0))).exp();
             density *= 0.35 + 0.65 * self.load_now;
+            self.next_stamp = Some([p.x, p.y, diameter * 0.5, p.pressure]);
+            // a light touch with little paint left skims the tops of the weave and the paint
+            self.skim_now = (1.0 - p.pressure).powf(1.5) * (1.0 - self.load_now) * 0.9;
         }
         if density <= 0.0 || diameter <= 0.05 {
             return;
@@ -1206,6 +1235,102 @@ impl Stroke {
         }
     }
 
+    /// A real brush with paint in it (`BrushParams::real`): painted by `paint_real`.
+    pub fn is_real(&self) -> bool {
+        self.params.real.is_some_and(|r| r.load > 0.0)
+            && self.is_mixing()
+            && self.clone_from.is_none()
+            && self.params.mix.is_some_and(|m| !m.smudge)
+    }
+
+    /// Lays a real brush's dabs as paint, not as a colour: the brush holds a reservoir of paint
+    /// that it spends (`dab`), and where it touches wet paint (`wet`, as stamps of the layer's
+    /// stroke clock `clock`) it picks some up, so the brush gets dirty and the colours mix as
+    /// pigments do (`pigment::mix`, Kubelka–Munk). Dry paint is not picked up: it is painted
+    /// over, so glazes stay. The relief (`height`) decides where a light dry touch reaches.
+    #[allow(clippy::too_many_arguments)]
+    pub fn paint_real(
+        &mut self,
+        pixels: &mut ColorMap,
+        wet: &MaskMap,
+        height: &MaskMap,
+        clock: u16,
+        rgb: [u8; 3],
+        preserve_opacity: bool,
+        sel: &crate::selection::Selection,
+        originals: &mut HashMap<Key, Option<Tile<Px>>>,
+    ) -> Vec<Key> {
+        let Some(real) = self.params.real else { return Vec::new() };
+        // how much wet paint the brush takes: some always, more for a blending brush
+        let pick = self.params.mix.map_or(0.5, |m| 0.4 + 0.6 * m.blending as f64).clamp(0.0, 1.0);
+        let open = real.open_strokes();
+        let mut res = self.reservoir.unwrap_or(rgb.map(|c| c as f64 / 255.0));
+        let mut batch = std::mem::take(&mut self.pending);
+        let mut lay_rgb = res;
+        for d in batch.iter_mut() {
+            if let Some([cx, cy, r, _pressure]) = d.stamp {
+                // the wet paint under the brush: its colour and how much of it there is
+                let (mut sum, mut amount) = ([0.0f64; 3], 0.0f64);
+                for k in 0..9 {
+                    let (ox, oy) = if k == 0 {
+                        (0.0, 0.0)
+                    } else {
+                        let a = k as f32 * std::f32::consts::TAU / 8.0;
+                        (a.cos() * r * 0.6, a.sin() * r * 0.6)
+                    };
+                    let (x, y) = ((cx + ox).floor() as i32, (cy + oy).floor() as i32);
+                    let (key, i) = (key_of(x, y), index_of(x, y));
+                    let stamp = wet.tiles.get(&key).map_or(0, |t| t.0[i]);
+                    if stamp == 0 {
+                        continue;
+                    }
+                    let age = clock.wrapping_sub(stamp) as f32;
+                    let w = (1.0 - age / open).max(0.0) as f64;
+                    let Some(px) = pixels.tiles.get(&key).map(|t| t.0[i]) else { continue };
+                    let a = px[3] as f64 / ONE as f64;
+                    if a <= 0.01 || w <= 0.0 {
+                        continue;
+                    }
+                    for c in 0..3 {
+                        sum[c] += px[c] as f64 / ONE as f64 / a * a * w;
+                    }
+                    amount += a * w;
+                }
+                let wet_here = amount / 9.0;
+                // how far the brush moved since the last stamp, in its widths: what it picks up
+                // is per distance dragged, not per dab
+                let moved = self.last_stamp.map_or(0.1, |(x, y)| ((cx - x).hypot(cy - y) / (2.0 * r).max(1.0)).min(1.0)) as f64;
+                self.last_stamp = Some((cx, cy));
+                if amount > 0.0 {
+                    let under = sum.map(|v| (v / amount).clamp(0.0, 1.0));
+                    // what the brush lays is its paint mixed with the wet paint it drags
+                    lay_rgb = crate::pigment::mix(res, under, wet_here * pick * 0.6);
+                    // and what it picks up stays in the brush
+                    let k = wet_here * pick * 0.08 * moved;
+                    res = crate::pigment::mix(res, under, k / (k + self.load_now.max(0.1) as f64));
+                    self.load_now = (self.load_now + (wet_here * pick * 0.1 * moved) as f32).min(1.0);
+                } else {
+                    lay_rgb = res;
+                }
+            }
+            let t = d.tint;
+            d.color = Some([
+                (lay_rgb[0] * t[0] as f64).clamp(0.0, 1.0),
+                (lay_rgb[1] * t[1] as f64).clamp(0.0, 1.0),
+                (lay_rgb[2] * t[2] as f64).clamp(0.0, 1.0),
+                1.0,
+            ]);
+            d.tint = [1.0; 3];
+        }
+        self.reservoir = Some(res);
+        let mut changed = HashSet::new();
+        lay_batch(pixels, &batch, &self.hard_mask, [0.0; 4], None, preserve_opacity, sel, originals, &mut changed, Some(height));
+        batch.clear();
+        let keys: Vec<Key> = changed.into_iter().collect();
+        self.touched.extend(keys.iter().copied());
+        keys
+    }
+
     /// Рисует накопленные отпечатки смешивающей кисти прямо в пиксели слоя `pixels`, пачками
     /// (`mix.rs`). Пока перо не поднято (`finish == false`), неполная пачка ждёт. Перед первой
     /// правкой плитки её прежний вид кладётся в `originals` (для отмены). Возвращает плитки,
@@ -1227,7 +1352,7 @@ impl Stroke {
             // кисть-разброс с цветом у каждой формы: формы кладутся по очереди своей краской
             let batch = std::mem::take(&mut self.pending);
             let mut changed = HashSet::new();
-            lay_batch(pixels, &batch, &self.hard_mask, [0.0; 4], None, preserve_opacity, sel, originals, &mut changed);
+            lay_batch(pixels, &batch, &self.hard_mask, [0.0; 4], None, preserve_opacity, sel, originals, &mut changed, None);
             let keys: Vec<Key> = changed.into_iter().collect();
             self.touched.extend(keys.iter().copied());
             let _ = (rgb, finish);
@@ -1279,7 +1404,7 @@ impl Stroke {
             // (по сверке с живой SAI: мазки 0,5 и 0,3 сошлись с 12,9 и 8,9 до 2,1 и 1,4 уровня).
             let only_blur = mix.blur_only || (mix.blur && mix.blend_by_pressure && batch[0].pressure <= mix.blur_pressure + 1e-6);
             if !only_blur {
-                lay_batch(pixels, &batch, mask, paint, marker, preserve_opacity, sel, originals, &mut changed);
+                lay_batch(pixels, &batch, mask, paint, marker, preserve_opacity, sel, originals, &mut changed, None);
             }
             if mix.blur {
                 // изменённые плитки пересчитаются в копии при следующей пачке
@@ -1499,6 +1624,7 @@ fn lay_batch(
     sel: &crate::selection::Selection,
     originals: &mut HashMap<Key, Option<Tile<Px>>>,
     changed: &mut HashSet<Key>,
+    height: Option<&MaskMap>,
 ) {
     // плитка → отпечатки, чей прямоугольник её задевает
     let mut per_tile: HashMap<Key, Vec<usize>> = HashMap::new();
@@ -1524,6 +1650,7 @@ fn lay_batch(
         // выделение — плиткой (как `sel.amount`, без поиска на каждую точку)
         let sel_all = sel.mask.tiles.is_empty();
         let sel_tile = if sel_all { None } else { sel.mask.tiles.get(&(*tx, *ty)) };
+        let hgt = height.and_then(|h| h.tiles.get(&(*tx, *ty)));
         for &n in list.iter() {
             let d = &batch[n];
             let opacity = d.shape.opacity() * if marker.is_some() { marker_dab_scale() } else { 1.0 };
@@ -1551,7 +1678,12 @@ fn lay_batch(
                     if s == 0 {
                         continue;
                     }
-                    let cov = cov * s as f32 / ONE as f32;
+                    let mut cov = cov * s as f32 / ONE as f32;
+                    if d.skim > 0.0 {
+                        // the valleys (no paint, thin paint) are reached only when pressed
+                        let h = hgt.map_or(0.0, |t| (t.0[i] as f32 / 32768.0 / 0.6).min(1.0));
+                        cov *= 1.0 - d.skim * (1.0 - h);
+                    }
                     hit = true;
                     let t = tile.get_or_insert_with(|| Tile::filled([0; 4]));
                     t.0[i] = match marker {

@@ -75,6 +75,12 @@ pub struct Layer {
     /// Impasto: the paint's height (0..32768), laid by brushes with thickness and the pen's
     /// pressure; empty for flat paint. Not written to `.sai2`.
     pub height: crate::tile::MaskMap,
+    /// Real brushes: when each pixel's paint was laid, as the layer's stroke count
+    /// (`wet_clock`; 0: dry). Kept only for tiles a real brush painted, and dropped once they
+    /// are dry, so flat painting costs no memory. Not written to `.sai2`.
+    pub wet: crate::tile::MaskMap,
+    /// Real brushes' strokes on this layer so far (never 0 once one was made).
+    pub wet_clock: u16,
     /// Стили слоя: обводка, тень, свечение, наложение цвета (`style.rs`).
     pub styles: Option<Box<crate::style::Styles>>,
     /// Слой коррекции: вместо пикселей — коррекция цвета всего, что ниже (`adjust.rs`).
@@ -142,6 +148,8 @@ impl Layer {
             selection_source: false,
             marked: false,
             height: crate::tile::MaskMap::new(),
+            wet: crate::tile::MaskMap::new(),
+            wet_clock: 0,
             vector: None,
             scene3d: None,
             clipping: false,
