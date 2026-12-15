@@ -1767,3 +1767,29 @@ fn closing_fill_on_a_huge_canvas_matches_the_whole_canvas_result() {
         assert_eq!(big.get(29999, 0) != 0, leaks);
     }
 }
+
+/// Impasto: a brush with thickness lays height along its stroke, higher where the pen pressed
+/// harder; undo takes it away; the Impasto effect turns on by itself.
+#[test]
+fn impasto_height_from_pressure() {
+    use paint_core::{brush::BrushParams, stroke::{InputPoint, Stroke}, Document, LiveStroke};
+    let mut doc = Document::new(200, 120);
+    let params = BrushParams { size: 24.0, min_size: 0.4, thickness: 0.8, ..Default::default() };
+    for (y, pressure) in [(30.0f32, 0.25f32), (85.0, 1.0)] {
+        let mut st = Stroke::new(params.clone());
+        for i in 0..=20 {
+            st.add_point(InputPoint { x: 20.0 + i as f32 * 8.0, y, pressure });
+        }
+        doc.live_finish(LiveStroke::new(vec![0], st, [180, 90, 40]));
+    }
+    let l = &doc.layers[0];
+    let (light, hard) = (l.height.get(100, 30), l.height.get(100, 85));
+    assert!(hard > light && light > 0, "pressure must raise the paint: {light} vs {hard}");
+    assert!(matches!(l.effect, Some(paint_core::effects::Effect::Impasto { .. })));
+    if let Ok(p) = std::env::var("IMPASTO_PNG") {
+        paint_core::io::save_png(std::path::Path::new(&p), 200, 120, &doc.flatten()).unwrap();
+    }
+    doc.undo();
+    assert_eq!(doc.layers[0].height.get(100, 85), 0, "undo removes the second stroke's height");
+    assert!(doc.layers[0].height.get(100, 30) > 0, "the first stays");
+}

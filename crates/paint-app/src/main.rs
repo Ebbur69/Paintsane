@@ -11082,6 +11082,16 @@ app.open_canvas_dialog(d == "resolution")
                 }
             },
         );
+        if !brush.erase {
+            // impasto: the paint's thickness, raised by the pen's pressure
+            sai_ui::row(ui, tr("Импасто"), lw, true, |ui| {
+                let mut v = brush.thickness * 100.0;
+                let text = format!("{:.0}", v);
+                if sai_ui::bar(ui, &mut v, 0.0, 100.0, text, w, true).on_hover_text(tr("Толщина краски: чем сильнее нажим, тем толще мазок; рельеф показывает эффект слоя «Импасто».")).changed() {
+                    brush.thickness = (v.round() / 100.0).clamp(0.0, 1.0);
+                }
+            });
+        }
         if let Some(mix) = brush.mix.as_mut() {
             // Смешивание с холстом (как у Кисти, Акварели и Маркера в SAI).
             let pct = |ui: &mut egui::Ui, label: &str, v: &mut f32| {

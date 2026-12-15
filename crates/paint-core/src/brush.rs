@@ -38,6 +38,9 @@ pub struct BrushParams {
     pub scatter: Option<crate::scatter::ScatterParams>,
     /// Перо эффектов (SAI 2 2019+): мазок ложится режимом наложения, а не обычной краской.
     pub effect: Option<crate::blend::BlendMode>,
+    /// Impasto: how thick the paint lies (0: flat, 1: very thick); with the pen's pressure it
+    /// builds the layer's height (`Layer::height`), shown by the Impasto layer effect.
+    pub thickness: f32,
 }
 
 impl Default for BrushParams {
@@ -60,6 +63,7 @@ impl Default for BrushParams {
             binary: false,
             scatter: None,
             effect: None,
+            thickness: 0.0,
         }
     }
 }

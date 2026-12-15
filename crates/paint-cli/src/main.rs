@@ -237,6 +237,8 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
             "search" => opts.search = v > 0.5,
             "regions" => opts.by_region = v > 0.5,
             "sketch" => opts.sketch = v > 0.5,
+            "values" => opts.values = v > 0.5,
+            "planes" => opts.planes = v > 0.5,
             "palette" => opts.palette_paints = paint_painter::Palette::ALL[(v as usize).min(4)],
             "harmony" => opts.harmony = [paint_painter::Harmony::Original, paint_painter::Harmony::Warm, paint_painter::Harmony::Cool, paint_painter::Harmony::Vivid][(v as usize).min(3)],
             _ => {}
@@ -276,7 +278,7 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
                 let stem = out.trim_end_matches(".png");
                 io::save_png(Path::new(&format!("{stem}-pass{}-half.png", n + 1)), cw, ch, &doc.flatten())?;
             }
-            let mut st = pass.stroke(style);
+            let mut st = pass.stroke_for(style, s, std::env::var("IMPASTO").is_ok());
             for p in &s.points {
                 st.add_point(*p);
             }

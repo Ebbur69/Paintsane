@@ -185,6 +185,87 @@ pub fn apply(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), fx
     }
 }
 
+/// The paint's thickness laid along a finished stroke into a layer's `height` (0..32768):
+/// each point a dab as wide as the brush there, raised by the pen's pressure and the brush's
+/// thickness, a little higher at its rim (paint pushed aside piles up at the stroke's edges);
+/// over paint already there it piles up, and an eraser scrapes it away. Returns the tiles as
+/// they were (for undo) and the tiles changed.
+pub fn lay_relief(height: &mut crate::tile::MaskMap, trail: &[crate::stroke::InputPoint], params: &crate::brush::BrushParams) -> Vec<(Key, Option<crate::tile::Tile<u16>>)> {
+    use std::collections::HashMap;
+    let erase = params.erase;
+    let thick = if erase { 1.0 } else { params.thickness.clamp(0.0, 1.0) };
+    if trail.is_empty() || thick <= 0.0 {
+        return Vec::new();
+    }
+    // the stroke's own shape first: at each pixel its distance from the stroke's middle line
+    // (the nearest dab, in radii), the pressure there and the offset across the stroke (for
+    // the bristles' grooves); a dab's rim counts only at the stroke's outer edge, so a stroke
+    // is one ridge-edged band, not a crust of dab rims
+    let mut own: HashMap<(i32, i32), (f32, f32, f32, f32)> = HashMap::new();
+    let mut dab = |x: f32, y: f32, pressure: f32, dir: (f32, f32)| {
+        let r = (params.diameter_at(pressure) * 0.5).max(0.5);
+        let p = if params.size_by_pressure { 0.35 + 0.65 * pressure } else { pressure };
+        let (x0, x1, y0, y1) = ((x - r).floor() as i32, (x + r).ceil() as i32, (y - r).floor() as i32, (y + r).ceil() as i32);
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                let (ox, oy) = (px as f32 + 0.5 - x, py as f32 + 0.5 - y);
+                let d = (ox * ox + oy * oy).sqrt() / r;
+                if d >= 1.0 {
+                    continue;
+                }
+                let e = own.entry((px, py)).or_insert((f32::MAX, 0.0, 0.0, 0.0));
+                if d < e.0 {
+                    *e = (d, p, (dir.0 * oy - dir.1 * ox) / r, r);
+                }
+            }
+        }
+    };
+    // dabs close together along the trail, so the relief is unbroken
+    let heading = |a: crate::stroke::InputPoint, b: crate::stroke::InputPoint| {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let l = (dx * dx + dy * dy).sqrt();
+        if l > 1e-4 { (dx / l, dy / l) } else { (1.0, 0.0) }
+    };
+    let first = if trail.len() > 1 { heading(trail[0], trail[1]) } else { (1.0, 0.0) };
+    dab(trail[0].x, trail[0].y, trail[0].pressure, first);
+    for w in trail.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let dir = heading(a, b);
+        let r = (params.diameter_at(a.pressure.max(b.pressure)) * 0.5).max(0.5);
+        let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+        let n = (len / (r * 0.3).max(0.5)).ceil().max(1.0) as usize;
+        for k in 1..=n {
+            let t = k as f32 / n as f32;
+            dab(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.pressure + (b.pressure - a.pressure) * t, dir);
+        }
+    }
+    let mut backup: HashMap<Key, Option<crate::tile::Tile<u16>>> = HashMap::new();
+    for ((x, y), (d, p, off, r)) in own {
+        if x < 0 || y < 0 {
+            continue;
+        }
+        let key = (x.div_euclid(TILE), y.div_euclid(TILE));
+        backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
+        let h = height.get(x, y) as f32 / 32768.0;
+        // how much the stroke takes hold here: fully inside, easing to nothing at its edge
+        let t = ((1.0 - d) / 0.45).clamp(0.0, 1.0);
+        let cover = t * t * (3.0 - 2.0 * t);
+        let new = if erase {
+            h * (1.0 - cover)
+        } else {
+            // wet paint is levelled to the stroke's own thickness (thin over thick smooths it,
+            // thick over thin builds it), with the bristles' grooves along it; what it pushes
+            // aside piles up in a soft ridge at its edge
+            let body = p * thick * 0.6 * (1.0 + 0.12 * (off * std::f32::consts::PI * 5.0).sin());
+            // a small brush moves little paint: its ridge is low
+            let ridge = (-((d - 0.8) / 0.13).powi(2)).exp() * (p * thick * 0.3 + (h - body).max(0.0) * 0.4) * (r / 14.0).clamp(0.15, 1.0);
+            (h + cover * (body - h) + ridge).clamp(0.0, 1.0)
+        };
+        height.set(x, y, (new * 32768.0).round() as u16);
+    }
+    backup.into_iter().collect()
+}
+
 /// Impasto on one tile: a height from the paint (its cover, and a little of its lightness, so
 /// the brush's own texture and the edges of strokes stand up), smoothed, its slope lighting
 /// the paint (Lambert, from `light_deg`, 45° up) with a soft gloss on the lit ridges.
@@ -196,17 +277,26 @@ fn impasto(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), dept
     let n = TILE + 2 * B;
     let (x0, y0) = (key.0 * TILE - B, key.1 * TILE - B);
     let clamp = |v: i32, m: i32| v.clamp(0, (m - 1).max(0));
-    // height around the tile, with a border of two for the smoothing and the slope
+    // height around the tile, with a border of two for the smoothing and the slope: the
+    // paint's own thickness where brushes laid one (pen pressure), else guessed from the
+    // paint's cover and lightness
+    let laid = !layer.height.tiles.is_empty();
     let mut hgt = vec![0.0f32; (n * n) as usize];
     let mut any = false;
     for y in 0..n {
         for x in 0..n {
-            let p = layer.pixels.get(clamp(x0 + x, size.0), clamp(y0 + y, size.1));
+            let (cx, cy) = (clamp(x0 + x, size.0), clamp(y0 + y, size.1));
+            let p = layer.pixels.get(cx, cy);
             let a = p[3] as f32 / 32768.0;
             if a > 0.0 {
                 any = true;
                 let l = (p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11) / 32768.0 / a.max(1e-3);
-                hgt[(y * n + x) as usize] = a * (0.45 + 0.55 * l);
+                hgt[(y * n + x) as usize] = if laid {
+                    // the laid thickness, with a touch of the paint's own grain on it
+                    layer.height.get(cx, cy) as f32 / 32768.0 * 0.55 + a * l * 0.05
+                } else {
+                    a * (0.45 + 0.55 * l)
+                };
             }
         }
     }

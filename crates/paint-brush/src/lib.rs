@@ -397,6 +397,7 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
     s.read_f32(&k("min_size"), &mut p.min_size);
     s.read_f32(&k("density"), &mut p.density);
     s.read_f32(&k("min_density"), &mut p.min_density);
+    s.read_f32(&k("thickness"), &mut p.thickness);
     s.read_f32(&k("hardness"), &mut p.hardness);
     s.read_f32(&k("spacing"), &mut p.spacing);
     s.read_f32(&k("sharpness"), &mut p.sharpness);
@@ -484,6 +485,9 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
     s.set(&k("min_size"), p.min_size);
     s.set(&k("density"), p.density);
     s.set(&k("min_density"), p.min_density);
+    if p.thickness > 0.0 {
+        s.set(&k("thickness"), p.thickness);
+    }
     s.set(&k("hardness"), p.hardness);
     s.set(&k("spacing"), p.spacing);
     s.set(&k("sharpness"), p.sharpness);

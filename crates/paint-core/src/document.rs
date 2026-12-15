@@ -30,6 +30,8 @@ enum Op {
     Puppet { path: Vec<usize>, puppet: Option<Box<crate::puppet::Puppet>> },
     /// Заменить маску слоя (обратный шаг — прежняя маска).
     Mask { path: Vec<usize>, mask: Option<crate::layer::LayerMask> },
+    /// Return tiles of the layer's paint height (impasto) to how they were.
+    Height { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u16>>)> },
     /// Заменить весь холст: размер, слои, выделение (для действий над холстом).
     Canvas { width: u32, height: u32, layers: Vec<Layer>, selection: MaskMap },
 }
@@ -84,6 +86,7 @@ impl HistoryEntry {
                 Op::Puppet { puppet, .. } => puppet.as_ref().map_or(0, |p| p.source.tiles.len() * TILE_LEN * 8 + p.pins.len() * 64),
                 Op::Remove { .. } | Op::TilesOnDisk { .. } => 0,
                 Op::Mask { mask, .. } => mask.as_ref().map_or(0, |m| m.hide.tiles.len() * TILE_LEN * 2),
+                Op::Height { tiles, .. } => tiles.iter().filter(|(_, t)| t.is_some()).count() * TILE_LEN * 2,
             })
             .sum::<usize>()
             + 64
@@ -353,9 +356,40 @@ impl Document {
 
     /// Перо поднято: записывает штрих в историю.
     pub fn live_finish(&mut self, mut live: LiveStroke) -> Vec<Key> {
-        let keys = self.live_paint(&mut live, true);
+        let mut keys = self.live_paint(&mut live, true);
+        // impasto: the paint's thickness along the stroke (an eraser scrapes it off)
+        let mut height = Vec::new();
+        let p = &live.stroke.params;
+        if !live.stroke.trail.is_empty() && (p.thickness > 0.0 || p.erase) {
+            if let Some(layer) = self.layer_mut(&live.path) {
+                if p.thickness > 0.0 || !layer.height.tiles.is_empty() {
+                    height = crate::effects::lay_relief(&mut layer.height, &live.stroke.trail, p);
+                    // the relief shows through the Impasto effect: switch it on the first time
+                    if p.thickness > 0.0 && layer.effect.is_none() {
+                        layer.effect = Some(crate::effects::Effect::Impasto { depth: 50, light: 135 });
+                    }
+                    // the light reaches two pixels past a changed tile
+                    for (k, _) in &height {
+                        for dy in -1..=1 {
+                            for dx in -1..=1 {
+                                keys.push((k.0 + dx, k.1 + dy));
+                            }
+                        }
+                    }
+                    keys.sort_unstable();
+                    keys.dedup();
+                }
+            }
+        }
+        let mut ops = Vec::new();
         if !live.originals.is_empty() {
-            self.push(vec![Op::Tiles { path: live.path, tiles: live.originals.into_iter().collect() }]);
+            ops.push(Op::Tiles { path: live.path.clone(), tiles: live.originals.into_iter().collect() });
+        }
+        if !height.is_empty() {
+            ops.push(Op::Height { path: live.path, tiles: height });
+        }
+        if !ops.is_empty() {
+            self.push(ops);
         }
         keys
     }
@@ -377,6 +411,11 @@ impl Document {
                 Op::TilesOnDisk { path, .. } | Op::Vector { path, .. } | Op::Scene { path, .. } | Op::Anim { path, .. } | Op::Puppet { path, .. } | Op::Mask { path, .. } => {
                     if let Some(l) = self.layer(path) {
                         out.push(Change::Layer(l.uid));
+                    }
+                }
+                Op::Height { path, tiles } => {
+                    if let Some(l) = self.layer(path) {
+                        out.push(Change::Tiles { uid: l.uid, keys: tiles.iter().map(|(k, _)| *k).collect() });
                     }
                 }
                 Op::Remove { path } if inverse => {
@@ -505,6 +544,26 @@ impl Document {
                 let old = std::mem::replace(&mut layer.anim, anim);
                 let keys = layer_keys(layer);
                 Some((Op::Anim { path, anim: old }, keys))
+            }
+            Op::Height { path, tiles } => {
+                let layer = self.layer_mut(&path)?;
+                let mut back = Vec::with_capacity(tiles.len());
+                let mut keys = Vec::new();
+                for (key, old) in tiles {
+                    let now = match old {
+                        Some(t) => layer.height.tiles.insert(key, t),
+                        None => layer.height.tiles.remove(&key),
+                    };
+                    back.push((key, now));
+                    for dy in -1..=1 {
+                        for dx in -1..=1 {
+                            keys.push((key.0 + dx, key.1 + dy));
+                        }
+                    }
+                }
+                keys.sort_unstable();
+                keys.dedup();
+                Some((Op::Height { path, tiles: back }, keys))
             }
             Op::Mask { path, mask } => {
                 let layer = self.layer_mut(&path)?;
@@ -1664,7 +1723,7 @@ impl Document {
         let mut layer = None;
         for op in &e.0 {
             let (k, path): (StepKind, Option<&[usize]>) = match op {
-                Op::Tiles { path, .. } | Op::TilesOnDisk { path, .. } => (StepKind::Paint, Some(path)),
+                Op::Tiles { path, .. } | Op::TilesOnDisk { path, .. } | Op::Height { path, .. } => (StepKind::Paint, Some(path)),
                 Op::Insert { layer: l, .. } => {
                     layer = layer.or(Some(l.name.clone()));
                     (if forward { StepKind::NewLayer } else { StepKind::DeleteLayer }, None)

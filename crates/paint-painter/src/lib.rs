@@ -180,6 +180,8 @@ enum Stage {
     Granulate,
     /// The underdrawing (`Step::Sketch`).
     Sketch,
+    /// Oil: a value study in a few browns (`Step::Values`).
+    Values,
     /// Oil: the flat block-in blended, along the forms and inside each area, as a painter
     /// softens the joins of the first colours with a dry brush or a finger.
     Blend,
@@ -241,6 +243,11 @@ pub struct Options {
     /// Draw the big shapes and outlines first, thin and light (an underdrawing that may show
     /// through the paint here and there).
     pub sketch: bool,
+    /// Oil: a value study in four browns before the colour.
+    pub values: bool,
+    /// Each stroke decides beforehand: light, middle or shadow of its area (the area's own
+    /// three tones), rather than the exact colour under it: clearer planes, less noise.
+    pub planes: bool,
 }
 
 impl Default for Options {
@@ -270,6 +277,8 @@ impl Default for Options {
             search: true,
             by_region: true,
             sketch: true,
+            values: true,
+            planes: true,
         }
     }
 }
@@ -297,6 +306,9 @@ pub enum Step {
     /// The underdrawing: the big shapes and the figures' outlines, light and thin, before any
     /// colour.
     Sketch,
+    /// A value study before colour: the picture in four tones of one brown (a brunaille), so
+    /// that light and dark sit right before the colours go on.
+    Values,
 }
 
 /// One pass: strokes of one brush at one size.
@@ -484,6 +496,9 @@ pub struct Painter {
     region_turn: Vec<f32>,
     /// How much fine drawing each area has on average (a flat sky needs no small brush).
     region_fine: Vec<f32>,
+    /// Each area's three tones, shadow, middle and light (the mean colour of its darkest,
+    /// middle and lightest third), and the lightness where each third begins.
+    region_tones: Vec<([[f32; 3]; 3], [f32; 2])>,
     /// Half the width of the form at each pixel: the distance to the edge of its area (only
     /// edges between areas of some size count). A brush wider than the form does not go there.
     room: Vec<f32>,
@@ -595,6 +610,9 @@ impl Painter {
                 if opts.sketch && opts.style != Style::Pointillism {
                     p.push(Stage::Sketch);
                 }
+                if opts.values && opts.style == Style::Oil {
+                    p.push(Stage::Values);
+                }
                 for k in 0..radii.len() {
                     p.push(Stage::Paint(k));
                     // after the flat colours of the first two brushes: blend them (oil)
@@ -644,7 +662,8 @@ impl Painter {
         for (f, &n) in region_fine.iter_mut().zip(&region_size) {
             *f /= n.max(1) as f32;
         }
-        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, room, focus, coarse, mixes, rng, slant }
+        let region_tones = region_tones(&reference, &region, region_size.len());
+        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, region_tones, room, focus, coarse, mixes, rng, slant }
     }
 
     /// The steps of the painting, pass by pass.
@@ -665,6 +684,7 @@ impl Painter {
                 Stage::Granulate => Step::Refine,
                 Stage::Blend => Step::Soften,
                 Stage::Sketch => Step::Sketch,
+                Stage::Values => Step::Values,
                 Stage::Hatch(0) => Step::BlockIn,
                 Stage::Hatch(_) => Step::Refine,
             })
@@ -709,6 +729,7 @@ impl Painter {
             Stage::Granulate => self.granulate(&canvas),
             Stage::Blend => self.blend(&canvas),
             Stage::Sketch => self.sketch(),
+            Stage::Values => self.values(&canvas),
             Stage::Hatch(k) => self.hatch(k),
             Stage::Detail => self.detail_pass(&canvas),
             Stage::Tones => self.tones(),
@@ -1113,6 +1134,11 @@ impl Painter {
                 if let Some(s) = self.curved_stroke(sx, sy, r, &seen, &grad, canvas, 1.0) {
                     if let Some(mut s) = self.best_variant(s, r, &seen, canvas) {
                         if painterly {
+                            // one decision per stroke: light, middle or shadow of its area
+                            // (the finest brushes at the subject keep the exact colour)
+                            if self.opts.planes && (!last || self.focus_at(s.points[0].x, s.points[0].y) < 0.6) {
+                                s.rgb = to_rgb(self.plane_colour(s.points[0].x, s.points[0].y, s.rgb.map(|v| v as f32 / 255.0)));
+                            }
                             self.shape_to_form(&mut s, r);
                         }
                         if s.points.len() >= 2 {
@@ -1218,7 +1244,16 @@ impl Painter {
                 // each stroke a little different, as a hand never repeats itself
                 let [cx, cy] = self.coarse[gi];
                 let cm = (cx * cx + cy * cy).sqrt();
-                if cm > 0.0015 {
+                // inside a narrow form (an arm, a strand of hair, a branch): along its length,
+                // as the brush follows the form rather than the picture's slant
+                let room = self.room_at(px, py);
+                let (rx, ry) = (self.room_at(px + r, py) - self.room_at(px - r, py), self.room_at(px, py + r) - self.room_at(px, py - r));
+                let rm = (rx * rx + ry * ry).sqrt();
+                let narrow = (self.reference.w.max(self.reference.h) as f32 / 40.0).max(3.0);
+                if self.opts.style.painterly() && room < (r * 1.5).min(narrow) && rm > r * 0.25 {
+                    let a = (-ry).atan2(rx) + self.rng.s() * 0.2;
+                    (a.cos(), a.sin())
+                } else if cm > 0.0015 {
                     let a = (cx / cm).atan2(-cy / cm) + self.rng.s() * 0.3;
                     (a.cos(), a.sin())
                 } else {
@@ -1627,6 +1662,143 @@ impl Painter {
         }
     }
 
+    /// The lines of movement: for each main form (the biggest areas, the subject's first), one
+    /// long line along its length through its middle, gently bowed, light and thin.
+    fn gesture_lines(&mut self, size: f32) -> Vec<PlannedStroke> {
+        let (w, h) = (self.reference.w, self.reference.h);
+        let n = self.region_turn.len();
+        // each area's moments: count, mean, spread, and how much it matters
+        let mut m = vec![[0.0f64; 6]; n];
+        for y in (0..h).step_by(2) {
+            for x in (0..w).step_by(2) {
+                let i = y * w + x;
+                let a = &mut m[self.region[i] as usize];
+                let (fx, fy) = (x as f64, y as f64);
+                a[0] += 1.0;
+                a[1] += fx;
+                a[2] += fy;
+                a[3] += fx * fx;
+                a[4] += fy * fy;
+                a[5] += fx * fy;
+            }
+        }
+        let mut focus = vec![0.0f32; n];
+        for (i, &id) in self.region.iter().enumerate().step_by(7) {
+            focus[id as usize] += self.focus[i];
+        }
+        let total = (w * h) as f64 / 4.0;
+        let mut forms: Vec<(f32, usize)> = (0..n)
+            .filter(|&i| m[i][0] > total / 150.0 && m[i][0] < total * 0.45)
+            .filter_map(|i| {
+                // the subject's forms only: a sky or a wall has no pose
+                let f = focus[i] / (m[i][0] as f32 * 4.0 / 7.0).max(1.0);
+                (f > 0.35).then(|| ((m[i][0] as f32).sqrt() * f, i))
+            })
+            .collect();
+        forms.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut out = Vec::new();
+        for &(_, i) in forms.iter().take(5) {
+            let c = m[i][0];
+            let (mx, my) = (m[i][1] / c, m[i][2] / c);
+            let (vxx, vyy, vxy) = (m[i][3] / c - mx * mx, m[i][4] / c - my * my, m[i][5] / c - mx * my);
+            // the long axis and its spread
+            let tr = vxx + vyy;
+            let det = vxx * vyy - vxy * vxy;
+            let l1 = tr / 2.0 + ((tr * tr / 4.0 - det).max(0.0)).sqrt();
+            let l2 = (tr - l1).max(0.0);
+            if l1 < l2 * 1.4 {
+                // round: no clear direction of movement
+                continue;
+            }
+            let a = (2.0 * vxy).atan2(vxx - vyy) / 2.0;
+            let (dx, dy) = (a.cos() as f32, a.sin() as f32);
+            // the line runs through the form, not past it: shortened until most of it is inside
+            let mut half = ((l1.sqrt() * 1.5) as f32).min(w.max(h) as f32 * 0.22);
+            let inside = |half: f32| {
+                (0..=12)
+                    .filter(|k| {
+                        let t = *k as f32 / 12.0 * 2.0 - 1.0;
+                        let (x, y) = (mx as f32 + dx * half * t, my as f32 + dy * half * t);
+                        x >= 0.0 && y >= 0.0 && (x as usize) < w && (y as usize) < h && self.region[y as usize * w + x as usize] as usize == i
+                    })
+                    .count()
+            };
+            let mut tries = 0;
+            while inside(half) < 10 && tries < 4 {
+                half *= 0.7;
+                tries += 1;
+            }
+            if inside(half) < 10 || half < 8.0 {
+                continue;
+            }
+            let bow = self.rng.s() * 0.12 * half;
+            let pts: Vec<(f32, f32)> = (0..=16)
+                .map(|k| {
+                    let t = k as f32 / 16.0 * 2.0 - 1.0;
+                    let off = bow * (1.0 - t * t);
+                    (mx as f32 + dx * half * t - dy * off, my as f32 + dy * half * t + dx * off)
+                })
+                .collect();
+            let mut s = PlannedStroke { points: pressure_along(&pts, size.max(1.0)), rgb: [0; 3] };
+            for p in s.points.iter_mut() {
+                p.pressure = (p.pressure * 0.45).clamp(0.05, 1.0);
+            }
+            out.push(s);
+        }
+        out
+    }
+
+    /// The colour of a stroke decided as a painter decides it: the light, middle or shadow
+    /// tone of its area, whichever its own colour is nearest in lightness, with a little of its
+    /// own colour kept.
+    fn plane_colour(&self, x: f32, y: f32, c: [f32; 3]) -> [f32; 3] {
+        let (id, _) = self.region_at(x, y);
+        let Some((tones, cut)) = self.region_tones.get(id as usize) else { return c };
+        let l = luma(c);
+        let t = if l < cut[0] { tones[0] } else if l < cut[1] { tones[1] } else { tones[2] };
+        let out = [0, 1, 2].map(|i| (t[i] * 0.65 + c[i] * 0.35).clamp(0.0, 1.0));
+        if self.mixes.is_empty() { out } else { nearest_mix(&self.mixes, out) }
+    }
+
+    /// The value study: the picture in four tones of one brown, laid thin with the biggest
+    /// brush, darks first; the lightest tone is the ground's own (left as it is).
+    fn values(&mut self, canvas: &Img) -> Pass {
+        let r = self.radii[0];
+        let seen = self.reference.blur((r * 0.5).round() as usize);
+        let (w, h) = (seen.w, seen.h);
+        let mut ls: Vec<f32> = seen.px.iter().step_by(5).map(|&p| luma(p)).collect();
+        ls.sort_by(|a, b| a.total_cmp(b));
+        let q = |f: f32| ls[((ls.len() - 1) as f32 * f) as usize];
+        let cuts = [q(0.25), q(0.5), q(0.75)];
+        let browns = [[0.2f32, 0.14, 0.1], [0.38, 0.28, 0.2], [0.58, 0.47, 0.36], [0.78, 0.69, 0.57]];
+        let level = |p: [f32; 3]| cuts.iter().filter(|&&c| luma(p) >= c).count();
+        let study = Img { w, h, px: seen.px.iter().map(|&p| browns[level(p)]).collect() };
+        // directions from the picture's own light, not the study's flat steps
+        let grad = seen.gradient();
+        let grid = r.max(1.0);
+        let mut keyed = Vec::new();
+        let mut y = grid * 0.5;
+        while y < h as f32 {
+            let mut x = grid * 0.5;
+            while x < w as f32 {
+                let (sx, sy) = ((x + self.rng.s() * grid * 0.3).clamp(0.0, w as f32 - 1.0), (y + self.rng.s() * grid * 0.3).clamp(0.0, h as f32 - 1.0));
+                let lv = level(seen.at(sx, sy));
+                // the lightest tone: the ground stays
+                if lv < 3 && dist(study.at(sx, sy), canvas.at(sx, sy)) > 0.05 {
+                    if let Some(mut s) = self.curved_stroke(sx, sy, r, &study, &grad, canvas, 0.0) {
+                        s.rgb = to_rgb(browns[lv]);
+                        keyed.push((lv as f32 + self.rng.f() * 0.5, s));
+                    }
+                }
+                x += grid;
+            }
+            y += grid;
+        }
+        keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
+        // a broad soft brush, scrubbed in: masses, not strands
+        Pass { blend: 1.0, step: Step::Values, kind: ToolKind::AirBrush, size: r * 2.0, density: 0.7, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
+    }
+
     /// The underdrawing: the outlines of the big shapes (the picture posterized coarsely) and
     /// of the figures, light thin lines in a warm brown or graphite, a little firmer where the
     /// shape is clear; drawn on the toned ground, under all the paint.
@@ -1649,6 +1821,14 @@ impl Painter {
                 p.pressure = (p.pressure * sure).clamp(0.05, 1.0);
             }
         }
+        // before the outlines, as a draughtsman starts: a few quick lines of movement along
+        // each main form's length (its pose), long, light and gently curved
+        let mut gesture = self.gesture_lines(pass.size);
+        for s in gesture.iter_mut() {
+            s.rgb = ink;
+        }
+        gesture.append(&mut pass.strokes);
+        pass.strokes = gesture;
         pass.step = Step::Sketch;
         pass.kind = ToolKind::Pencil;
         pass.size = (pass.size * 0.8).max(1.0);
@@ -1829,6 +2009,22 @@ impl Pass {
 
     /// A stroke of this pass's brush, ready for points (`paint_core::Stroke::add_point`). Pixel
     /// art's brush has a square tip.
+    /// The stroke for one planned stroke: as `stroke`, and for oil and impressionism the old
+    /// rule "thin to thick" — darks thin and see-through, lights thick and covering; with
+    /// `impasto`, the light strokes also lie thick (their height, pressed by the pen).
+    pub fn stroke_for(&self, style: Style, s: &PlannedStroke, impasto: bool) -> paint_core::Stroke {
+        let mut st = self.stroke(style);
+        if matches!(style, Style::Oil | Style::Impressionism) && self.kind == ToolKind::Brush && matches!(self.step, Step::BlockIn | Step::Refine | Step::Accents) {
+            let l = luma(s.rgb.map(|v| v as f32 / 255.0));
+            st.params.density = (st.params.density * (0.7 + 0.3 * l)).clamp(0.05, 1.0);
+            if impasto {
+                let layer = if self.step == Step::BlockIn { 0.5 } else { 1.0 };
+                st.params.thickness = ((0.06 + 0.8 * l.powf(1.6)) * layer).clamp(0.0, 1.0);
+            }
+        }
+        st
+    }
+
     pub fn stroke(&self, style: Style) -> paint_core::Stroke {
         let mut brush = self.brush(style);
         if matches!(style, Style::Oil | Style::Impressionism) && self.kind == ToolKind::Brush {
@@ -2573,6 +2769,54 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
 /// picture, each connected patch of one colour an area. Each area's turn (0..1): big areas
 /// first, and those far from the centre of interest before those near it (background before
 /// subject, after region-by-region painting order as in recent stroke-ordering work).
+/// Each area's shadow, middle and light: the mean colour of its darkest, middle and lightest
+/// third, and the lightness where the middle and the light begin.
+fn region_tones(reference: &Img, region: &[u32], n: usize) -> Vec<([[f32; 3]; 3], [f32; 2])> {
+    let mut hist = vec![[0u32; 32]; n];
+    for (p, &id) in reference.px.iter().zip(region) {
+        hist[id as usize][((luma(*p) * 31.99) as usize).min(31)] += 1;
+    }
+    let cuts: Vec<[f32; 2]> = hist
+        .iter()
+        .map(|hg| {
+            let total: u32 = hg.iter().sum();
+            let mut acc = 0;
+            let mut out = [1.0f32, 1.0];
+            for (b, &c) in hg.iter().enumerate() {
+                acc += c;
+                let v = (b + 1) as f32 / 32.0;
+                if out[0] == 1.0 && acc * 3 >= total {
+                    out[0] = v;
+                }
+                if out[1] == 1.0 && acc * 3 >= total * 2 {
+                    out[1] = v;
+                }
+            }
+            out
+        })
+        .collect();
+    let mut sum = vec![[[0.0f32; 4]; 3]; n];
+    for (p, &id) in reference.px.iter().zip(region) {
+        let c = cuts[id as usize];
+        let l = luma(*p);
+        let t = if l < c[0] { 0 } else if l < c[1] { 1 } else { 2 };
+        let s = &mut sum[id as usize][t];
+        s[0] += p[0];
+        s[1] += p[1];
+        s[2] += p[2];
+        s[3] += 1.0;
+    }
+    sum.iter()
+        .zip(&cuts)
+        .map(|(s, c)| {
+            // an empty third takes its neighbour's colour
+            let all = [0, 1, 2].map(|i| s.iter().map(|t| t[i]).sum::<f32>() / s.iter().map(|t| t[3]).sum::<f32>().max(1.0));
+            let tones = [0, 1, 2].map(|t| if s[t][3] > 0.0 { [0, 1, 2].map(|i| s[t][i] / s[t][3]) } else { all });
+            (tones, *c)
+        })
+        .collect()
+}
+
 fn regions(reference: &Img, focus: &[f32]) -> (Vec<u32>, Vec<f32>, Vec<usize>) {
     let (w, h) = (reference.w, reference.h);
     let soft = reference.blur((w.max(h) / 160).max(1));

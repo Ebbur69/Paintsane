@@ -574,6 +574,9 @@ pub struct Stroke {
     /// Путь, пройденный после последнего отпечатка.
     carry: f32,
     pub dab_count: usize,
+    /// Impasto brushes: the points as they came, with their pressure (the paint's thickness is
+    /// laid along them when the stroke ends, `effects::lay_relief`).
+    pub trail: Vec<InputPoint>,
     /// Плитки, изменённые с прошлого вызова [`Stroke::take_touched`].
     touched: HashSet<Key>,
     /// Смешивающая кисть: отпечатки, ещё не нарисованные, и краска на кисти.
@@ -628,6 +631,7 @@ impl Stroke {
             hairs: None,
             carry: 0.0,
             dab_count: 0,
+            trail: Vec::new(),
             touched: HashSet::new(),
             pending: Vec::new(),
             queued: Vec::new(),
@@ -807,6 +811,9 @@ impl Stroke {
     }
 
     pub fn add_point(&mut self, p: InputPoint) {
+        if self.params.thickness > 0.0 || self.params.erase {
+            self.trail.push(p);
+        }
         let Some(prev) = self.last else {
             self.dab(p);
             self.flush_dabs();

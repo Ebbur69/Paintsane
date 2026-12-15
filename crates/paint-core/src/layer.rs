@@ -72,6 +72,9 @@ pub struct Layer {
     pub paper: Option<crate::paper::Paper>,
     /// Эффект слоя: кайма или двухцветный.
     pub effect: Option<crate::effects::Effect>,
+    /// Impasto: the paint's height (0..32768), laid by brushes with thickness and the pen's
+    /// pressure; empty for flat paint. Not written to `.sai2`.
+    pub height: crate::tile::MaskMap,
     /// Стили слоя: обводка, тень, свечение, наложение цвета (`style.rs`).
     pub styles: Option<Box<crate::style::Styles>>,
     /// Слой коррекции: вместо пикселей — коррекция цвета всего, что ниже (`adjust.rs`).
@@ -138,6 +141,7 @@ impl Layer {
             lock_all: false,
             selection_source: false,
             marked: false,
+            height: crate::tile::MaskMap::new(),
             vector: None,
             scene3d: None,
             clipping: false,

@@ -55,6 +55,7 @@ pub(crate) struct Dialog {
 enum Sheet {
     Ground,
     Sketch,
+    Values,
     Under,
     Paint,
     Accents,
@@ -76,6 +77,7 @@ fn sheet_of(s: Step) -> Sheet {
         Step::Lines => Sheet::Lines,
         Step::Tones => Sheet::Tones,
         Step::Sketch => Sheet::Sketch,
+        Step::Values => Sheet::Values,
     }
 }
 
@@ -92,6 +94,7 @@ fn explain(s: Step) -> &'static str {
         Step::Pixels => tr("Пиксели: картина по сетке, немногими цветами, с тёмными краями, чтобы читалась."),
         Step::Tones => tr("Растр: серые тона точками разного размера, как скринтон в манге."),
         Step::Sketch => tr("Набросок: сначала крупные формы и контуры фигур, тонкими светлыми линиями. Краска потом ложится по нему, и местами он просвечивает."),
+        Step::Values => tr("Тональный этюд: картина четырьмя тонами одной коричневой краски, чтобы свет и тень встали на место до цвета. В тенях он потом просвечивает."),
     }
 }
 
@@ -99,6 +102,7 @@ fn sheet_name(s: Sheet) -> &'static str {
     match s {
         Sheet::Ground => tr("Грунт"),
         Sheet::Sketch => tr("Набросок"),
+        Sheet::Values => tr("Тональный этюд"),
         Sheet::Under => tr("Подмалёвок"),
         Sheet::Paint => tr("Живопись"),
         Sheet::Accents => tr("Акценты"),
@@ -176,6 +180,8 @@ pub(crate) struct Run {
     /// The chosen brush of each step (copies, taken at the start).
     brushes: [Option<paint_brush::Brush>; STEPS],
     strokes_done: usize,
+    /// Thick paint in relief (the Impasto choice).
+    impasto: bool,
 }
 
 fn style_name(s: Style) -> &'static str {
@@ -265,6 +271,16 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             ui.label("");
             ui.checkbox(&mut o.sketch, tr("Сначала набросок"))
                 .on_hover_text(tr("Сначала тонкими линиями крупные формы и контуры фигур, потом краска. Кисть по ширине формы, готовые места не переписываются, а местами просвечивают прежние шаги."));
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut o.planes, tr("Свет, полутон, тень"))
+                .on_hover_text(tr("Каждый мазок заранее выбирает свет, полутон или тень своей области, а не точный цвет пикселя: чище плоскости, меньше шума."));
+            ui.end_row();
+        }
+        if o.style == Style::Oil {
+            ui.label("");
+            ui.checkbox(&mut o.values, tr("Тональный этюд"))
+                .on_hover_text(tr("Перед цветом картина четырьмя тонами коричневой краски, чтобы свет и тень встали на место."));
             ui.end_row();
         }
         if matches!(o.style, Style::Oil | Style::Impressionism) {
@@ -380,6 +396,7 @@ fn step_name(s: Step) -> &'static str {
         Step::Soften => tr("Смешивание"),
         Step::Tones => tr("Растр"),
         Step::Sketch => tr("Набросок"),
+        Step::Values => tr("Тональный этюд"),
     }
 }
 
@@ -693,7 +710,7 @@ impl PaintApp {
         self.after_structure(Vec::new());
         self.thumbs.clear();
         let brushes = self.autopaint_ui.brushes.map(|i| i.and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone()));
-        self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: 0, brushes });
+        self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: 0, brushes, impasto: self.autopaint_ui.impasto });
     }
 
     /// A tap on the canvas while choosing the centre of interest.
@@ -791,7 +808,7 @@ impl PaintApp {
                     b.params.density = pass.density;
                     b.stroke(None)
                 }
-                None => pass.stroke(run.style),
+                None => pass.stroke_for(run.style, s, run.impasto),
             };
             for p in &s.points {
                 st.add_point(*p);
