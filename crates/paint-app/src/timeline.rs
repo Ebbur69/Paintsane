@@ -267,7 +267,7 @@ impl PaintApp {
                 ui.close_menu();
             }
             let mut onion = self.doc.timeline.onion_on;
-            if ui.checkbox(&mut onion, "Onion skin").changed() {
+            if ui.checkbox(&mut onion, tr("Калька")).changed() {
                 self.doc.timeline.onion_on = onion;
                 self.refresh_all();
             }
@@ -408,7 +408,7 @@ impl PaintApp {
                     go = Some(t.end);
                 }
                 settings_changed |= ui.checkbox(&mut t.looped, tr("По кругу")).changed();
-                settings_changed |= ui.checkbox(&mut t.onion_on, "Onion skin").changed();
+                settings_changed |= ui.checkbox(&mut t.onion_on, tr("Калька")).changed();
                 settings_changed |= ui.checkbox(&mut t.enabled, tr("Таймлайн")).changed();
             });
             ui.horizontal(|ui| {

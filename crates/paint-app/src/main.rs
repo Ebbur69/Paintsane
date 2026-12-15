@@ -506,15 +506,15 @@ fn filter_title(k: FilterKind) -> &'static str {
         FilterKind::Levels => tr("Уровни"),
         FilterKind::Curves => tr("Кривые"),
         FilterKind::Median => tr("Медиана"),
-        FilterKind::ColorLookup => "Color lookup (LUT)",
-        FilterKind::TiltShift => "Tilt-shift",
-        FilterKind::Liquify => "Liquify",
-        FilterKind::Recolor => "Recolor",
-        FilterKind::Bloom => "Bloom",
-        FilterKind::Glitch => "Glitch",
-        FilterKind::Halftone => "Halftone",
-        FilterKind::GradientMap => "Gradient Map",
-        FilterKind::FractalNoise => "Noise (Clouds, Billows, Ridges)",
+        FilterKind::ColorLookup => tr("Таблица цветов (LUT)"),
+        FilterKind::TiltShift => tr("Тилт-шифт"),
+        FilterKind::Liquify => tr("Пластика"),
+        FilterKind::Recolor => tr("Перекраска"),
+        FilterKind::Bloom => tr("Свечение"),
+        FilterKind::Glitch => tr("Глитч"),
+        FilterKind::Halftone => tr("Растр"),
+        FilterKind::GradientMap => tr("Карта градиента"),
+        FilterKind::FractalNoise => tr("Шум (облака, клубы, гребни)"),
         FilterKind::Aberration => tr("Хроматическая аберрация"),
         FilterKind::Noise => tr("Шум"),
         FilterKind::Mosaic => tr("Мозаика"),
@@ -3744,7 +3744,7 @@ app.open_canvas_dialog(d == "resolution")
             ch |= ui.checkbox(&mut self.text_vertical, tr("Вертикально")).changed();
         });
         sai_ui::row(ui, "Bend", lw, true, |ui| {
-            let r = ui.add(egui::Slider::new(&mut self.text_arc, -360.0..=360.0).suffix("°").show_value(true)).on_hover_text("Text along a curve: + arches up, − sags down, 360° is a full circle");
+            let r = ui.add(egui::Slider::new(&mut self.text_arc, -360.0..=360.0).suffix("°").show_value(true)).on_hover_text(tr("Текст по дуге: + выгибает вверх, − прогибает вниз, 360° — полный круг"));
             ch |= r.changed();
             if self.text_arc != 0.0 && ui.small_button("0").clicked() {
                 self.text_arc = 0.0;
@@ -5549,12 +5549,12 @@ app.open_canvas_dialog(d == "resolution")
                 }
                 self.paper_names = None;
                 self.grain_names = None;
-                self.status = format!("Patterns added as layer papers and brush textures: {added}");
+                self.status = trf("Узоры добавлены как бумага слоёв и текстуры кистей: {0}", &[&added]);
                 if !failed.is_empty() {
                     self.status = format!("{}. Not added: {}", self.status, failed.join("; "));
                 }
             }
-            Err(e) => self.status = format!("Patterns not read: {e}"),
+            Err(e) => self.status = trf("Узоры не прочитаны: {0}", &[&e]),
         }
     }
 
@@ -5563,8 +5563,8 @@ app.open_canvas_dialog(d == "resolution")
         #[cfg(target_arch = "wasm32")]
         if ext == "gsbackup" {
             self.status = match web::restore(&path) {
-                Ok(n) => format!("Restored {n} files from the backup; the page reloads"),
-                Err(e) => format!("Backup not restored: {e}"),
+                Ok(n) => trf("Восстановлено файлов из копии: {0}; страница перезагрузится", &[&n]),
+                Err(e) => trf("Копия не восстановлена: {0}", &[&e]),
             };
             return;
         }
@@ -6149,7 +6149,7 @@ app.open_canvas_dialog(d == "resolution")
                         f.lut_name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         f.dirty = true;
                     }
-                    (Err(e), _) => self.status = format!("Colour table not loaded: {e}"),
+                    (Err(e), _) => self.status = trf("Таблица цветов не загружена: {0}", &[&e]),
                     _ => {}
                 }
             }
@@ -6708,7 +6708,7 @@ app.open_canvas_dialog(d == "resolution")
                 e.drag = Some((near, (p.x, p.y), e.shape.clone()));
             } else {
                 self.qs_edit = None;
-                self.status = String::from("Shape done");
+                self.status = String::from(tr("Фигура готова"));
             }
             return;
         }
@@ -6893,11 +6893,11 @@ app.open_canvas_dialog(d == "resolution")
                 self.clone_src = Some((p.x, p.y));
                 self.clone_off = None;
                 self.clone_pick = false;
-                self.status = "Clone source set — now paint where the copy should go".to_string();
+                self.status = tr("Источник штампа задан — теперь рисуйте там, куда копировать").to_string();
                 return;
             }
             if self.clone_src.is_none() {
-                self.status = "Clone: set a source first — Alt+click, or tap “Set source” in the tool panel and then the canvas".to_string();
+                self.status = tr("Штамп: сначала задайте источник — Alt+щелчок или «Задать источник» в панели инструментов, затем холст").to_string();
                 return;
             }
         }
@@ -7064,7 +7064,7 @@ app.open_canvas_dialog(d == "resolution")
         self.qs_still = None;
         let pts: Vec<(f32, f32)> = self.qs_pts.iter().map(|p| (p.x, p.y)).collect();
         let Some(shape) = quickshape::recognize(&pts, 12.0 / self.zoom) else {
-            self.status = String::from("QuickShape: no clean shape found");
+            self.status = String::from(tr("QuickShape: чистая фигура не найдена"));
             return;
         };
         let n = self.qs_pts.len().max(1) as f32;
@@ -7077,7 +7077,7 @@ app.open_canvas_dialog(d == "resolution")
             d(a).total_cmp(&d(b))
         }).unwrap_or(pen);
         self.quickshape_draw(&path, pressure);
-        self.status = format!("QuickShape: {} — keep the pen down: drag to resize and turn, add a finger for a regular shape", shape.name());
+        self.status = trf("QuickShape: {0} — не отпускайте перо: тяните, чтобы изменить размер и повернуть, добавьте палец для правильной фигуры", &[&shape.name()]);
         self.qs_shape = Some(QsHold { anchor: shape.anchor(), base: shape.clone(), grab, pressure, regular: false, current: shape, drawn: Some((grab, false)), raster: true, changed: Instant::now() });
         self.qs_target = None;
         // nothing of the hand-drawn stroke may follow
@@ -7126,7 +7126,7 @@ app.open_canvas_dialog(d == "resolution")
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if !e.editing {
-                        start = ui.button("Edit Shape").clicked();
+                        start = ui.button(tr("Править фигуру")).clicked();
                     } else {
                         for (i, (label, alt)) in e.shape.alternatives().into_iter().enumerate() {
                             let on = alt == e.shape;
@@ -7134,7 +7134,7 @@ app.open_canvas_dialog(d == "resolution")
                                 choose = Some(i);
                             }
                         }
-                        done = ui.button("Done").clicked();
+                        done = ui.button(tr("Готово")).clicked();
                     }
                 });
             });
@@ -7152,7 +7152,7 @@ app.open_canvas_dialog(d == "resolution")
             if let Some(e) = self.qs_edit.as_mut() {
                 e.editing = true;
             }
-            self.status = String::from("Edit Shape: drag a node, or the shape between nodes to resize it; tap elsewhere when done");
+            self.status = String::from(tr("Правка фигуры: тяните узел или фигуру между узлами, чтобы изменить размер; закончив, коснитесь в другом месте"));
         }
         if let Some(i) = choose {
             if let Some(e) = self.qs_edit.as_mut() {
@@ -8808,19 +8808,19 @@ app.open_canvas_dialog(d == "resolution")
     fn harmony_row(&mut self, ui: &mut egui::Ui) {
         // name and hue offsets in turns
         const HARMONIES: [(&str, &[f32]); 5] = [
-            ("Complementary", &[0.5]),
-            ("Split complementary", &[5.0 / 12.0, 7.0 / 12.0]),
-            ("Analogous", &[-1.0 / 12.0, 1.0 / 12.0]),
-            ("Triadic", &[1.0 / 3.0, 2.0 / 3.0]),
-            ("Tetradic", &[0.25, 0.5, 0.75]),
+            ("Дополнительная", &[0.5]),
+            ("Раздельно-дополнительная", &[5.0 / 12.0, 7.0 / 12.0]),
+            ("Аналоговая", &[-1.0 / 12.0, 1.0 / 12.0]),
+            ("Триада", &[1.0 / 3.0, 2.0 / 3.0]),
+            ("Тетрада", &[0.25, 0.5, 0.75]),
         ];
         ui.horizontal(|ui| {
-            let name = if self.harmony == 0 { "Harmony: off" } else { HARMONIES[self.harmony as usize - 1].0 };
+            let name = if self.harmony == 0 { tr("Гармония: выкл.") } else { tr(HARMONIES[self.harmony as usize - 1].0) };
             let before = self.harmony;
             egui::ComboBox::from_id_salt("harmony").selected_text(name).width(120.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.harmony, 0, "Off");
+                ui.selectable_value(&mut self.harmony, 0, tr("Выключена"));
                 for (i, (n, _)) in HARMONIES.iter().enumerate() {
-                    ui.selectable_value(&mut self.harmony, i as u8 + 1, *n);
+                    ui.selectable_value(&mut self.harmony, i as u8 + 1, tr(*n));
                 }
             });
             if self.harmony != before {
@@ -8833,7 +8833,7 @@ app.open_canvas_dialog(d == "resolution")
                     let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), egui::Sense::click());
                     ui.painter().rect_filled(r, 2.0, sai_ui::hsv_to_rgb(hh, sat, v));
                     ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0_f32, sai_ui::border()));
-                    if resp.on_hover_text("Use this colour").clicked() {
+                    if resp.on_hover_text(tr("Взять этот цвет")).clicked() {
                         self.hsv = [hh, sat, v];
                     }
                 }
@@ -8882,12 +8882,12 @@ app.open_canvas_dialog(d == "resolution")
         self.rec(actions::Step::Fill);
         if self.drop_shape && self.drop_shape_at(x, y) {
             self.drop_fill = None;
-            self.status = "ColorDrop: the whole shape was recoloured".to_string();
+            self.status = tr("ColorDrop: вся фигура перекрашена").to_string();
             return;
         }
         self.fill_at(x, y);
         self.drop_fill = Some(((x, y), self.selected.clone(), self.wand_tolerance));
-        self.status = "ColorDrop: change the threshold at the top of the canvas, or keep drawing".to_string();
+        self.status = tr("ColorDrop: измените порог над холстом или рисуйте дальше").to_string();
     }
 
     /// Recolour the drawn shape under (x, y) on the current layer; false on an empty spot.
@@ -8922,11 +8922,11 @@ app.open_canvas_dialog(d == "resolution")
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("ColorDrop threshold");
+                        ui.label(tr("Порог ColorDrop"));
                         let r = ui.add(egui::Slider::new(&mut tol, 0..=255));
                         redo = r.drag_stopped() || (r.changed() && !r.dragged());
-                        shape_ch = ui.checkbox(&mut shape, "Whole shape").on_hover_text("Next drop recolours the whole drawn shape it lands on, also when it is not closed").changed();
-                        done = ui.button("Done").clicked();
+                        shape_ch = ui.checkbox(&mut shape, tr("Вся фигура")).on_hover_text(tr("Следующая капля перекрасит всю нарисованную фигуру, на которую упадёт, даже незамкнутую")).changed();
+                        done = ui.button(tr("Готово")).clicked();
                     });
                 });
             });
@@ -9278,14 +9278,14 @@ app.open_canvas_dialog(d == "resolution")
                 #[cfg(target_arch = "wasm32")]
                 {
                     ui.separator();
-                    if ui.add(egui::Button::new(menu_icons::with_icon(menu_icons::icon("Сохранить"), "Back up brushes and settings…"))).clicked() {
+                    if ui.add(egui::Button::new(menu_icons::with_icon(menu_icons::icon("Сохранить"), tr("Сохранить копию кистей и настроек…")))).clicked() {
                         self.status = match web::backup() {
-                            Ok(n) => format!("Backup with {n} files saved (Downloads / Files app)"),
-                            Err(e) => format!("Backup failed: {e}"),
+                            Ok(n) => trf("Копия из {0} файлов сохранена (Загрузки / «Файлы»)", &[&n]),
+                            Err(e) => trf("Копия не сохранена: {0}", &[&e]),
                         };
                         ui.close_menu();
                     }
-                    if ui.add(egui::Button::new(menu_icons::with_icon(menu_icons::icon("Открыть…"), "Restore from backup (.gsbackup)…"))).clicked() {
+                    if ui.add(egui::Button::new(menu_icons::with_icon(menu_icons::icon("Открыть…"), tr("Восстановить из копии (.gsbackup)…")))).clicked() {
                         let dir = paint_core::fs::current_dir().unwrap_or_default().join("x");
                         self.native_dialog(files::Ask::Open, &dir);
                         ui.close_menu();
@@ -9728,15 +9728,15 @@ app.open_canvas_dialog(d == "resolution")
                         ui.close_menu();
                     }
                 }
-                if ui.add(egui::Button::new(menu_icons::with_icon(None, "Color lookup (LUT, .cube)…"))).clicked() {
+                if ui.add(egui::Button::new(menu_icons::with_icon(None, tr("Таблица цветов (LUT, .cube)…")))).clicked() {
                     self.open_filter(FilterKind::ColorLookup);
                     ui.close_menu();
                 }
-                if ui.add(egui::Button::new(menu_icons::with_icon(None, "Recolor…"))).clicked() {
+                if ui.add(egui::Button::new(menu_icons::with_icon(None, tr("Перекрасить…")))).clicked() {
                     self.open_filter(FilterKind::Recolor);
                     ui.close_menu();
                 }
-                if ui.add(egui::Button::new(menu_icons::with_icon(None, "Liquify…"))).clicked() {
+                if ui.add(egui::Button::new(menu_icons::with_icon(None, tr("Пластика…")))).clicked() {
                     self.open_filter(FilterKind::Liquify);
                     ui.close_menu();
                 }
@@ -9758,7 +9758,7 @@ app.open_canvas_dialog(d == "resolution")
                             ui.close_menu();
                         }
                     }
-                    if ui.add(egui::Button::new(menu_icons::with_icon(None, "Tilt-shift…"))).clicked() {
+                    if ui.add(egui::Button::new(menu_icons::with_icon(None, tr("Тилт-шифт…")))).clicked() {
                         self.open_filter(FilterKind::TiltShift);
                         ui.close_menu();
                     }
@@ -9772,11 +9772,11 @@ app.open_canvas_dialog(d == "resolution")
                         ("Ретро-плёнка…", FilterKind::RetroFilm),
                         ("Карандашный рисунок…", FilterKind::Pencil),
                         ("Художественный…", FilterKind::Artistic),
-                        ("Bloom…", FilterKind::Bloom),
-                        ("Glitch…", FilterKind::Glitch),
-                        ("Halftone…", FilterKind::Halftone),
-                        ("Gradient Map…", FilterKind::GradientMap),
-                        ("Noise: Clouds, Billows, Ridges…", FilterKind::FractalNoise),
+                        ("Свечение…", FilterKind::Bloom),
+                        ("Глитч…", FilterKind::Glitch),
+                        ("Растр…", FilterKind::Halftone),
+                        ("Карта градиента…", FilterKind::GradientMap),
+                        ("Шум: облака, клубы, гребни…", FilterKind::FractalNoise),
                     ] {
                         if ui.add(menu_icons::button(item)).clicked() {
                             self.open_filter(kind);
@@ -9827,7 +9827,7 @@ app.open_canvas_dialog(d == "resolution")
                 self.plugins_menu(ui);
             });
             touch::top_menu(ui, keys::hint(tr("Вид(V)")), |ui| {
-                if ui.add(egui::Button::new(menu_icons::with_icon(None, "Tracing image…"))).clicked() {
+                if ui.add(egui::Button::new(menu_icons::with_icon(None, tr("Картинка для обводки…")))).clicked() {
                     self.show_trace = true;
                     ui.close_menu();
                 }
@@ -9899,7 +9899,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.close_menu();
                 }
                 let mut gray = self.gray_view;
-                if sai_ui::menu_checkbox(ui, &mut gray, "Grayscale view").on_hover_text("Shows the canvas in grey to check light and dark; the picture is not changed").clicked() {
+                if sai_ui::menu_checkbox(ui, &mut gray, tr("Вид в оттенках серого")).on_hover_text(tr("Показывает холст в сером, чтобы проверить свет и тень; картинка не меняется")).clicked() {
                     self.toggle_gray_view();
                     ui.close_menu();
                 }
@@ -9925,7 +9925,7 @@ app.open_canvas_dialog(d == "resolution")
                     ui.close_menu();
                 }
                 // a picker for brush files (on an iPad, dragging files into the page is awkward)
-                if ui.add(egui::Button::image_and_text(icons::image(ui.ctx(), "brush"), "Import brushes (Photoshop, Procreate, Krita, GIMP, SAI)…")).clicked() {
+                if ui.add(egui::Button::image_and_text(icons::image(ui.ctx(), "brush"), tr("Импорт кистей (Photoshop, Procreate, Krita, GIMP, SAI)…"))).clicked() {
                     let dir = paint_core::fs::current_dir().unwrap_or_default().join("x");
                     if !self.native_dialog(files::Ask::LibraryAdd, &dir) {
                         self.status = String::from(tr("Перетащите файлы кистей в окно — они попадут в библиотеку"));
@@ -9992,7 +9992,7 @@ app.open_canvas_dialog(d == "resolution")
                 if sai_ui::menu_checkbox(ui, &mut self.show_history, tr("История")).clicked() {
                     ui.close_menu();
                 }
-                if sai_ui::menu_checkbox(ui, &mut self.show_canvas_ref, "Reference: whole canvas").on_hover_text("A floating window with the whole picture, to check it while zoomed in").clicked() {
+                if sai_ui::menu_checkbox(ui, &mut self.show_canvas_ref, tr("Образец: весь холст")).on_hover_text(tr("Плавающее окно со всей картинкой, чтобы видеть её при увеличении")).clicked() {
                     ui.close_menu();
                 }
                 if ui.add(menu_icons::button("Опорная картинка…")).on_hover_text(tr("Или перетащите картинку в окно с Ctrl")).clicked() {
@@ -10002,7 +10002,7 @@ app.open_canvas_dialog(d == "resolution")
                     }
                     ui.close_menu();
                 }
-                if ui.button("Colour theme…").clicked() {
+                if ui.button(tr("Цветовая тема…")).clicked() {
                     self.show_theme = true;
                     ui.close_menu();
                 }
@@ -10028,12 +10028,12 @@ app.open_canvas_dialog(d == "resolution")
                         }
                     }
                     ui.separator();
-                    if ui.button("Custom: interface, text and icon size…").clicked() {
+                    if ui.button(tr("Своё: размер интерфейса, текста и значков…")).clicked() {
                         custom = true;
                         ui.close_menu();
                     }
                 });
-                if ui.add(egui::Button::new(menu_icons::with_icon(menu_icons::icon("Масштаб интерфейса"), "Interface size (menus, icons, text)…"))).clicked() {
+                if ui.add(egui::Button::new(menu_icons::with_icon(menu_icons::icon("Масштаб интерфейса"), tr("Размер интерфейса (меню, значки, текст)…")))).clicked() {
                     custom = true;
                     ui.close_menu();
                 }
@@ -10107,18 +10107,18 @@ app.open_canvas_dialog(d == "resolution")
                     self.opts_edit = Some(self.opts);
                     ui.close_menu();
                 }
-                if ui.button("Pen calibration…").clicked() {
+                if ui.button(tr("Настройка пера…")).clicked() {
                     self.show_pen_cal = true;
                     ui.close_menu();
                 }
                 ui.separator();
                 // the web version is a modified build: the link credits the original, and the
                 // original's update checks (Windows/Linux installers) do not apply to it
-                if MODIFIED && ui.add(menu_icons::button("Report a problem or suggest an idea…")).clicked() {
+                if MODIFIED && ui.add(menu_icons::button(tr("Сообщить о проблеме или предложить идею…"))).clicked() {
                     update::open_url(update::FEEDBACK);
                     ui.close_menu();
                 }
-                let repo_label = if MODIFIED { "Original GrazySAI on GitHub (MIT)" } else { "GrazySAI на GitHub" };
+                let repo_label = if MODIFIED { tr("Оригинальный GrazySAI на GitHub (MIT)") } else { "GrazySAI на GitHub" };
                 if ui.add(menu_icons::button(repo_label)).clicked() {
                     update::open_url(update::REPO);
                     ui.close_menu();
@@ -10277,7 +10277,7 @@ app.open_canvas_dialog(d == "resolution")
             {
                 self.view_flip = !self.view_flip;
             }
-            if ui.selectable_label(self.gray_view, "B/W").on_hover_text("Grayscale view: check light and dark (the picture is not changed)").clicked() {
+            if ui.selectable_label(self.gray_view, "B/W").on_hover_text(tr("Вид в сером: проверить свет и тень (картинка не меняется)")).clicked() {
                 self.toggle_gray_view();
             }
             // what was used last: colours, then brushes
@@ -10302,7 +10302,7 @@ app.open_canvas_dialog(d == "resolution")
                 .collect();
             for (i, name) in used {
                 let short: String = name.chars().take(10).collect();
-                if ui.small_button(short).on_hover_text(format!("Back to {name}")).clicked() {
+                if ui.small_button(short).on_hover_text(trf("Назад к «{0}»", &[&name])).clicked() {
                     self.tool = Tool::Brush;
                     self.brush = i;
                 }
@@ -10512,16 +10512,16 @@ app.open_canvas_dialog(d == "resolution")
         if self.color_views[4] {
             ui.horizontal_wrapped(|ui| {
                 let dir = paint_core::fs::current_dir().unwrap_or_default().join("x");
-                if ui.small_button("Import palette…").on_hover_text("Procreate .swatches, Adobe .ase, GIMP .gpl or Krita .kpl: becomes a new swatch set").clicked() {
+                if ui.small_button(tr("Импорт палитры…")).on_hover_text(tr("Procreate .swatches, Adobe .ase, GIMP .gpl или Krita .kpl: станет новым набором образцов")).clicked() {
                     self.native_dialog(files::Ask::Palette, &dir);
                 }
-                if ui.small_button("From picture…").on_hover_text("The main colours of a picture become a new swatch set").clicked() {
+                if ui.small_button(tr("Из картинки…")).on_hover_text(tr("Главные цвета картинки станут новым набором образцов")).clicked() {
                     self.native_dialog(files::Ask::PalettePicture, &dir);
                 }
-                if ui.small_button("From canvas").on_hover_text("The main colours of the picture on the canvas become a new swatch set").clicked() {
+                if ui.small_button(tr("С холста")).on_hover_text(tr("Главные цвета картинки на холсте станут новым набором образцов")).clicked() {
                     self.palette_from_canvas();
                 }
-                ui.add(egui::DragValue::new(&mut self.palette_count).range(2..=SWATCHES as u32).suffix(" colours")).on_hover_text("How many colours to take from a picture");
+                ui.add(egui::DragValue::new(&mut self.palette_count).range(2..=SWATCHES as u32).suffix(tr(" цветов"))).on_hover_text(tr("Сколько цветов взять из картинки"));
             });
             if self.swatch_sets.len() > 1 {
                 let mut pick = None;
@@ -10663,7 +10663,7 @@ app.open_canvas_dialog(d == "resolution")
             // ColorDrop: drag the colour onto the canvas to fill the area where it is let go
             if response.drag_started() && ui.input(|i| i.pointer.press_origin()).is_some_and(|q| fore.expand(2.0).contains(q)) && !self.transparent {
                 self.color_drop = true;
-                self.status = "ColorDrop: let go over the area to fill".to_string();
+                self.status = tr("ColorDrop: отпустите над областью, которую залить").to_string();
             }
             if self.color_drop {
                 if let Some(q) = ui.ctx().pointer_latest_pos() {
@@ -10980,7 +10980,7 @@ app.open_canvas_dialog(d == "resolution")
         if tool.clone {
             let picking = self.clone_pick;
             sai_ui::row(ui, "Source", lw, true, |ui| {
-                if ui.selectable_label(picking, "Set source").on_hover_text("Then tap the canvas where to copy from. With a keyboard: Alt+click").clicked() {
+                if ui.selectable_label(picking, tr("Задать источник")).on_hover_text(tr("Затем коснитесь холста там, откуда копировать. С клавиатурой: Alt+щелчок")).clicked() {
                     self.clone_pick = !picking;
                 }
             });
@@ -10997,7 +10997,7 @@ app.open_canvas_dialog(d == "resolution")
                 });
             });
             let pp = &mut tool.pixel_perfect;
-            sai_ui::row(ui, "Pixel perfect", lw, true, |ui| {
+            sai_ui::row(ui, tr("Пиксель в пиксель"), lw, true, |ui| {
                 ui.checkbox(pp, "").on_hover_text("1 px lines without doubled corner pixels (as in Aseprite)");
             });
         }
@@ -14356,7 +14356,7 @@ impl PaintApp {
                             ui.end_row();
                         }
                         FilterKind::ColorLookup => {
-                            ui.label("Look:");
+                            ui.label(tr("Образ:"));
                             egui::ComboBox::from_id_salt("lut_look").selected_text(f.lut_name.as_str()).show_ui(ui, |ui| {
                                 for (name, lut) in paint_core::filters::builtin_looks() {
                                     if ui.selectable_label(f.lut_name == name, name).clicked() {
@@ -14367,9 +14367,9 @@ impl PaintApp {
                                 }
                             });
                             ui.end_row();
-                            ui.label("File:");
+                            ui.label(tr("Файл:"));
                             ui.horizontal(|ui| {
-                                if ui.button("Load .cube…").clicked() {
+                                if ui.button(tr("Загрузить .cube…")).clicked() {
                                     want_lut = true;
                                 }
                                 if !paint_core::filters::builtin_looks().iter().any(|(n, _)| *n == f.lut_name) {
@@ -14377,19 +14377,19 @@ impl PaintApp {
                                 }
                             });
                             ui.end_row();
-                            ui.label("Strength:");
+                            ui.label(tr("Сила:"));
                             ch |= ui.add(egui::Slider::new(&mut f.lut_strength, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed();
                             ui.end_row();
                         }
                         FilterKind::Bloom => {
                             let pct = |v: f64, _: std::ops::RangeInclusive<usize>| format!("{:.0}%", v * 100.0);
-                            ui.label("Transition:");
-                            ch |= ui.add(egui::Slider::new(&mut f.bloom[0], 0.0..=1.0).custom_formatter(pct)).on_hover_text("Which tones glow: 0% all of them, higher only the lightest").changed();
+                            ui.label(tr("Переход:"));
+                            ch |= ui.add(egui::Slider::new(&mut f.bloom[0], 0.0..=1.0).custom_formatter(pct)).on_hover_text(tr("Какие тона светятся: 0% — все, больше — только самые светлые")).changed();
                             ui.end_row();
-                            ui.label("Size:");
+                            ui.label(tr("Размер"));
                             ch |= ui.add(egui::Slider::new(&mut f.bloom[1], 1.0..=200.0).logarithmic(true).suffix(" px")).changed();
                             ui.end_row();
-                            ui.label("Burn:");
+                            ui.label(tr("Затемнение"));
                             ch |= ui.add(egui::Slider::new(&mut f.bloom[2], 0.0..=1.0).custom_formatter(pct)).changed();
                             ui.end_row();
                         }
@@ -14397,7 +14397,7 @@ impl PaintApp {
                             use paint_core::filters::GlitchMode as G;
                             let pct = |v: f64, _: std::ops::RangeInclusive<usize>| format!("{:.0}%", v * 100.0);
                             let g = &mut f.glitch;
-                            ui.label("Effect:");
+                            ui.label(tr("Эффект:"));
                             ui.horizontal(|ui| {
                                 for (m, name) in [(G::Artifact, "Artifact"), (G::Wave, "Wave"), (G::Signal, "Signal"), (G::Diverge, "Diverge")] {
                                     if ui.selectable_label(g.mode == m, name).clicked() && g.mode != m {
@@ -14408,34 +14408,34 @@ impl PaintApp {
                             });
                             ui.end_row();
                             if g.mode == G::Diverge {
-                                for (i, name) in ["Red shift:", "Green shift:", "Blue shift:"].into_iter().enumerate() {
+                                for (i, name) in [tr("Сдвиг красного:"), tr("Сдвиг зелёного:"), tr("Сдвиг синего:")].into_iter().enumerate() {
                                     ui.label(name);
                                     ch |= ui.add(egui::Slider::new(&mut g.shift[i], -100.0..=100.0).suffix(" px")).changed();
                                     ui.end_row();
                                 }
-                                ui.label("Zoom:");
+                                ui.label(tr("Масштаб"));
                                 ch |= ui.add(egui::Slider::new(&mut g.zoom, 1.0..=10.0)).changed();
                                 ui.end_row();
                             } else {
-                                ui.label("Amount:");
+                                ui.label(tr("Количество:"));
                                 ch |= ui.add(egui::Slider::new(&mut g.amount, 0.0..=1.0).custom_formatter(pct)).changed();
                                 ui.end_row();
-                                ui.label(if g.mode == G::Wave { "Amplitude:" } else { "Block size:" });
+                                ui.label(if g.mode == G::Wave { tr("Амплитуда:") } else { tr("Размер блока:") });
                                 ch |= ui.add(egui::Slider::new(&mut g.size, 1.0..=200.0).logarithmic(true).suffix(" px")).changed();
                                 ui.end_row();
-                                ui.label(if g.mode == G::Wave { "Frequency:" } else { "Zoom:" });
+                                ui.label(if g.mode == G::Wave { tr("Частота:") } else { tr("Масштаб") });
                                 ch |= ui.add(egui::Slider::new(&mut g.zoom, 0.1..=10.0)).changed();
                                 ui.end_row();
                             }
-                            ui.label("Variation:");
-                            if ui.button("New random").clicked() {
+                            ui.label(tr("Вариант:"));
+                            if ui.button(tr("Новый случайный")).clicked() {
                                 g.seed = g.seed.wrapping_add(1);
                                 ch = true;
                             }
                             ui.end_row();
                         }
                         FilterKind::GradientMap => {
-                            ui.label("Gradient:");
+                            ui.label(tr("Градиент:"));
                             ui.vertical(|ui| {
                                 crate::layer_style::gradient_bar(ui, &f.gm_stops, 260.0);
                                 let mut remove = None;
@@ -14453,12 +14453,12 @@ impl PaintApp {
                                     ch = true;
                                 }
                                 ui.horizontal(|ui| {
-                                    if ui.button("Add colour").clicked() {
+                                    if ui.button(tr("Добавить цвет")).clicked() {
                                         let c = paint_core::adjust::Adjust::gradient_at(&f.gm_stops, 0.5).map(|v| (v * 255.0).round() as u8);
                                         f.gm_stops.push(paint_core::adjust::Stop { at: 0.5, color: c });
                                         ch = true;
                                     }
-                                    if ui.button("Reverse").clicked() {
+                                    if ui.button(tr("Обратный")).clicked() {
                                         for st in f.gm_stops.iter_mut() {
                                             st.at = 1.0 - st.at;
                                         }
@@ -14478,29 +14478,29 @@ impl PaintApp {
                                 }
                             });
                             ui.end_row();
-                            ui.label("Strength:");
+                            ui.label(tr("Сила:"));
                             ch |= ui.add(egui::Slider::new(&mut f.gm_strength, 0.0..=1.0)).changed();
                             ui.end_row();
                         }
                         FilterKind::FractalNoise => {
-                            ui.label("Type:");
+                            ui.label(tr("Тип:"));
                             ui.horizontal(|ui| {
                                 for (k, name) in [(0u8, "Clouds"), (1, "Billows"), (2, "Ridges")] {
                                     ch |= ui.selectable_value(&mut f.fn_kind, k, name).changed();
                                 }
                             });
                             ui.end_row();
-                            ui.label("Scale:");
+                            ui.label(tr("Масштаб:"));
                             ch |= ui.add(egui::Slider::new(&mut f.fn_scale, 4.0..=1000.0).logarithmic(true).suffix(" px")).changed();
                             ui.end_row();
-                            ui.label("Detail:");
+                            ui.label(tr("Детали"));
                             ch |= ui.add(egui::Slider::new(&mut f.fn_octaves, 1..=8)).changed();
                             ui.end_row();
-                            ui.label("Strength:");
+                            ui.label(tr("Сила:"));
                             ch |= ui.add(egui::Slider::new(&mut f.fn_strength, 0.0..=1.0)).changed();
                             ui.end_row();
                             ui.label("");
-                            if ui.button("New random").clicked() {
+                            if ui.button(tr("Новый случайный")).clicked() {
                                 f.fn_seed = (f.fn_seed * 7.13 + 1.37).fract() * 100.0 + 1.0;
                                 ch = true;
                             }
@@ -14508,9 +14508,9 @@ impl PaintApp {
                         }
                         FilterKind::Halftone => {
                             use paint_core::filters::HalftoneStyle as H;
-                            ui.label("Style:");
+                            ui.label(tr("Стиль"));
                             ui.horizontal(|ui| {
-                                for (st, name) in [(H::FullColor, "Full color"), (H::ScreenPrint, "Screen print"), (H::Newspaper, "Newspaper")] {
+                                for (st, name) in [(H::FullColor, tr("Полноцветный")), (H::ScreenPrint, tr("Шелкография")), (H::Newspaper, tr("Газета"))] {
                                     if ui.selectable_label(f.ht_style == st, name).clicked() && f.ht_style != st {
                                         f.ht_style = st;
                                         ch = true;
@@ -14518,7 +14518,7 @@ impl PaintApp {
                                 }
                             });
                             ui.end_row();
-                            ui.label("Dot size:");
+                            ui.label(tr("Размер точки:"));
                             ch |= ui.add(egui::Slider::new(&mut f.ht_size, 2.0..=80.0).logarithmic(true).suffix(" px")).changed();
                             ui.end_row();
                         }
@@ -14528,7 +14528,7 @@ impl PaintApp {
                                 ui.painter().rect_filled(r, 2.0, Color32::from_rgb((c[0] * 255.0) as u8, (c[1] * 255.0) as u8, (c[2] * 255.0) as u8));
                                 ui.painter().rect_stroke(r, 2.0, egui::Stroke::new(1.0_f32, Color32::from_gray(90)));
                             };
-                            ui.label("Replace:");
+                            ui.label(tr("Заменить"));
                             match f.rc_from {
                                 Some(c) => sw(ui, c),
                                 None => {
@@ -14542,49 +14542,49 @@ impl PaintApp {
                                 f.rc_to = to;
                                 ch = true;
                             }
-                            ui.label("With:");
+                            ui.label(tr("На:"));
                             sw(ui, f.rc_to);
                             ui.end_row();
-                            ui.label("Tolerance:");
+                            ui.label(tr("Допуск"));
                             ch |= ui.add(egui::Slider::new(&mut f.rc_tol, 0.01..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed();
                             ui.end_row();
-                            ui.label("Softness:");
+                            ui.label(tr("Мягкость:"));
                             ch |= ui.add(egui::Slider::new(&mut f.rc_soft, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed();
                             ui.end_row();
                         }
                         FilterKind::Liquify => {
                             use paint_core::filters::LiquifyMode as L;
-                            ui.label("Brush:");
+                            ui.label(tr("Кисть"));
                             ui.horizontal_wrapped(|ui| {
                                 for (m, n) in [(L::Push, "Push"), (L::TwirlRight, "Twirl ↻"), (L::TwirlLeft, "Twirl ↺"), (L::Pinch, "Pinch"), (L::Bloat, "Bloat"), (L::Restore, "Restore")] {
                                     ui.selectable_value(&mut f.lq_mode, m, n);
                                 }
                             });
                             ui.end_row();
-                            ui.label("Size:");
+                            ui.label(tr("Размер"));
                             ui.add(egui::Slider::new(&mut f.lq_size, 5.0..=1000.0).logarithmic(true).suffix(" px"));
                             ui.end_row();
-                            ui.label("Strength:");
+                            ui.label(tr("Сила:"));
                             ui.add(egui::Slider::new(&mut f.lq_strength, 0.05..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
                             ui.end_row();
                             ui.label("");
-                            ui.label("Drag on the canvas. Twirl, pinch and bloat grow as you move over the same spot.");
+                            ui.label(tr("Тяните по холсту. Скручивание, сжатие и вздутие растут, пока вы водите по одному месту."));
                             ui.end_row();
                         }
                         FilterKind::TiltShift => {
-                            ui.label("Blur:");
+                            ui.label(tr("Размытие"));
                             ch |= ui.add(egui::Slider::new(&mut f.radius, 1.0..=100.0).logarithmic(true).suffix(" px")).changed();
                             ui.end_row();
-                            ui.label("Sharp band at:");
+                            ui.label(tr("Резкая полоса на:"));
                             ch |= ui.add(egui::Slider::new(&mut f.ts_center, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}% from top", v * 100.0))).changed();
                             ui.end_row();
-                            ui.label("Band width:");
+                            ui.label(tr("Ширина полосы:"));
                             ch |= ui.add(egui::Slider::new(&mut f.ts_focus, 0.0..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed();
                             ui.end_row();
-                            ui.label("Soft edge:");
+                            ui.label(tr("Мягкий край:"));
                             ch |= ui.add(egui::Slider::new(&mut f.ts_falloff, 0.01..=1.0).custom_formatter(|v, _| format!("{:.0}%", v * 100.0))).changed();
                             ui.end_row();
-                            ui.label("Angle:");
+                            ui.label(tr("Угол:"));
                             ch |= ui.add(egui::Slider::new(&mut f.ts_angle, -90.0..=90.0).suffix("°")).changed();
                             ui.end_row();
                         }
@@ -14982,7 +14982,7 @@ impl PaintApp {
         if self.show_about {
             let mut open = true;
             egui::Window::new(tr("О программе")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-                ui.label(format!("Paintsane {} — a modified version of GrazySAI by grazyping.", env!("CARGO_PKG_VERSION")));
+                ui.label(trf("Paintsane {0} — изменённая версия GrazySAI от grazyping.", &[&env!("CARGO_PKG_VERSION")]));
                 ui.horizontal(|ui| {
                     ui.label(tr("Исходный код:"));
                     if ui.link("github.com/grazyping/GrazySAI").clicked() {
@@ -14992,8 +14992,8 @@ impl PaintApp {
                 ui.label(tr("Открывает .sai2 (растровые слои, папки, контур, фигуры), рисует кистью образца."));
                 if MODIFIED {
                     ui.separator();
-                    ui.label("Paintsane is a modified version of GrazySAI (Windows PC and web browsers, iPad included), not an official GrazySAI release. Added here: web and offline support, Apple Pencil calibration, interface size, Procreate/Photoshop brush and pattern import, colour lookup, tilt-shift, Liquify, QuickShape, tracing image and more.");
-                    ui.label("Based on GrazySAI by grazyping, used under the MIT licence:");
+                    ui.label(tr("Paintsane — изменённая версия GrazySAI (ПК с Windows и браузеры, включая iPad), не официальный выпуск GrazySAI. Добавлено: работа в браузере и без сети, настройка Apple Pencil, размер интерфейса, импорт кистей и узоров Procreate/Photoshop, таблицы цветов, тилт-шифт, пластика, QuickShape, картинка для обводки и другое."));
+                    ui.label(tr("Основано на GrazySAI от grazyping по лицензии MIT:"));
                     egui::ScrollArea::vertical().max_height(160.0).show(ui, |ui| {
                         ui.label(egui::RichText::new(include_str!("../../../LICENSE")).small().monospace());
                     });
@@ -15027,7 +15027,7 @@ impl PaintApp {
             }
             if self.show_canvas_ref {
                 let mut open = true;
-                egui::Window::new("Reference").id(egui::Id::new("canvas_ref")).open(&mut open).default_size([260.0, 220.0]).resizable(true).show(ctx, |ui| self.navigator(ui));
+                egui::Window::new(tr("Образец")).id(egui::Id::new("canvas_ref")).open(&mut open).default_size([260.0, 220.0]).resizable(true).show(ctx, |ui| self.navigator(ui));
                 self.show_canvas_ref = open;
             }
         }
@@ -15167,26 +15167,26 @@ impl PaintApp {
         let mut load = false;
         let mut remove = false;
         let (w, h) = (self.doc.width as f32, self.doc.height as f32);
-        egui::Window::new("Tracing image").id(egui::Id::new("trace_win")).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
+        egui::Window::new(tr("Картинка для обводки")).id(egui::Id::new("trace_win")).open(&mut open).resizable(false).collapsible(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                load = ui.button(if self.trace.is_some() { "Change image…" } else { "Load image…" }).clicked();
+                load = ui.button(if self.trace.is_some() { tr("Сменить картинку…") } else { tr("Загрузить картинку…") }).clicked();
                 if self.trace.is_some() {
-                    remove = ui.button("Remove").clicked();
+                    remove = ui.button(tr("Убрать")).clicked();
                 }
             });
             let Some(t) = self.trace.as_mut() else {
-                ui.label("Shown over the canvas to paint over; it is never part of the picture or the saved file.");
+                ui.label(tr("Показывается поверх холста, чтобы обводить; никогда не входит в картинку и в сохранённый файл."));
                 return;
             };
             ui.label(&t.name);
-            ui.checkbox(&mut t.visible, "Show");
-            ui.add(egui::Slider::new(&mut t.opacity, 0.0..=1.0).text("Opacity").custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
-            ui.checkbox(&mut t.auto_color, "Automatic colour: each stroke takes the image's colour where it starts");
+            ui.checkbox(&mut t.visible, tr("Показать"));
+            ui.add(egui::Slider::new(&mut t.opacity, 0.0..=1.0).text(tr("Непрозрачность")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+            ui.checkbox(&mut t.auto_color, tr("Автоцвет: каждый мазок берёт цвет картинки там, где начинается"));
             ui.separator();
-            ui.add(egui::Slider::new(&mut t.scale, 0.1..=4.0).logarithmic(true).text("Size").custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
-            ui.add(egui::Slider::new(&mut t.offset[0], -w..=w).text("Move sideways").suffix(" px"));
-            ui.add(egui::Slider::new(&mut t.offset[1], -h..=h).text("Move up/down").suffix(" px"));
-            if ui.button("Fit to canvas").clicked() {
+            ui.add(egui::Slider::new(&mut t.scale, 0.1..=4.0).logarithmic(true).text(tr("Размер")).custom_formatter(|v, _| format!("{:.0}%", v * 100.0)));
+            ui.add(egui::Slider::new(&mut t.offset[0], -w..=w).text(tr("Сдвиг вбок")).suffix(" px"));
+            ui.add(egui::Slider::new(&mut t.offset[1], -h..=h).text(tr("Сдвиг вверх/вниз")).suffix(" px"));
+            if ui.button(tr("Вписать в холст")).clicked() {
                 t.scale = 1.0;
                 t.offset = [0.0, 0.0];
             }
@@ -15208,47 +15208,47 @@ impl PaintApp {
         let mut open = true;
         let mut chosen: Option<Option<sai_ui::Theme>> = None;
         let cur = sai_ui::theme();
-        egui::Window::new("Colour theme").id(egui::Id::new("theme_win")).open(&mut open).resizable(false).show(ctx, |ui| {
-            ui.label("Ready themes:");
+        egui::Window::new(tr("Цветовая тема")).id(egui::Id::new("theme_win")).open(&mut open).resizable(false).show(ctx, |ui| {
+            ui.label(tr("Готовые темы:"));
             ui.horizontal_wrapped(|ui| {
-                if ui.selectable_label(cur.is_none() && !self.dark_theme, "Light (SAI)").clicked() {
+                if ui.selectable_label(cur.is_none() && !self.dark_theme, tr("Светлая (SAI)")).clicked() {
                     self.dark_theme = false;
                     chosen = Some(None);
                 }
-                if ui.selectable_label(cur.is_none() && self.dark_theme, "Dark").clicked() {
+                if ui.selectable_label(cur.is_none() && self.dark_theme, tr("Тёмный")).clicked() {
                     self.dark_theme = true;
                     chosen = Some(None);
                 }
                 for (name, t) in sai_ui::Theme::PRESETS {
                     let c = |c: [u8; 3]| Color32::from_rgb(c[0], c[1], c[2]);
-                    let r = ui.add(egui::Button::new(egui::RichText::new(name).color(c(t.text))).fill(c(t.field)).stroke(egui::Stroke::new(2.0_f32, c(t.accent))));
+                    let r = ui.add(egui::Button::new(egui::RichText::new(tr(name)).color(c(t.text))).fill(c(t.field)).stroke(egui::Stroke::new(2.0_f32, c(t.accent))));
                     if r.clicked() {
                         chosen = Some(Some(t));
                     }
                 }
             });
             ui.separator();
-            ui.label("Your own theme:");
+            ui.label(tr("Своя тема:"));
             let mut t = cur.unwrap_or(sai_ui::Theme::PRESETS[0].1);
             let mut ch = false;
             egui::Grid::new("theme_grid").num_columns(2).show(ui, |ui| {
-                ui.label("Background");
+                ui.label(tr("Фон панелей"));
                 ch |= ui.color_edit_button_srgb(&mut t.field).changed();
                 ui.end_row();
-                ui.label("Text");
+                ui.label(tr("Текст"));
                 ch |= ui.color_edit_button_srgb(&mut t.text).changed();
                 ui.end_row();
-                ui.label("Accent");
+                ui.label(tr("Акцент"));
                 ch |= ui.color_edit_button_srgb(&mut t.accent).changed();
                 ui.end_row();
-                ui.label("Around the canvas");
+                ui.label(tr("Вокруг холста"));
                 ui.horizontal(|ui| {
                     let mut c = t.around.unwrap_or([128, 128, 128]);
                     if ui.color_edit_button_srgb(&mut c).changed() {
                         t.around = Some(c);
                         ch = true;
                     }
-                    if t.around.is_some() && ui.small_button("Auto").on_hover_text("Mixed from the other colours").clicked() {
+                    if t.around.is_some() && ui.small_button(tr("Авто")).on_hover_text(tr("Смешан из остальных цветов")).clicked() {
                         t.around = None;
                         ch = true;
                     }
@@ -15258,11 +15258,11 @@ impl PaintApp {
             if ch {
                 chosen = Some(Some(t));
             }
-            ui.weak("Panels, buttons and borders are mixed from these three colours. The canvas and the picture's colours do not change.");
+            ui.weak(tr("Панели, кнопки и рамки смешиваются из этих трёх цветов. Холст и цвета картинки не меняются."));
             ui.horizontal(|ui| {
-                ui.label("Theme code:");
+                ui.label(tr("Код темы:"));
                 let mut code = t.to_text();
-                if ui.add(egui::TextEdit::singleline(&mut code).desired_width(170.0)).on_hover_text("Copy it to share the theme, or paste a code here").changed() {
+                if ui.add(egui::TextEdit::singleline(&mut code).desired_width(170.0)).on_hover_text(tr("Скопируйте, чтобы поделиться темой, или вставьте код сюда")).changed() {
                     if let Some(n) = sai_ui::Theme::from_text(&code) {
                         chosen = Some(Some(n));
                     }
@@ -15443,12 +15443,12 @@ impl PaintApp {
         let mut open = true;
         let before = self.win;
         let pct = |v: f64, _: std::ops::RangeInclusive<usize>| format!("{:.0}%", v * 100.0);
-        egui::Window::new("Interface size").id(egui::Id::new("ui_size")).open(&mut open).resizable(false).collapsible(false).anchor(egui::Align2::CENTER_TOP, [0.0, 60.0]).show(ctx, |ui| {
+        egui::Window::new(tr("Размер интерфейса")).id(egui::Id::new("ui_size")).open(&mut open).resizable(false).collapsible(false).anchor(egui::Align2::CENTER_TOP, [0.0, 60.0]).show(ctx, |ui| {
             let w = &mut self.win;
             egui::Grid::new("ui_size_grid").num_columns(4).spacing([6.0, 8.0]).show(ui, |ui| {
                 // the whole interface: applied when the slider is let go (the window itself
                 // changes size with it, which would move the slider under the finger)
-                ui.label("Everything:");
+                ui.label(tr("Всё:"));
                 let mut z = self.ui_size_drag.unwrap_or(w.ui_scale);
                 let minus = ui.button(" − ").clicked();
                 let r = ui.add(egui::Slider::new(&mut z, 0.5..=3.0).step_by(0.05).custom_formatter(pct));
@@ -15468,7 +15468,7 @@ impl PaintApp {
                     self.ui_size_drag = None;
                 }
                 ui.end_row();
-                for (name, v) in [("Text:", &mut w.text_scale), ("Icons and buttons:", &mut w.icon_scale)] {
+                for (name, v) in [(tr("Текст:"), &mut w.text_scale), (tr("Значки и кнопки:"), &mut w.icon_scale)] {
                     ui.label(name);
                     if ui.button(" − ").clicked() {
                         *v = (*v - 0.05).max(0.5);
@@ -15479,7 +15479,7 @@ impl PaintApp {
                     }
                     ui.end_row();
                 }
-                ui.label("Touch size:");
+                ui.label(tr("Для пальцев:"));
                 if ui.button(" − ").clicked() {
                     w.touch_scale = (w.touch_scale - 0.1).max(1.0);
                 }
@@ -15489,10 +15489,10 @@ impl PaintApp {
                 }
                 ui.end_row();
             });
-            ui.weak("Touch size: more room and a bigger tap area around buttons, menus and sliders, for fingers, without making pictures and text bigger.");
-            ui.weak("Everything: menus, panels, icons and text together. Text and Icons and buttons come on top of it; bigger buttons are easier to tap with a finger.");
+            ui.weak(tr("Для пальцев: больше места и шире область касания у кнопок, меню и ползунков, без увеличения картинок и текста."));
+            ui.weak(tr("Всё: меню, панели, значки и текст вместе. «Текст» и «Значки и кнопки» добавляются сверху; крупные кнопки проще нажимать пальцем."));
             ui.horizontal(|ui| {
-                ui.label("Ready-made:");
+                ui.label(tr("Готовые:"));
                 for (name, z, t, i, k) in [("Standard", 1.0, 1.0, 1.0, 1.0), ("Touch", 1.1, 1.0, 1.1, 1.5), ("Large", 1.4, 1.1, 1.2, 1.6)] {
                     if ui.button(name).clicked() {
                         (w.ui_scale, w.text_scale, w.icon_scale, w.touch_scale) = (z, t, i, k);
@@ -15523,37 +15523,37 @@ impl PaintApp {
         }
         let mut open = true;
         let before = self.opts;
-        egui::Window::new("Pen calibration").id(egui::Id::new("pen_cal")).open(&mut open).resizable(false).default_width(330.0).default_pos(ctx.screen_rect().center() - Vec2::new(165.0, 220.0)).show(ctx, |ui| {
+        egui::Window::new(tr("Настройка пера")).id(egui::Id::new("pen_cal")).open(&mut open).resizable(false).default_width(330.0).default_pos(ctx.screen_rect().center() - Vec2::new(165.0, 220.0)).show(ctx, |ui| {
             let o = &mut self.opts;
             let raw = self.last_raw.clamp(0.0, 1.0);
             let out = o.pressure_curve.apply((raw * o.pressure_gain).clamp(0.0, 1.0));
-            ui.label(format!("Last pressure: pen {:.0}%  →  brush {:.0}%", raw * 100.0, out * 100.0));
+            ui.label(trf("Последний нажим: перо {0}%  →  кисть {1}%", &[&format!("{:.0}", raw * 100.0), &format!("{:.0}", out * 100.0)]));
             ui.add(egui::ProgressBar::new(out).desired_width(300.0));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                ui.label("Sensitivity:");
+                ui.label(tr("Чувствительность:"));
                 ui.add(egui::Slider::new(&mut o.pressure_gain, 0.5..=5.0).step_by(0.05).fixed_decimals(2));
-            }).response.on_hover_text("Higher = less force needed for a full-strength stroke");
+            }).response.on_hover_text(tr("Больше — меньше силы нужно для мазка в полную силу"));
             ui.horizontal(|ui| {
-                ui.label("Feel:");
-                if ui.button("Soft").on_hover_text("Light touches already give strong strokes").clicked() {
+                ui.label(tr("Ощущение:"));
+                if ui.button(tr("Мягкое")).on_hover_text(tr("Даже лёгкое касание даёт сильный мазок")).clicked() {
                     o.pressure_curve.points = [[0.25, 0.48], [0.6, 0.86]];
                 }
-                if ui.button("Normal").clicked() {
+                if ui.button(tr("Обычный")).clicked() {
                     o.pressure_curve = paint_core::curve::PressureCurve::default();
                 }
-                if ui.button("Firm").on_hover_text("Needs more force; fine control of light lines").clicked() {
+                if ui.button(tr("Твёрдое")).on_hover_text(tr("Нужно больше силы; тонкий контроль лёгких линий")).clicked() {
                     o.pressure_curve.points = [[0.4, 0.22], [0.75, 0.58]];
                 }
             });
             ui.horizontal(|ui| {
                 sai_ui::curve_editor(ui, &mut o.pressure_curve, 120.0);
                 ui.vertical(|ui| {
-                    ui.weak("Across: pen pressure (after sensitivity). Up: brush pressure. Drag the points.");
+                    ui.weak(tr("По горизонтали: нажим пера (после чувствительности). По вертикали: нажим кисти. Тяните точки."));
                 });
             });
             ui.horizontal(|ui| {
-                ui.label("Minimum pressure:");
+                ui.label(tr("Минимальный нажим:"));
                 let mut v = o.min_pressure * 100.0;
                 if ui.add(egui::DragValue::new(&mut v).range(0.0..=90.0).suffix("%")).changed() {
                     o.min_pressure = (v / 100.0).clamp(0.0, 0.9);
@@ -15567,21 +15567,21 @@ impl PaintApp {
             let mut cal_gain: Option<f32> = None;
             match self.pen_cal.as_ref() {
                 None => {
-                    ui.label("Measure your own pressure: start, draw a few strokes on the canvas with your normal firm pressure, then finish.");
-                    cal_start = ui.button("Start calibration").clicked();
+                    ui.label(tr("Измерьте свой нажим: начните, проведите несколько мазков по холсту с обычным твёрдым нажимом, затем завершите."));
+                    cal_start = ui.button(tr("Начать настройку")).clicked();
                 }
                 Some(samples) => {
                     let peak = samples.iter().copied().fold(0.0f32, f32::max);
-                    ui.label(format!("Draw now… {} samples, strongest {:.0}%", samples.len(), peak * 100.0));
+                    ui.label(trf("Рисуйте… отсчётов: {0}, сильнейший {1}%", &[&samples.len(), &format!("{:.0}", peak * 100.0)]));
                     ui.horizontal(|ui| {
-                        if ui.add_enabled(samples.len() >= 20, egui::Button::new("Finish")).clicked() {
+                        if ui.add_enabled(samples.len() >= 20, egui::Button::new(tr("Завершить"))).clicked() {
                             let mut v = samples.clone();
                             v.sort_by(f32::total_cmp);
                             // your firm strokes (95th percentile) become full strength
                             let firm = v[(v.len() * 95 / 100).min(v.len() - 1)].max(0.05);
                             cal_gain = Some((1.0 / firm).clamp(0.5, 5.0));
                         }
-                        cal_stop = ui.button("Cancel").clicked();
+                        cal_stop = ui.button(tr("Отмена")).clicked();
                     });
                 }
             }
@@ -15596,12 +15596,12 @@ impl PaintApp {
                 self.pen_cal = None;
             }
             ui.separator();
-            ui.checkbox(&mut o.finger_rotate, "Two fingers rotate the canvas (snaps to straight near 0°, 90°, 180°)");
+            ui.checkbox(&mut o.finger_rotate, tr("Два пальца поворачивают холст (у 0°, 90°, 180° выравнивается)"));
             if cfg!(target_arch = "wasm32") {
-                ui.checkbox(&mut o.finger_pan, "Fingers move and zoom the canvas once the Pencil is used");
-                ui.checkbox(&mut o.hold_menu, "Hold one finger still: quick menu with colours and brushes (instead of picking a colour)");
-                ui.checkbox(&mut o.gestures, "Finger gestures: two-finger tap = undo, three-finger tap = redo, hold one finger still = pick colour");
-                ui.weak("Apple Pencil tilt is sent to brushes that use tilt. Squeeze and barrel roll are not available to web pages.");
+                ui.checkbox(&mut o.finger_pan, tr("Пальцы двигают и масштабируют холст, как только используется Pencil"));
+                ui.checkbox(&mut o.hold_menu, tr("Палец, удержанный на месте: быстрое меню с цветами и кистями (вместо выбора цвета)"));
+                ui.checkbox(&mut o.gestures, tr("Жесты пальцами: касание двумя — отменить, тремя — повторить, удержание одного — взять цвет"));
+                ui.weak(tr("Наклон Apple Pencil передаётся кистям, которые его используют. Сжатие и вращение пера веб-страницам недоступны."));
             }
         });
         if !open {
@@ -15628,10 +15628,10 @@ impl PaintApp {
             ui.checkbox(&mut o.scrubby_zoom, tr("Инструмент «Масштаб»: перетаскивание влево и вправо"));
             ui.checkbox(&mut o.size_relative, tr("Клавиши размера кисти меняют его на четверть, а не по списку"));
             head(ui, "QuickShape");
-            ui.checkbox(&mut o.quickshape, "QuickShape: hold the pen still at the end of a stroke to make it a clean line, circle, ellipse, triangle or rectangle");
+            ui.checkbox(&mut o.quickshape, tr("QuickShape: задержите перо в конце мазка, чтобы получить ровную линию, круг, эллипс, треугольник или прямоугольник"));
             ui.add_enabled_ui(o.quickshape, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Hold for, ms:");
+                    ui.label(tr("Держать, мс:"));
                     ui.add(egui::DragValue::new(&mut o.quickshape_ms).range(200..=2000).speed(10));
                 });
             });
@@ -15697,7 +15697,7 @@ impl PaintApp {
             if !cfg!(target_arch = "wasm32") {
                 head(ui, "Graphics (restart needed)");
                 ui.horizontal(|ui| {
-                    ui.label("Draw the window with:");
+                    ui.label(tr("Рисовать окно через:"));
                     let names = ["OpenGL (lowest pen delay)", "Automatic: DirectX 12 or Vulkan", "DirectX 12", "Vulkan"];
                     let mut sel = if !o.renderer_wgpu { 0 } else { 1 + o.gpu_api as usize };
                     egui::ComboBox::from_id_salt("gpu_api").selected_text(names[sel]).width(220.0).show_ui(ui, |ui| {
@@ -15709,11 +15709,11 @@ impl PaintApp {
                     if sel > 0 {
                         o.gpu_api = (sel - 1) as u8;
                     }
-                }).response.on_hover_text("If the chosen way does not start, the program goes back to OpenGL by itself. DirectX 12 and Vulkan can be smoother on big canvases; OpenGL gives the least delay for some pens.");
-                ui.checkbox(&mut o.gpu_high, "Use the most powerful graphics card (laptops with two)").on_hover_text("With DirectX 12 or Vulkan: asks Windows for the separate graphics card instead of the built-in one");
+                }).response.on_hover_text(tr("Если выбранный способ не запустится, программа сама вернётся к OpenGL. DirectX 12 и Vulkan бывают плавнее на больших холстах; OpenGL даёт наименьшую задержку для некоторых перьев."));
+                ui.checkbox(&mut o.gpu_high, tr("Использовать самую мощную видеокарту (ноутбуки с двумя)")).on_hover_text(tr("С DirectX 12 или Vulkan: просит у Windows отдельную видеокарту вместо встроенной"));
             }
             ui.add_space(6.0);
-            ui.checkbox(&mut o.light, "Light mode for old computers").on_hover_text("Keeps far less of the canvas ready on screen (64 MB instead of 384 MB), at most 128 MB of undo in memory and no browser timelapse. Scrolling far may redraw a moment later.");
+            ui.checkbox(&mut o.light, tr("Лёгкий режим для старых компьютеров")).on_hover_text(tr("Держит гораздо меньше холста готовым на экране (64 МБ вместо 384 МБ), не больше 128 МБ отмены в памяти и без таймлапса в браузере. При дальней прокрутке перерисовка может слегка запаздывать."));
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ok = ui.button("OK").clicked();

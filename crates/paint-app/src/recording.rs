@@ -196,11 +196,11 @@ impl PaintApp {
             #[cfg(target_arch = "wasm32")]
             {
                 ui.separator();
-                if ui.add_enabled(self.tl_job.is_none(), egui::Button::new("Timelapse as GIF (one tap)")).on_hover_text("A 15-second GIF of how the picture was drawn").clicked() {
+                if ui.add_enabled(self.tl_job.is_none(), egui::Button::new(tr("Таймлапс в GIF (одно касание)"))).on_hover_text(tr("15-секундный GIF о том, как рисовалась картинка")).clicked() {
                     self.timelapse_gif();
                     ui.close_menu();
                 }
-                if ui.checkbox(&mut self.tl_on, "Keep a timelapse while drawing").changed() {
+                if ui.checkbox(&mut self.tl_on, tr("Записывать таймлапс во время рисования")).changed() {
                     if !self.tl_on {
                         self.tl = None;
                         self.doc.journal = None;
@@ -208,24 +208,24 @@ impl PaintApp {
                     self.save_settings();
                 }
                 if self.opts.light {
-                    ui.weak("Off in light mode (see Settings)");
+                    ui.weak(tr("Выключено в лёгком режиме (см. Настройки)"));
                 } else if let Some(t) = &self.tl {
                     ui.weak(format!("{} frames, {}", t.frames(), size_text(t.bytes() as u64)));
                 }
             }
             ui.separator();
             #[cfg(not(target_arch = "wasm32"))]
-            if ui.add_enabled(self.rec_job.is_none(), egui::Button::new("Timelapse as GIF (one tap)")).on_hover_text("Saves the recording as a 15-second GIF; starts recording first if nothing is recorded yet").clicked() {
+            if ui.add_enabled(self.rec_job.is_none(), egui::Button::new(tr("Таймлапс в GIF (одно касание)"))).on_hover_text(tr("Сохраняет запись как 15-секундный GIF; если записи ещё нет, сначала начинает её")).clicked() {
                 self.quick_timelapse(2);
                 ui.close_menu();
             }
             #[cfg(not(target_arch = "wasm32"))]
-            if ui.add_enabled(self.rec_job.is_none(), egui::Button::new("Timelapse as MP4 video (one tap)")).on_hover_text("Needs ffmpeg installed (ffmpeg.org)").clicked() {
+            if ui.add_enabled(self.rec_job.is_none(), egui::Button::new(tr("Таймлапс в видео MP4 (одно касание)"))).on_hover_text(tr("Нужен установленный ffmpeg (ffmpeg.org)")).clicked() {
                 self.quick_timelapse(3);
                 ui.close_menu();
             }
             #[cfg(not(target_arch = "wasm32"))]
-            ui.checkbox(&mut self.auto_record, "Record every drawing automatically").on_hover_text("Recording starts with the first stroke. It is written to a file, not kept in memory.");
+            ui.checkbox(&mut self.auto_record, tr("Записывать каждый рисунок автоматически")).on_hover_text(tr("Запись начинается с первого мазка. Она пишется в файл, а не хранится в памяти."));
             if cfg!(target_arch = "wasm32") {
                 return;
             }
@@ -250,15 +250,15 @@ impl PaintApp {
                 Some(Ok(bytes)) => {
                     let name = format!("{}-timelapse.gif", self.file_name().trim_end_matches(".sai2"));
                     crate::web::download(Path::new(&name), &bytes);
-                    self.status = format!("Timelapse saved: {name} ({})", size_text(bytes.len() as u64));
+                    self.status = trf("Таймлапс сохранён: {0} ({1})", &[&name, &size_text(bytes.len() as u64)]);
                     self.tl_job = None;
                 }
                 Some(Err(e)) => {
-                    self.status = format!("Timelapse failed: {e}");
+                    self.status = trf("Таймлапс не получился: {0}", &[&e]);
                     self.tl_job = None;
                 }
                 None => {
-                    self.status = format!("Making the timelapse GIF: {:.0} %", job.progress() * 100.0);
+                    self.status = trf("Создаю GIF таймлапса: {0} %", &[&format!("{:.0}", job.progress() * 100.0)]);
                     ctx.request_repaint();
                 }
             }
@@ -271,12 +271,12 @@ impl PaintApp {
         if !self.tl_on {
             self.tl_on = true;
             self.save_settings();
-            self.status = String::from("Timelapse started: draw, then tap again to save it");
+            self.status = String::from(tr("Таймлапс начат: рисуйте, затем коснитесь ещё раз, чтобы сохранить"));
             return;
         }
         match self.tl.as_ref().and_then(|t| crate::timelapse::start_gif(t, 15.0)) {
             Some(job) => self.tl_job = Some(job),
-            None => self.status = String::from("Nothing recorded yet: draw first"),
+            None => self.status = String::from(tr("Ещё ничего не записано: сначала рисуйте")),
         }
     }
 
@@ -285,7 +285,7 @@ impl PaintApp {
     pub(crate) fn quick_timelapse(&mut self, format: u8) {
         let Some(file) = self.record_file() else {
             self.start_recording();
-            self.status = String::from("Recording started: draw, then tap Timelapse again to save it");
+            self.status = String::from(tr("Запись начата: рисуйте, затем снова нажмите «Таймлапс», чтобы сохранить"));
             return;
         };
         self.open_record_export(file);
@@ -353,14 +353,14 @@ impl PaintApp {
             ui.add(egui::Slider::new(&mut d.max_side, 256..=3840).suffix(" px").text(tr("Большая сторона кадра")));
             ui.add(egui::Slider::new(&mut d.hold, 0.0..=10.0).suffix(" s").text(tr("Показ готовой картинки в конце")));
             ui.horizontal(|ui| {
-                ui.label("Format");
-                ui.selectable_value(&mut d.format, 0, "Animated PNG");
+                ui.label(tr("Формат"));
+                ui.selectable_value(&mut d.format, 0, tr("Анимированный PNG"));
                 ui.selectable_value(&mut d.format, 2, "GIF");
                 #[cfg(not(target_arch = "wasm32"))]
-                ui.selectable_value(&mut d.format, 3, "MP4 video").on_hover_text("Needs ffmpeg installed (ffmpeg.org)");
+                ui.selectable_value(&mut d.format, 3, tr("Видео MP4")).on_hover_text(tr("Нужен установленный ffmpeg (ffmpeg.org)"));
             });
             if d.format == 2 {
-                ui.weak("GIF: 256 colours per frame, plays everywhere (chat, web). Keep the frame small for a small file.");
+                ui.weak(tr("GIF: 256 цветов на кадр, играет везде (чаты, веб). Небольшой кадр — небольшой файл."));
             }
             ui.checkbox(&mut d.watermark, tr("Водяной знак (настройки — «Файл → Водяной знак…»)"));
             ui.horizontal(|ui| {

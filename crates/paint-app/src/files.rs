@@ -101,7 +101,7 @@ pub fn ask(ask: Ask, suggested: &Path, ctx: &eframe::egui::Context) -> Pending {
         ),
         Ask::LibraryAdd => (
             tr("Добавить кисти в библиотеку"),
-            vec![("Brushes (SAI 2, Clip Studio, Krita, Photoshop, GIMP, Procreate, MyPaint, GrazySAI)".to_string(), vec!["saitdat", "saitgrp", "sut", "bfps", "kpp", "bundle", "abr", "gbr", "gih", "gsbrush", "gsbrushes", "brushset", "brush", "myb"])],
+            vec![(tr("Кисти (SAI 2, Clip Studio, Krita, Photoshop, GIMP, Procreate, MyPaint, GrazySAI)").to_string(), vec!["saitdat", "saitgrp", "sut", "bfps", "kpp", "bundle", "abr", "gbr", "gih", "gsbrush", "gsbrushes", "brushset", "brush", "myb"])],
         ),
         Ask::Tip => (
             tr("Отпечаток кисти"),
@@ -115,10 +115,10 @@ pub fn ask(ask: Ask, suggested: &Path, ctx: &eframe::egui::Context) -> Pending {
         Ask::SaveBrushSet => (tr("Сохранить набор кистей"), vec![(tr("Набор кистей GrazySAI").to_string(), vec!["gsbrushes"])]),
         Ask::SavePlugin => (tr("Сохранить плагин"), vec![(tr("Плагины GrazySAI").to_string(), vec!["gsplugin"])]),
         Ask::OpenWasm => (tr("Модуль WebAssembly"), vec![("WebAssembly (.wasm)".to_string(), vec!["wasm"])]),
-        Ask::Palette => ("Import palette", vec![("Palettes (Procreate, Adobe, GIMP, Krita)".to_string(), vec!["swatches", "ase", "gpl", "kpl"])]),
-        Ask::PalettePicture => ("Colours from a picture", vec![(tr("Картинки").to_string(), vec!["png", "jpg", "jpeg", "bmp", "tga", "tif", "tiff", "webp", "qoi"])]),
-        Ask::Trace => ("Tracing image", vec![(tr("Картинки").to_string(), vec!["png", "jpg", "jpeg", "bmp", "tga", "tif", "tiff", "webp", "qoi"])]),
-        Ask::Lut => ("Color lookup table", vec![("3D LUT (.cube)".to_string(), vec!["cube"])]),
+        Ask::Palette => (tr("Импорт палитры"), vec![(tr("Палитры (Procreate, Adobe, GIMP, Krita)").to_string(), vec!["swatches", "ase", "gpl", "kpl"])]),
+        Ask::PalettePicture => (tr("Цвета из картинки"), vec![(tr("Картинки").to_string(), vec!["png", "jpg", "jpeg", "bmp", "tga", "tif", "tiff", "webp", "qoi"])]),
+        Ask::Trace => (tr("Картинка для обводки"), vec![(tr("Картинки").to_string(), vec!["png", "jpg", "jpeg", "bmp", "tga", "tif", "tiff", "webp", "qoi"])]),
+        Ask::Lut => (tr("Таблица цветов"), vec![("3D LUT (.cube)".to_string(), vec!["cube"])]),
         Ask::Watermark => (tr("Водяной знак"), vec![(tr("Картинки").to_string(), vec!["png", "webp", "bmp", "tga", "tif", "tiff", "qoi", "jpg", "jpeg"])]),
         Ask::Model3d(_) => (tr("Модель 3D"), vec![(tr("Модели 3D (glTF, VRM, OBJ, FBX, PMX, DAE)").to_string(), vec!["glb", "gltf", "vrm", "obj", "fbx", "pmx", "dae"])]),
         Ask::AnimExport(k) => (

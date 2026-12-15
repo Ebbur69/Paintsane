@@ -40,14 +40,14 @@ pub fn set_theme(t: Option<Theme>) {
 
 impl Theme {
     pub const PRESETS: [(&'static str, Theme); 9] = [
-        ("Paintsane (purple)", Theme { field: [22, 18, 34], text: [232, 224, 255], accent: [155, 61, 255], around: None }),
-        ("Midnight blue", Theme { field: [16, 22, 36], text: [220, 232, 250], accent: [63, 150, 255], around: None }),
-        ("Neon magenta", Theme { field: [26, 16, 28], text: [250, 225, 245], accent: [255, 47, 180], around: None }),
-        ("Forest", Theme { field: [20, 30, 24], text: [222, 240, 226], accent: [90, 190, 120], around: None }),
-        ("Coffee", Theme { field: [34, 27, 22], text: [240, 228, 214], accent: [210, 140, 70], around: None }),
-        ("High contrast", Theme { field: [0, 0, 0], text: [255, 255, 255], accent: [255, 210, 0], around: None }),
-        ("Paper", Theme { field: [255, 252, 244], text: [40, 34, 28], accent: [190, 110, 50], around: None }),
-        ("Sakura", Theme { field: [255, 248, 250], text: [60, 30, 45], accent: [230, 100, 150], around: None }),
+        ("Paintsane (фиолетовая)", Theme { field: [22, 18, 34], text: [232, 224, 255], accent: [155, 61, 255], around: None }),
+        ("Полночная синяя", Theme { field: [16, 22, 36], text: [220, 232, 250], accent: [63, 150, 255], around: None }),
+        ("Неоновая маджента", Theme { field: [26, 16, 28], text: [250, 225, 245], accent: [255, 47, 180], around: None }),
+        ("Лес", Theme { field: [20, 30, 24], text: [222, 240, 226], accent: [90, 190, 120], around: None }),
+        ("Кофе", Theme { field: [34, 27, 22], text: [240, 228, 214], accent: [210, 140, 70], around: None }),
+        ("Высокий контраст", Theme { field: [0, 0, 0], text: [255, 255, 255], accent: [255, 210, 0], around: None }),
+        ("Бумага", Theme { field: [255, 252, 244], text: [40, 34, 28], accent: [190, 110, 50], around: None }),
+        ("Сакура", Theme { field: [255, 248, 250], text: [60, 30, 45], accent: [230, 100, 150], around: None }),
         // the Windows 3.1 colour scheme: yellow, red and black
         ("Hot Dog Stand", Theme { field: [255, 255, 0], text: [0, 0, 0], accent: [255, 0, 0], around: Some([255, 0, 0]) }),
     ];

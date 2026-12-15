@@ -219,8 +219,8 @@ impl PaintApp {
                 return;
             };
             before = Some((pp.expansion, pp.density, pp.pins.clone()));
-            changed |= ui.add(egui::Slider::new(&mut pp.expansion, 0.0..=32.0).text("Expansion")).changed();
-            changed |= ui.add(egui::Slider::new(&mut pp.density, 1..=10).text("Density")).changed();
+            changed |= ui.add(egui::Slider::new(&mut pp.expansion, 0.0..=32.0).text(tr("Расширение"))).changed();
+            changed |= ui.add(egui::Slider::new(&mut pp.density, 1..=10).text(tr("Плотн."))).changed();
             ui.checkbox(&mut self.puppet.show_mesh, tr("Показывать сетку"));
             ui.separator();
             ui.label(tr("Новая булавка:"));
@@ -235,12 +235,12 @@ impl PaintApp {
                 ui.label(egui::RichText::new(format!("{} — {}", kind_name(pin.kind), tr("выбранная булавка"))).strong());
                 match pin.kind {
                     PinKind::Starch => {
-                        changed |= ui.add(egui::Slider::new(&mut pin.amount, -2.0..=5.0).text("Amount")).changed();
-                        changed |= ui.add(egui::Slider::new(&mut pin.extent, 1.0..=300.0).text("Extent")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut pin.amount, -2.0..=5.0).text(tr("Величина"))).changed();
+                        changed |= ui.add(egui::Slider::new(&mut pin.extent, 1.0..=300.0).text(tr("Охват"))).changed();
                     }
                     PinKind::Overlap => {
-                        changed |= ui.add(egui::Slider::new(&mut pin.in_front, -100.0..=100.0).text("In Front")).changed();
-                        changed |= ui.add(egui::Slider::new(&mut pin.extent, 1.0..=300.0).text("Extent")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut pin.in_front, -100.0..=100.0).text(tr("Впереди"))).changed();
+                        changed |= ui.add(egui::Slider::new(&mut pin.extent, 1.0..=300.0).text(tr("Охват"))).changed();
                     }
                     PinKind::Bend | PinKind::Advanced => {
                         let pose = pin.pose(f);
@@ -251,7 +251,7 @@ impl PaintApp {
                             pin.keys.insert(f, PinPose { rot: deg.to_radians(), scale: sc / 100.0, ..pose });
                             changed = true;
                         }
-                        changed |= ui.add(egui::Slider::new(&mut pin.extent, 1.0..=300.0).text("Extent")).changed();
+                        changed |= ui.add(egui::Slider::new(&mut pin.extent, 1.0..=300.0).text(tr("Охват"))).changed();
                     }
                     PinKind::Position => {}
                 }
