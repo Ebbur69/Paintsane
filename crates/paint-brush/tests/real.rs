@@ -114,9 +114,19 @@ fn watercolour_flow() {
         for &(x, y) in pts {
             st.add_point(InputPoint { x, y, pressure: 0.8 });
         }
-        doc.live_finish(LiveStroke::new(vec![0], st, rgb));
+        let mut live = LiveStroke::new(vec![0], st, rgb);
+        // as the app paints: part of the stroke while the pen moves, the rest as it lifts
+        let before: std::collections::HashSet<_> = doc.live_update(&mut live).into_iter().collect();
+        let keys: std::collections::HashSet<_> = doc.live_finish(live).into_iter().collect();
+        // every tile the stroke's passes touched is drawn again
+        assert!(before.is_subset(&keys), "tiles changed but not redrawn: {:?}", before.difference(&keys).collect::<Vec<_>>());
     };
     let line = |x0: f32, y0: f32, x1: f32, y1: f32| (0..=30).map(|i| (x0 + (x1 - x0) * i as f32 / 30.0, y0 + (y1 - y0) * i as f32 / 30.0)).collect::<Vec<_>>();
+    if std::env::var("WATER_SLOPE").is_ok() {
+        stroke(&mut doc, [40, 80, 200], &line(60.0, 60.0, 640.0, 90.0));
+        paint_core::io::save_png(std::path::Path::new(&std::env::var("WATER_PNG").unwrap()), w, h, &doc.flatten()).unwrap();
+        return;
+    }
     // left: blue, then yellow at once (wet in wet)
     stroke(&mut doc, [40, 80, 200], &line(60.0, 150.0, 300.0, 150.0));
     let before = doc.layers[0].pixels.clone();

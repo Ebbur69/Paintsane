@@ -1792,4 +1792,10 @@ fn impasto_height_from_pressure() {
     doc.undo();
     assert_eq!(doc.layers[0].height.get(100, 85), 0, "undo removes the second stroke's height");
     assert!(doc.layers[0].height.get(100, 30) > 0, "the first stays");
+    assert!(doc.layers[0].effect.is_some(), "the effect stays while there is relief");
+    // undoing the stroke that switched the effect on switches it off; redo back on
+    doc.undo();
+    assert!(doc.layers[0].effect.is_none(), "undo left the Impasto effect on");
+    doc.redo();
+    assert!(matches!(doc.layers[0].effect, Some(paint_core::effects::Effect::Impasto { .. })), "redo did not bring it back");
 }

@@ -33,7 +33,8 @@ enum Op {
     /// Заменить маску слоя (обратный шаг — прежняя маска).
     Mask { path: Vec<usize>, mask: Option<crate::layer::LayerMask> },
     /// Return tiles of the layer's paint height (impasto) to how they were.
-    Height { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u8>>)> },
+    /// `effect`: the layer's effect before, when the stroke switched Impasto on.
+    Height { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u8>>)>, effect: Option<Option<crate::effects::Effect>> },
     /// Real brushes: when the paint of these tiles was laid (`Layer::wet`), before.
     Wet { path: Vec<usize>, tiles: Vec<(Key, Option<Tile<u16>>)> },
     /// Заменить весь холст: размер, слои, выделение (для действий над холстом).
@@ -387,6 +388,7 @@ impl Document {
         let mut keys = self.live_paint(&mut live, true);
         // impasto: the paint's thickness along the stroke (an eraser scrapes it off)
         let mut height = Vec::new();
+        let mut effect_before = None;
         let p = &live.stroke.params;
         if !live.stroke.trail.is_empty() && (p.thickness > 0.0 || p.erase) {
             if let Some(layer) = self.layer_mut(&live.path) {
@@ -396,6 +398,7 @@ impl Document {
                     height = crate::effects::lay_relief(&mut layer.height, &live.stroke.trail, p, wet);
                     // the relief shows through the Impasto effect: switch it on the first time
                     if p.thickness > 0.0 && layer.effect.is_none() {
+                        effect_before = Some(None);
                         layer.effect = Some(crate::effects::Effect::Impasto { depth: 50, light: 135 });
                     }
                     // the light reaches two pixels past a changed tile
@@ -429,6 +432,13 @@ impl Document {
                 }
             }
         }
+        // the watercolour passes change the whole stroke, and flow reaches past it: all of it is
+        // drawn again, not just the stroke's last part
+        if live.stroke.params.real.is_some_and(|r| r.edge > 0.0 || r.granulation > 0.0 || r.flow > 0.0) {
+            keys.extend(live.originals.keys().copied());
+            keys.sort_unstable();
+            keys.dedup();
+        }
         // real brushes: the paint just laid is wet; the clock moves on
         let mut wet = Vec::new();
         if (live.stroke.is_real() || live.stroke.params.real.is_some_and(|r| r.flow > 0.0)) && !live.originals.is_empty() {
@@ -459,7 +469,7 @@ impl Document {
             ops.push(Op::Tiles { path: live.path.clone(), tiles: live.originals.into_iter().collect() });
         }
         if !height.is_empty() {
-            ops.push(Op::Height { path: live.path, tiles: height });
+            ops.push(Op::Height { path: live.path, tiles: height, effect: effect_before });
         }
         if !ops.is_empty() {
             self.push(ops);
@@ -486,9 +496,13 @@ impl Document {
                         out.push(Change::Layer(l.uid));
                     }
                 }
-                Op::Height { path, tiles } => {
+                Op::Height { path, tiles, effect } => {
                     if let Some(l) = self.layer(path) {
-                        out.push(Change::Tiles { uid: l.uid, keys: tiles.iter().map(|(k, _)| *k).collect() });
+                        if effect.is_some() {
+                            out.push(Change::Layer(l.uid));
+                        } else {
+                            out.push(Change::Tiles { uid: l.uid, keys: tiles.iter().map(|(k, _)| *k).collect() });
+                        }
                     }
                 }
                 // wetness is not drawn and not saved
@@ -675,8 +689,9 @@ impl Document {
                 let keys = layer_keys(layer);
                 Some((Op::Anim { path, anim: old }, keys))
             }
-            Op::Height { path, tiles } => {
+            Op::Height { path, tiles, effect } => {
                 let layer = self.layer_mut(&path)?;
+                let effect = effect.map(|e| std::mem::replace(&mut layer.effect, e));
                 let mut back = Vec::with_capacity(tiles.len());
                 let mut keys = Vec::new();
                 for (key, old) in tiles {
@@ -693,7 +708,7 @@ impl Document {
                 }
                 keys.sort_unstable();
                 keys.dedup();
-                Some((Op::Height { path, tiles: back }, keys))
+                Some((Op::Height { path, tiles: back, effect }, keys))
             }
             Op::Wet { path, tiles } => {
                 let layer = self.layer_mut(&path)?;
