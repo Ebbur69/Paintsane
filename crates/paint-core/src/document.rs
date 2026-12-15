@@ -391,7 +391,9 @@ impl Document {
         if !live.stroke.trail.is_empty() && (p.thickness > 0.0 || p.erase) {
             if let Some(layer) = self.layer_mut(&live.path) {
                 if p.thickness > 0.0 || !layer.height.tiles.is_empty() {
-                    height = crate::effects::lay_relief(&mut layer.height, &live.stroke.trail, p);
+                    let clock = wet_now(layer, live.seconds);
+                    let wet = p.real.filter(|r| r.load > 0.0).map(|r| (&layer.wet, clock, r.open_seconds()));
+                    height = crate::effects::lay_relief(&mut layer.height, &live.stroke.trail, p, wet);
                     // the relief shows through the Impasto effect: switch it on the first time
                     if p.thickness > 0.0 && layer.effect.is_none() {
                         layer.effect = Some(crate::effects::Effect::Impasto { depth: 50, light: 135 });

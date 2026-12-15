@@ -133,3 +133,41 @@ fn watercolour_flow() {
         paint_core::io::save_png(std::path::Path::new(&p), w, h, &doc.flatten()).unwrap();
     }
 }
+
+/// Impasto follows the paint: a light stroke across wet thick paint levels it and drags the
+/// paint to where it lifts; across dry paint it lies on top.
+#[test]
+fn real_relief_wet_and_dry() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let flat = paint_brush::real_brushes().into_iter().find(|(n, _)| *n == "Масло: плоская").unwrap().1;
+    let run = |dry: bool| {
+        let mut doc = Document::new(300, 300);
+        let go = |doc: &mut Document, across: bool, pressure: f32| {
+            let mut st = flat.stroke(None);
+            st.shape_colors = Some(([200, 80, 40], [255, 255, 255]));
+            for i in 0..=30 {
+                let t = 40.0 + i as f32 * 6.0;
+                let (x, y) = if across { (t, 150.0) } else { (150.0, t) };
+                st.add_point(InputPoint { x, y, pressure });
+            }
+            doc.live_finish(LiveStroke::new(vec![0], st, [200, 80, 40]));
+        };
+        go(&mut doc, true, 1.0);
+        let thick = doc.layers[0].height.get(150, 150);
+        if dry {
+            doc.layers[0].wet_clock += 2000;
+        }
+        go(&mut doc, false, 0.3);
+        let h = &doc.layers[0].height;
+        let path_mean = |y0: i32, y1: i32| (y0..y1).map(|y| h.get(150, y) as f32).sum::<f32>() / (y1 - y0) as f32;
+        (thick, h.get(150, 150), path_mean(60, 100), path_mean(205, 222))
+    };
+    let (thick, wet_cross, wet_mid, wet_end) = run(false);
+    let (_, dry_cross, dry_mid, dry_end) = run(true);
+    eprintln!("first stroke {thick}; wet: cross {wet_cross} mid {wet_mid} end {wet_end}; dry: cross {dry_cross} mid {dry_mid} end {dry_end}");
+    assert!(wet_cross <= thick + 4, "wet paint piled up instead of levelling: {wet_cross} vs {thick}");
+    assert!(wet_cross + 10 < dry_cross, "wet and dry paint take the stroke alike: {wet_cross} vs {dry_cross}");
+    assert!(dry_cross > thick, "paint over dry paint does not lie on top: {dry_cross} vs {thick}");
+    assert!(wet_end > dry_end + 2.0, "the levelled paint was not dragged to the end: {wet_end} vs {dry_end}");
+    let _ = (wet_mid, dry_mid);
+}

@@ -190,7 +190,17 @@ pub fn apply(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), fx
 /// thickness, a little higher at its rim (paint pushed aside piles up at the stroke's edges);
 /// over paint already there it piles up, and an eraser scrapes it away. Returns the tiles as
 /// they were (for undo) and the tiles changed.
-pub fn lay_relief(height: &mut crate::tile::HeightMap, trail: &[crate::stroke::InputPoint], params: &crate::brush::BrushParams) -> Vec<(Key, Option<crate::tile::Tile<u8>>)> {
+///
+/// `wet` (real brushes: the layer's wet stamps, the clock now, seconds the paint stays open)
+/// tells wet paint from dry. The brush levels wet paint, and what it takes off is not lost: part
+/// piles up at the stroke's edges, the rest is dragged along and left where the brush lifts.
+/// Over dry paint the new paint lies on top. Without `wet` all paint counts as wet.
+pub fn lay_relief(
+    height: &mut crate::tile::HeightMap,
+    trail: &[crate::stroke::InputPoint],
+    params: &crate::brush::BrushParams,
+    wet: Option<(&crate::tile::MaskMap, u16, f32)>,
+) -> Vec<(Key, Option<crate::tile::Tile<u8>>)> {
     use std::collections::HashMap;
     let erase = params.erase;
     // thinned paint lies flatter
@@ -251,6 +261,17 @@ pub fn lay_relief(height: &mut crate::tile::HeightMap, trail: &[crate::stroke::I
         }
         went += len;
     }
+    let wetness = |x: i32, y: i32| -> f32 {
+        let Some((map, clock, open)) = wet else { return 1.0 };
+        let (bx, by) = (x.div_euclid(crate::stroke::WET_BLOCK), y.div_euclid(crate::stroke::WET_BLOCK));
+        let stamp = map.tiles.get(&crate::tile::key_of(bx, by)).map_or(0, |t| t.0[crate::tile::index_of(bx, by)]);
+        if stamp == 0 {
+            return 0.0;
+        }
+        (1.0 - clock.wrapping_sub(stamp) as f32 / open.max(1.0)).clamp(0.0, 1.0)
+    };
+    // paint the brush took off wet paint and has not yet put down
+    let mut dragged = 0.0f32;
     for ((x, y), (d, p, off, r)) in own {
         if x < 0 || y < 0 {
             continue;
@@ -268,11 +289,53 @@ pub fn lay_relief(height: &mut crate::tile::HeightMap, trail: &[crate::stroke::I
             // thick over thin builds it), with the bristles' grooves along it; what it pushes
             // aside piles up in a soft ridge at its edge
             let body = p * thick * 0.6 * (1.0 + 0.12 * (off * std::f32::consts::PI * 5.0).sin());
+            let w = wetness(x, y);
+            // wet: levelled to the stroke's thickness; dry: the new paint lies on top
+            let level = h + cover * (body - h);
+            let stack = h + cover * body * 0.5;
+            let base = w * level + (1.0 - w) * stack;
             // a small brush moves little paint: its ridge is low
-            let ridge = (-((d - 0.8) / 0.13).powi(2)).exp() * (p * thick * 0.3 + (h - body).max(0.0) * 0.4) * (r / 14.0).clamp(0.15, 1.0);
-            (h + cover * (body - h) + ridge).clamp(0.0, 1.0)
+            let gauss = (-((d - 0.8) / 0.13).powi(2)).exp() * (r / 14.0).clamp(0.15, 1.0);
+            let excess = w * (h - body).max(0.0);
+            let ridge = gauss * (p * thick * 0.3 + excess * 0.4);
+            // the wet paint taken off and not piled into the ridge goes with the brush
+            dragged += (w * cover * (h - body).max(0.0) - gauss * excess * 0.4).max(0.0);
+            (base + ridge).clamp(0.0, 1.0)
         };
         height.set(x, y, (new * 255.0).round() as u8);
+    }
+    // where the brush lifts, the dragged paint is left in a soft heap, most of it (some stays
+    // in the bristles): no paint disappears from the canvas by brushing it
+    if dragged > 0.0 && !erase {
+        let end = trail[trail.len() - 1];
+        let r = (params.diameter_at(end.pressure) * 0.5).max(1.0);
+        let at = |px: i32, py: i32| {
+            let (ox, oy) = (px as f32 + 0.5 - end.x, py as f32 + 0.5 - end.y);
+            let d2 = (ox * ox + oy * oy) / (r * r);
+            if d2 < 1.0 { (1.0 - d2).powi(2) } else { 0.0 }
+        };
+        let (x0, x1, y0, y1) = ((end.x - r).floor() as i32, (end.x + r).ceil() as i32, (end.y - r).floor() as i32, (end.y + r).ceil() as i32);
+        let mut total = 0.0;
+        for py in y0..=y1 {
+            for px in x0..=x1 {
+                total += at(px, py);
+            }
+        }
+        if total > 0.0 {
+            let amount = dragged * 0.8 / total;
+            for py in y0.max(0)..=y1 {
+                for px in x0.max(0)..=x1 {
+                    let v = at(px, py) * amount;
+                    if v <= 0.0 {
+                        continue;
+                    }
+                    let key = (px.div_euclid(TILE), py.div_euclid(TILE));
+                    backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
+                    let h = height.get(px, py) as f32 / 255.0;
+                    height.set(px, py, ((h + v).min(1.0) * 255.0).round() as u8);
+                }
+            }
+        }
     }
     backup.into_iter().collect()
 }
