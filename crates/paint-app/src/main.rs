@@ -5,6 +5,7 @@
 use paint_core::fs::PathExt as _;
 
 mod assets;
+mod audio;
 mod menu_icons;
 mod library;
 mod i18n;
@@ -3337,9 +3338,8 @@ app.open_canvas_dialog(d == "resolution")
                 layer.pixels.set(x + dx, y + dy, paint_core::pixel::from_rgba8(*px));
             }
         }
-        let mut path = self.selected.clone();
-        let index = path.pop().map_or(0, |i| i + 1);
-        path.push(index);
+        // above the selected layer; out of an animation folder, where it would be hidden
+        let path = self.new_layer_path();
         let keys = self.doc.insert_layer(&path, layer);
         self.selected = path;
         self.after_structure(keys);
@@ -3804,9 +3804,7 @@ app.open_canvas_dialog(d == "resolution")
             return;
         }
         // новый слой «Текст» над текущим — сразу, как в SAI
-        let mut path = self.selected.clone();
-        let index = path.pop().map_or(0, |i| i + 1);
-        path.push(index);
+        let path = self.new_layer_path();
         let keys = self.doc.insert_layer_quiet(&path, Layer::new(tr("Текст")));
         self.selected = path.clone();
         self.after_structure_quiet(keys);
@@ -6460,6 +6458,7 @@ app.open_canvas_dialog(d == "resolution")
                 }
                 Err(e) => self.status = trf("Картинка не открылась: {0}", &[&e]),
             },
+            (files::Answer::Path(p), files::Ask::Audio) => self.load_audio(&p),
             (files::Answer::Path(p), files::Ask::Lut) => {
                 let lut = paint_core::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| paint_core::filters::Lut3d::parse_cube(&t));
                 match (lut, self.filter.as_mut()) {
@@ -6485,7 +6484,7 @@ app.open_canvas_dialog(d == "resolution")
                 self.status = tr("Отмена").to_string();
             }
             (files::Answer::Unavailable, files::Ask::Tip) => self.status = String::from(tr("Перетащите картинку в окно с Shift — она станет отпечатком кисти")),
-            (files::Answer::Cancelled, _) | (_, files::Ask::SavePlugin) | (_, files::Ask::OpenWasm) | (_, files::Ask::Watermark) | (_, files::Ask::Lut) | (_, files::Ask::Trace) | (_, files::Ask::Palette) | (_, files::Ask::PalettePicture) => {}
+            (files::Answer::Cancelled, _) | (_, files::Ask::SavePlugin) | (_, files::Ask::OpenWasm) | (_, files::Ask::Watermark) | (_, files::Ask::Lut) | (_, files::Ask::Audio) | (_, files::Ask::Trace) | (_, files::Ask::Palette) | (_, files::Ask::PalettePicture) => {}
         }
     }
 
@@ -6666,7 +6665,10 @@ app.open_canvas_dialog(d == "resolution")
         let Some(t) = self.hold else { return };
         // тащат мышью (ползунок, перенос) — правки идут без перерыва, держать нельзя
         let dragging = self.ctx.as_ref().is_some_and(|c| c.input(|i| i.pointer.is_decidedly_dragging()));
-        if !self.visible_pending() || dragging || t.elapsed() > Duration::from_secs(2) {
+        // autopaint waits for the screen itself (a whole-canvas stroke on a big canvas takes
+        // a while to draw): hold longer then, never the old picture in scattered squares
+        let limit = Duration::from_secs(if self.autopaint.is_some() { 10 } else { 2 });
+        if !self.visible_pending() || dragging || t.elapsed() > limit {
             self.hold = None;
             // показать новое в следующем кадре, даже если очередь уже пуста
             if let Some(c) = &self.ctx {
@@ -6695,7 +6697,9 @@ app.open_canvas_dialog(d == "resolution")
     fn enqueue_fresh(&mut self, mut fresh: Vec<Key>) {
         // свежие правки показываем первыми, из них первыми — видимые (каждая следующая
         // встаёт в начало очереди, поэтому видимые — в конец списка)
-        fresh.sort_by_key(|k| self.tile_visible(*k));
+        // and in reading order, bottom row last (each goes in front): if the screen must show
+        // a part, it is a sweep, not scattered squares
+        fresh.sort_by_key(|k| (self.tile_visible(*k), std::cmp::Reverse((k.1, k.0))));
         // большая правка разом (заливка, видимость слоя, кадр анимации) — показать целиком,
         // а не волной по плиткам; штрих правит понемногу и виден сразу
         // (пока что-то тащат мышью — перенос, трансформация — показывать по ходу)
@@ -8202,7 +8206,7 @@ app.open_canvas_dialog(d == "resolution")
                 layer.pixels.set((i % w) as i32, (i / w) as i32, paint_core::pixel::from_rgba8(*c));
             }
         }
-        let path = self.selected.clone();
+        let path = if self.in_anim_folder() { self.new_layer_path() } else { self.selected.clone() };
         let keys = self.doc.insert_layer(&path, layer);
         self.selected = path;
         self.after_structure(keys);
@@ -9600,7 +9604,7 @@ app.open_canvas_dialog(d == "resolution")
 
     /// В папке анимации видны только назначенные кадрам рисунки.
     /// Независимый слой помещаем над папкой, сохраняя внешнюю группу.
-    fn new_layer_path(&self) -> Vec<usize> {
+    pub(crate) fn new_layer_path(&self) -> Vec<usize> {
         let mut path = self.selected.clone();
         for depth in 1..path.len() {
             if self.doc.layer(&path[..depth]).is_some_and(|layer| layer.anim.is_some()) {
@@ -9611,6 +9615,11 @@ app.open_canvas_dialog(d == "resolution")
         let index = path.pop().map_or(0, |i| i + 1);
         path.push(index);
         path
+    }
+
+    /// The selected layer lies in an animation folder (a new layer next to it would show in no frame).
+    pub(crate) fn in_anim_folder(&self) -> bool {
+        (1..self.selected.len()).any(|d| self.doc.layer(&self.selected[..d]).is_some_and(|l| l.anim.is_some()))
     }
 
     /// Новый слой контура над текущим: рисовать пером — получаются кривые, как в SAI.
@@ -15762,6 +15771,7 @@ impl PaintApp {
         self.actions_window(ctx);
         self.customize_windows(ctx);
         self.timeline_window(ctx);
+        self.flip_strip(ctx);
         self.puppet_window(ctx);
         if self.puppet.drag.as_ref().is_some_and(|d| d.2.is_some()) {
             ctx.request_repaint();
@@ -17074,6 +17084,15 @@ impl eframe::App for PaintApp {
             if hit(A::QuickAccess) {
                 self.custom.show_quick = !self.custom.show_quick;
             }
+            if hit(A::PrevFrame) {
+                self.step_frame(-1);
+            }
+            if hit(A::NextFrame) {
+                self.step_frame(1);
+            }
+            if hit(A::PlayStop) {
+                self.toggle_play();
+            }
             if hit(A::Close) {
                 self.request_close_view(self.active_view);
             }
@@ -18315,6 +18334,9 @@ mod input_tests {
         app.doc.redo().unwrap();
         assert_eq!(app.doc.layers.len(), 2);
         app.selected = vec![0, 0];
+        // anything new beside a cel goes above the folder, where it shows in every frame
+        assert!(app.in_anim_folder());
+        assert_eq!(app.new_layer_path(), [1]);
         app.doc.timeline.frame = 1;
         app.new_cel();
         assert_eq!(app.selected, [0, 1]);

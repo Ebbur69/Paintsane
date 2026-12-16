@@ -2583,8 +2583,26 @@ fn anim_content(layer: &Layer, children: &[Layer], key: Key, cx: &Rcx) -> Option
         Some(buf)
     };
     let mut out: Option<Buf> = None;
+    // over `out`, premultiplied
+    let over = |out: &mut Option<Buf>, src: Buf| match out.as_mut() {
+        Some(dst) => {
+            for (d, s) in dst.iter_mut().zip(&src) {
+                for ch in 0..4 {
+                    d[ch] = s[ch] + d[ch] * (1.0 - s[3]);
+                }
+            }
+        }
+        None => *out = Some(src),
+    };
+    // the background in every frame, under all (also under the onion skin)
+    let cur_name = track.cel_at(f);
+    if let Some(b) = track.background.as_deref().filter(|b| Some(*b) != cur_name).and_then(one) {
+        over(&mut out, b);
+    }
     if let Some(o) = cx.onion {
         let (before, after) = track.neighbours(f, o.before as usize, o.after as usize);
+        let fixed = |n: &str| Some(n) == track.background.as_deref() || Some(n) == track.foreground.as_deref();
+        let (before, after): (Vec<&str>, Vec<&str>) = (before.into_iter().filter(|n| !fixed(n)).collect(), after.into_iter().filter(|n| !fixed(n)).collect());
         // дальние снизу: сначала самые далёкие
         let mut skins: Vec<(&str, usize, [u8; 3])> = before.iter().enumerate().map(|(k, n)| (*n, k, o.color_before)).collect();
         skins.extend(after.iter().enumerate().map(|(k, n)| (*n, k, o.color_after)));
@@ -2610,17 +2628,12 @@ fn anim_content(layer: &Layer, children: &[Layer], key: Key, cx: &Rcx) -> Option
             }
         }
     }
-    if let Some(cur) = track.cel_at(f).and_then(one) {
-        match out.as_mut() {
-            Some(dst) => {
-                for (d, s) in dst.iter_mut().zip(&cur) {
-                    for ch in 0..4 {
-                        d[ch] = s[ch] + d[ch] * (1.0 - s[3]);
-                    }
-                }
-            }
-            None => out = Some(cur),
-        }
+    if let Some(cur) = cur_name.and_then(one) {
+        over(&mut out, cur);
+    }
+    // the foreground in every frame, over all
+    if let Some(fg) = track.foreground.as_deref().filter(|n| Some(*n) != cur_name).and_then(one) {
+        over(&mut out, fg);
     }
     out
 }

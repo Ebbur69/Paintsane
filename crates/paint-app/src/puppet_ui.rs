@@ -5,7 +5,7 @@
 use crate::i18n::tr;
 use crate::{PaintApp, ViewXf};
 use eframe::egui::{self, Color32, Vec2};
-use paint_core::puppet::{Pin, PinKind, PinPose, Puppet};
+use paint_core::puppet::{Ease, MotionKey, Pin, PinKind, PinPose, Puppet};
 use web_time::Instant;
 
 /// Перетаскивание булавки: номер, марионетка до него, запись (начало, первый кадр).
@@ -212,7 +212,7 @@ impl PaintApp {
         let mut make: Option<bool> = None;
         let mut changed = false;
         // как было до правки в окне (исходник окно не меняет — его не копируем каждый кадр)
-        let mut before: Option<(f32, u8, Vec<Pin>)> = None;
+        let mut before: Option<(f32, u8, Vec<Pin>, std::collections::BTreeMap<u32, MotionKey>)> = None;
         egui::Window::new(tr("Марионетка (Puppet)")).id(egui::Id::new("puppet")).open(&mut open).default_width(300.0).resizable(true).show(ctx, |ui| {
             let Some(layer) = self.doc.layer_mut(&path) else { return };
             let Some(pp) = layer.puppet.as_mut() else {
@@ -221,9 +221,63 @@ impl PaintApp {
                 if ui.add_enabled(ok, egui::Button::new(tr("Сделать марионеткой"))).clicked() {
                     make = Some(true);
                 }
+                ui.label(tr("Или — движение по ключам: сдвиг, размер, поворот и непрозрачность всего рисунка, кадры между ключами считаются сами."));
+                if ui.add_enabled(ok, egui::Button::new(tr("Добавить движение"))).clicked() {
+                    make = Some(true);
+                }
                 return;
             };
-            before = Some((pp.expansion, pp.density, pp.pins.clone()));
+            before = Some((pp.expansion, pp.density, pp.pins.clone(), pp.motion.clone()));
+            // the whole drawing's move, keyed per frame (tweened between keys)
+            egui::CollapsingHeader::new(egui::RichText::new(tr("Движение (ключи кадров)")).strong()).default_open(true).show(ui, |ui| {
+                let mut m = paint_core::puppet::motion_at(&pp.motion, f);
+                let keyed = pp.motion.contains_key(&f);
+                let mut sc = m.scale * 100.0;
+                let mut op = m.opacity * 100.0;
+                let mut edit = false;
+                egui::Grid::new("motion_grid").num_columns(2).show(ui, |ui| {
+                    ui.label(tr("Сдвиг X, Y"));
+                    ui.horizontal(|ui| {
+                        edit |= ui.add(egui::DragValue::new(&mut m.dx).speed(1.0)).changed();
+                        edit |= ui.add(egui::DragValue::new(&mut m.dy).speed(1.0)).changed();
+                    });
+                    ui.end_row();
+                    ui.label(tr("размер, %"));
+                    edit |= ui.add(egui::Slider::new(&mut sc, 5.0..=500.0)).changed();
+                    ui.end_row();
+                    ui.label(tr("поворот, °"));
+                    edit |= ui.add(egui::Slider::new(&mut m.rot, -720.0..=720.0)).changed();
+                    ui.end_row();
+                    ui.label(tr("Непрозрачность"));
+                    edit |= ui.add(egui::Slider::new(&mut op, 0.0..=100.0).suffix(" %")).changed();
+                    ui.end_row();
+                    ui.label(tr("Переход к следующему"));
+                    egui::ComboBox::from_id_salt("motion_ease").selected_text(tr(ease_name(m.ease))).show_ui(ui, |ui| {
+                        for e in Ease::ALL {
+                            edit |= ui.selectable_value(&mut m.ease, e, tr(ease_name(e))).changed();
+                        }
+                    });
+                    ui.end_row();
+                });
+                if edit {
+                    m.scale = (sc / 100.0).max(0.001);
+                    m.opacity = (op / 100.0).clamp(0.0, 1.0);
+                    pp.motion.insert(f, m);
+                    changed = true;
+                }
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!keyed, egui::Button::new(tr("Ключ в этом кадре"))).clicked() {
+                        pp.motion.insert(f, m);
+                        changed = true;
+                    }
+                    if ui.add_enabled(keyed, egui::Button::new(tr("Убрать ключ"))).clicked() {
+                        pp.motion.remove(&f);
+                        changed = true;
+                    }
+                });
+                ui.label(egui::RichText::new(tr("Поставьте ключи в двух кадрах: между ними рисунок движется сам.")).small());
+            });
+            ui.separator();
             changed |= ui.add(egui::Slider::new(&mut pp.expansion, 0.0..=32.0).text(tr("Расширение"))).changed();
             changed |= ui.add(egui::Slider::new(&mut pp.density, 1..=10).text(tr("Плотн."))).changed();
             ui.checkbox(&mut self.puppet.show_mesh, tr("Показывать сетку"));
@@ -290,16 +344,28 @@ impl PaintApp {
             self.refresh_puppets();
             self.dirty = true;
         } else if changed {
-            if let Some((e, d, pins)) = before {
+            if let Some((e, d, pins, motion)) = before {
                 if let Some(mut b) = self.doc.layer(&path).and_then(|l| l.puppet.as_deref()).cloned() {
                     b.expansion = e;
                     b.density = d;
                     b.pins = pins;
+                    b.motion = motion;
                     self.doc.puppet_edited(&path, b);
                 }
             }
             self.refresh_puppets();
             self.dirty = true;
         }
+    }
+}
+
+/// The name of an easing.
+fn ease_name(e: Ease) -> &'static str {
+    match e {
+        Ease::Linear => "Ровно",
+        Ease::InOut => "Плавно (разгон и торможение)",
+        Ease::In => "Разгон",
+        Ease::Out => "Торможение",
+        Ease::Hold => "Держать до следующего",
     }
 }

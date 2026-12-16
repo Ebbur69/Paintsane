@@ -65,11 +65,9 @@ impl PaintApp {
     /// Новый слой коррекции над выбранным; окно настроек открывается сразу.
     pub(crate) fn add_adjust_layer(&mut self, a: Adjust) {
         self.rec(crate::actions::Step::Adjust(a.to_text()));
-        let mut path = self.selected.clone();
-        let index = path.pop().map_or(0, |i| i + 1);
+        let path = self.new_layer_path();
         let mut layer = paint_core::layer::Layer::new(adjust_name(&a));
         layer.adjust = Some(a);
-        path.push(index);
         let keys = self.doc.insert_layer(&path, layer);
         self.selected = path;
         self.after_structure(keys);

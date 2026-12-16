@@ -55,6 +55,8 @@ pub enum Ask {
     /// Tracing image (ArtRage): a picture shown over the canvas that the brush can take colour from.
     #[allow(dead_code, reason = "shared with the studio, which does not use it")]
     Trace,
+    /// A sound file for the animation's sound track.
+    Audio,
     /// Colour table (`.cube`) for Filter → Color lookup.
     #[allow(dead_code, reason = "shared with the studio, which does not use it")]
     Lut,
@@ -118,6 +120,7 @@ pub fn ask(ask: Ask, suggested: &Path, ctx: &eframe::egui::Context) -> Pending {
         Ask::Palette => (tr("Импорт палитры"), vec![(tr("Палитры (Procreate, Adobe, GIMP, Krita)").to_string(), vec!["swatches", "ase", "gpl", "kpl"])]),
         Ask::PalettePicture => (tr("Цвета из картинки"), vec![(tr("Картинки").to_string(), vec!["png", "jpg", "jpeg", "bmp", "tga", "tif", "tiff", "webp", "qoi"])]),
         Ask::Trace => (tr("Картинка для обводки"), vec![(tr("Картинки").to_string(), vec!["png", "jpg", "jpeg", "bmp", "tga", "tif", "tiff", "webp", "qoi"])]),
+        Ask::Audio => (tr("Звук для анимации"), vec![(tr("Звук").to_string(), vec!["wav", "mp3", "m4a", "aac", "ogg", "oga", "flac", "opus", "webm"])]),
         Ask::Lut => (tr("Таблица цветов"), vec![("3D LUT (.cube)".to_string(), vec!["cube"])]),
         Ask::Watermark => (tr("Водяной знак"), vec![(tr("Картинки").to_string(), vec!["png", "webp", "bmp", "tga", "tif", "tiff", "qoi", "jpg", "jpeg"])]),
         Ask::Model3d(_) => (tr("Модель 3D"), vec![(tr("Модели 3D (glTF, VRM, OBJ, FBX, PMX, DAE)").to_string(), vec!["glb", "gltf", "vrm", "obj", "fbx", "pmx", "dae"])]),
@@ -169,7 +172,7 @@ pub fn ask(ask: Ask, suggested: &Path, ctx: &eframe::egui::Context) -> Pending {
         }
         let picked = match kind {
             Ask::LibraryAdd => d.pick_files(),
-            Ask::Open | Ask::Reference | Ask::Tip | Ask::OpenWasm | Ask::Watermark | Ask::Lut | Ask::Trace | Ask::Palette | Ask::PalettePicture | Ask::Model3d(_) => d.pick_file().map(|p| vec![p]),
+            Ask::Open | Ask::Reference | Ask::Tip | Ask::OpenWasm | Ask::Watermark | Ask::Lut | Ask::Audio | Ask::Trace | Ask::Palette | Ask::PalettePicture | Ask::Model3d(_) => d.pick_file().map(|p| vec![p]),
             _ => {
                 if let Some(n) = name {
                     d = d.set_file_name(n);
@@ -187,7 +190,7 @@ pub fn ask(ask: Ask, suggested: &Path, ctx: &eframe::egui::Context) -> Pending {
     {
         let _ = (dir, title);
         match kind {
-            Ask::LibraryAdd | Ask::Open | Ask::Reference | Ask::Tip | Ask::OpenWasm | Ask::Watermark | Ask::Lut | Ask::Trace | Ask::Palette | Ask::PalettePicture | Ask::Model3d(_) => {
+            Ask::LibraryAdd | Ask::Open | Ask::Reference | Ask::Tip | Ask::OpenWasm | Ask::Watermark | Ask::Lut | Ask::Audio | Ask::Trace | Ask::Palette | Ask::PalettePicture | Ask::Model3d(_) => {
                 let many = kind == Ask::LibraryAdd;
                 wasm_bindgen_futures::spawn_local(async move {
                     let d = rfd::AsyncFileDialog::new();

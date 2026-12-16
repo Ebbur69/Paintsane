@@ -625,3 +625,262 @@ pub fn start() {
 pub(crate) fn ctx() -> Option<eframe::egui::Context> {
     CTX.with(|c| c.borrow().clone())
 }
+
+/// Video in the browser (also Safari on the iPad): the browser's own H.264 encoder
+/// (WebCodecs) codes the frames, with exact times however long each took to draw; the
+/// samples are put into an MP4 by `paint_formats::mp4`. No ffmpeg.
+pub(crate) mod video {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::JsValue;
+
+    const SCRIPT: &str = r#"
+window.__psVideo = window.__psVideo || {
+  state: 'idle', err: '', chunks: [], keys: [], desc: null, enc: null, canvas: null,
+  async start(w, h, fps) {
+    this.state = 'config'; this.err = ''; this.chunks = []; this.keys = []; this.desc = null;
+    if (!('VideoEncoder' in window) || !('VideoFrame' in window)) { this.state = 'error'; this.err = 'no VideoEncoder'; return; }
+    this.canvas = document.createElement('canvas'); this.canvas.width = w; this.canvas.height = h;
+    const codecs = ['avc1.640034', 'avc1.640033', 'avc1.64002a', 'avc1.640028', 'avc1.4d0028', 'avc1.42e01f'];
+    for (const codec of codecs) {
+      const cfg = { codec, width: w, height: h, bitrate: Math.max(1e6, Math.min(25e6, w * h * fps * 0.2)), framerate: fps, avc: { format: 'avc' } };
+      try {
+        const s = await VideoEncoder.isConfigSupported(cfg);
+        if (!s.supported) continue;
+        this.enc = new VideoEncoder({
+          output: (chunk, meta) => {
+            const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b);
+            this.chunks.push(b); this.keys.push(chunk.type === 'key');
+            const d = meta && meta.decoderConfig && meta.decoderConfig.description;
+            if (d && !this.desc) this.desc = new Uint8Array(ArrayBuffer.isView(d) ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d.slice(0));
+          },
+          error: (e) => { this.state = 'error'; this.err = String(e); },
+        });
+        this.enc.configure(cfg);
+        this.state = 'ready';
+        return;
+      } catch (e) { this.err = String(e); }
+    }
+    this.state = 'error'; if (!this.err) this.err = 'H.264 not supported';
+  },
+  frame(rgba, w, h, i, fps, key) {
+    const ctx = this.canvas.getContext('2d');
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.byteLength), w, h), 0, 0);
+    const f = new VideoFrame(this.canvas, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+    this.enc.encode(f, { keyFrame: key }); f.close();
+  },
+  queue() { return this.enc ? this.enc.encodeQueueSize : 0; },
+  async finish() {
+    this.state = 'flush';
+    try { await this.enc.flush(); this.enc.close(); this.enc = null; this.canvas = null; this.state = 'done'; }
+    catch (e) { this.state = 'error'; this.err = String(e); }
+  },
+};
+true
+"#;
+
+    fn obj() -> Option<JsValue> {
+        let w = web_sys::window()?;
+        let o = js_sys::Reflect::get(&w, &"__psVideo".into()).ok().filter(|o| o.is_object());
+        if o.is_some() {
+            return o;
+        }
+        js_sys::eval(SCRIPT).ok()?;
+        js_sys::Reflect::get(&w, &"__psVideo".into()).ok()
+    }
+
+    fn call(name: &str, args: &[JsValue]) -> Option<JsValue> {
+        let o = obj()?;
+        let f: js_sys::Function = js_sys::Reflect::get(&o, &name.into()).ok()?.dyn_into().ok()?;
+        f.apply(&o, &args.iter().cloned().collect::<js_sys::Array>()).ok()
+    }
+
+    fn field(name: &str) -> Option<JsValue> {
+        js_sys::Reflect::get(&obj()?, &name.into()).ok()
+    }
+
+    /// The browser can code H.264 video.
+    pub fn supported() -> bool {
+        js_sys::eval("'VideoEncoder' in window && 'VideoFrame' in window").ok().and_then(|v| v.as_bool()).unwrap_or(false)
+    }
+
+    pub fn start(w: u32, h: u32, fps: u32) {
+        call("start", &[w.into(), h.into(), fps.into()]);
+    }
+
+    /// `idle`, `config`, `ready`, `flush`, `done` or `error` (and the error).
+    pub fn state() -> (String, String) {
+        (field("state").and_then(|v| v.as_string()).unwrap_or_default(), field("err").and_then(|v| v.as_string()).unwrap_or_default())
+    }
+
+    pub fn frame(rgba: &[u8], w: u32, h: u32, i: u32, fps: u32, key: bool) {
+        call("frame", &[js_sys::Uint8Array::from(rgba).into(), w.into(), h.into(), i.into(), fps.into(), key.into()]);
+    }
+
+    /// Frames waiting to be coded.
+    pub fn queue() -> u32 {
+        call("queue", &[]).and_then(|v| v.as_f64()).unwrap_or(0.0) as u32
+    }
+
+    pub fn finish() {
+        call("finish", &[]);
+    }
+
+    /// The coded samples, which of them are key frames, and the decoder configuration (avcC).
+    pub fn take() -> (Vec<Vec<u8>>, Vec<bool>, Vec<u8>) {
+        let chunks: js_sys::Array = field("chunks").and_then(|v| v.dyn_into().ok()).unwrap_or_default();
+        let keys: js_sys::Array = field("keys").and_then(|v| v.dyn_into().ok()).unwrap_or_default();
+        let samples = chunks.iter().map(|c| js_sys::Uint8Array::new(&c).to_vec()).collect();
+        let keys = keys.iter().map(|k| k.as_bool().unwrap_or(false)).collect();
+        let desc = field("desc").filter(|d| !d.is_null() && !d.is_undefined()).map(|d| js_sys::Uint8Array::new(&d).to_vec()).unwrap_or_default();
+        if let Some(o) = obj() {
+            let _ = js_sys::Reflect::set(&o, &"chunks".into(), &js_sys::Array::new());
+            let _ = js_sys::Reflect::set(&o, &"state".into(), &"idle".into());
+        }
+        (samples, keys, desc)
+    }
+}
+
+/// The sound track in the browser: WebAudio decodes and plays it, and WebCodecs codes it
+/// as AAC for the video.
+pub(crate) mod audio {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen::JsValue;
+
+    const SCRIPT: &str = r#"
+window.__psAudio = window.__psAudio || {
+  state: 'idle', err: '', buf: null, ctx: null, src: null, peaks: null, aac: [], desc: null, rate: 0, channels: 0,
+  context() { if (!this.ctx) this.ctx = new (window.AudioContext || window.webkitAudioContext)(); return this.ctx; },
+  async load(bytes) {
+    this.state = 'loading'; this.err = '';
+    try {
+      const ctx = this.context();
+      const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      this.buf = await new Promise((ok, no) => { const p = ctx.decodeAudioData(ab, ok, no); if (p && p.then) p.then(ok, no); });
+      const n = this.buf.length, ch = this.buf.numberOfChannels, per = Math.max(1, Math.floor(this.buf.sampleRate / 100));
+      const peaks = new Float32Array(Math.ceil(n / per));
+      for (let c = 0; c < ch; c++) {
+        const d = this.buf.getChannelData(c);
+        for (let i = 0; i < n; i++) { const v = Math.abs(d[i]); const k = (i / per) | 0; if (v > peaks[k]) peaks[k] = v; }
+      }
+      let top = 0; for (const v of peaks) top = Math.max(top, v);
+      if (top > 0) for (let i = 0; i < peaks.length; i++) peaks[i] /= top;
+      this.peaks = peaks; this.state = 'ready';
+    } catch (e) { this.state = 'error'; this.err = String(e); this.buf = null; }
+  },
+  stop() { if (this.src) { try { this.src.stop(); } catch (e) {} this.src = null; } },
+  play(at, dur) {
+    this.stop(); if (!this.buf) return;
+    const ctx = this.context(); if (ctx.state === 'suspended') ctx.resume();
+    if (at >= this.buf.duration) return;
+    const s = ctx.createBufferSource(); s.buffer = this.buf; s.connect(ctx.destination);
+    if (dur > 0) s.start(0, Math.max(0, at), dur); else s.start(0, Math.max(0, at));
+    this.src = s;
+  },
+  clear() { this.stop(); this.buf = null; this.peaks = null; this.state = 'idle'; },
+  async encode(from, dur) {
+    this.state = 'coding'; this.aac = []; this.desc = null;
+    try {
+      if (!('AudioEncoder' in window) || !this.buf) throw 'no AudioEncoder';
+      const rate = this.buf.sampleRate, ch = Math.min(2, this.buf.numberOfChannels);
+      const cfg = { codec: 'mp4a.40.2', sampleRate: rate, numberOfChannels: ch, bitrate: 128000 };
+      const s = await AudioEncoder.isConfigSupported(cfg);
+      if (!s.supported) throw 'AAC not supported';
+      const enc = new AudioEncoder({
+        output: (chunk, meta) => {
+          const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); this.aac.push(b);
+          const d = meta && meta.decoderConfig && meta.decoderConfig.description;
+          if (d && !this.desc) this.desc = new Uint8Array(ArrayBuffer.isView(d) ? d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) : d.slice(0));
+        },
+        error: (e) => { this.state = 'error'; this.err = String(e); },
+      });
+      enc.configure(cfg);
+      const a = Math.max(0, Math.floor(from * rate)), b = Math.min(this.buf.length, Math.floor((from + dur) * rate));
+      const block = rate; // a second at a time
+      for (let i = a; i < b; i += block) {
+        const n = Math.min(block, b - i), data = new Float32Array(n * ch);
+        for (let c = 0; c < ch; c++) data.set(this.buf.getChannelData(c).subarray(i, i + n), c * n);
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: rate, numberOfFrames: n, numberOfChannels: ch, timestamp: Math.round((i - a) * 1e6 / rate), data });
+        enc.encode(ad); ad.close();
+      }
+      await enc.flush(); enc.close();
+      this.rate = rate; this.channels = ch;
+      this.state = this.desc ? 'coded' : 'error';
+    } catch (e) { this.state = 'error'; this.err = String(e); }
+  },
+};
+true
+"#;
+
+    fn obj() -> Option<JsValue> {
+        let w = web_sys::window()?;
+        let o = js_sys::Reflect::get(&w, &"__psAudio".into()).ok().filter(|o| o.is_object());
+        if o.is_some() {
+            return o;
+        }
+        js_sys::eval(SCRIPT).ok()?;
+        js_sys::Reflect::get(&w, &"__psAudio".into()).ok()
+    }
+
+    fn call(name: &str, args: &[JsValue]) -> Option<JsValue> {
+        let o = obj()?;
+        let f: js_sys::Function = js_sys::Reflect::get(&o, &name.into()).ok()?.dyn_into().ok()?;
+        f.apply(&o, &args.iter().cloned().collect::<js_sys::Array>()).ok()
+    }
+
+    fn field(name: &str) -> Option<JsValue> {
+        js_sys::Reflect::get(&obj()?, &name.into()).ok()
+    }
+
+    pub fn load(bytes: &[u8]) {
+        call("load", &[js_sys::Uint8Array::from(bytes).into()]);
+    }
+
+    /// `idle`, `loading`, `ready`, `coding`, `coded` or `error` (and the error).
+    pub fn state() -> (String, String) {
+        (field("state").and_then(|v| v.as_string()).unwrap_or_default(), field("err").and_then(|v| v.as_string()).unwrap_or_default())
+    }
+
+    /// Length in seconds and loudness 100 times a second.
+    pub fn decoded() -> Option<(f32, Vec<f32>)> {
+        let buf = field("buf").filter(|b| b.is_object())?;
+        let seconds = js_sys::Reflect::get(&buf, &"duration".into()).ok()?.as_f64()? as f32;
+        let peaks = js_sys::Float32Array::new(&field("peaks")?).to_vec();
+        Some((seconds, peaks))
+    }
+
+    /// Play from `at` seconds, for `dur` seconds (0 — to the end).
+    pub fn play(at: f32, dur: f32) {
+        call("play", &[at.into(), dur.into()]);
+    }
+
+    pub fn stop() {
+        call("stop", &[]);
+    }
+
+    pub fn clear() {
+        call("clear", &[]);
+    }
+
+    /// Code `dur` seconds from `from` as AAC (then `state` is `coded`).
+    pub fn encode(from: f32, dur: f32) {
+        call("encode", &[from.into(), dur.into()]);
+    }
+
+    pub fn supports_aac() -> bool {
+        js_sys::eval("'AudioEncoder' in window && 'AudioData' in window").ok().and_then(|v| v.as_bool()).unwrap_or(false)
+    }
+
+    /// The AAC frames, the decoder configuration, rate and channels.
+    pub fn take_aac() -> (Vec<Vec<u8>>, Vec<u8>, u32, u16) {
+        let chunks: js_sys::Array = field("aac").and_then(|v| v.dyn_into().ok()).unwrap_or_default();
+        let frames = chunks.iter().map(|c| js_sys::Uint8Array::new(&c).to_vec()).collect();
+        let desc = field("desc").filter(|d| d.is_object()).map(|d| js_sys::Uint8Array::new(&d).to_vec()).unwrap_or_default();
+        let rate = field("rate").and_then(|v| v.as_f64()).unwrap_or(48000.0) as u32;
+        let ch = field("channels").and_then(|v| v.as_f64()).unwrap_or(2.0) as u16;
+        if let Some(o) = obj() {
+            let _ = js_sys::Reflect::set(&o, &"aac".into(), &js_sys::Array::new());
+            let _ = js_sys::Reflect::set(&o, &"state".into(), &"ready".into());
+        }
+        (frames, desc, rate, ch)
+    }
+}

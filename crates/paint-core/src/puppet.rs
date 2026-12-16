@@ -95,6 +95,138 @@ impl Pin {
     }
 }
 
+/// How a motion key eases into the next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Ease {
+    #[default]
+    Linear,
+    /// Slow out and slow in.
+    InOut,
+    /// Starts slowly.
+    In,
+    /// Ends slowly.
+    Out,
+    /// Stays until the next key, then jumps.
+    Hold,
+}
+
+impl Ease {
+    pub const ALL: [Ease; 5] = [Ease::Linear, Ease::InOut, Ease::In, Ease::Out, Ease::Hold];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Ease::Linear => "linear",
+            Ease::InOut => "inout",
+            Ease::In => "in",
+            Ease::Out => "out",
+            Ease::Hold => "hold",
+        }
+    }
+
+    /// The share of the way at time share `t` (0..=1).
+    pub fn apply(self, t: f32) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self {
+            Ease::Linear => t,
+            Ease::InOut => t * t * (3.0 - 2.0 * t),
+            Ease::In => t * t,
+            Ease::Out => 1.0 - (1.0 - t) * (1.0 - t),
+            Ease::Hold => 0.0,
+        }
+    }
+}
+
+/// The whole layer's move in a frame, around the middle of its drawing: shift (points),
+/// size, turn (degrees) and opacity; `ease` — how it goes on to the next key.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MotionKey {
+    pub dx: f32,
+    pub dy: f32,
+    pub scale: f32,
+    pub rot: f32,
+    pub opacity: f32,
+    pub ease: Ease,
+}
+
+impl MotionKey {
+    pub const REST: MotionKey = MotionKey { dx: 0.0, dy: 0.0, scale: 1.0, rot: 0.0, opacity: 1.0, ease: Ease::Linear };
+}
+
+/// The move in frame `f`: between keys eased as the earlier key says; before the first and
+/// after the last, as they are.
+pub fn motion_at(keys: &BTreeMap<u32, MotionKey>, f: u32) -> MotionKey {
+    let before = keys.range(..=f).next_back();
+    let after = keys.range(f..).next();
+    match (before, after) {
+        (None, None) => MotionKey::REST,
+        (Some((_, k)), None) | (None, Some((_, k))) => *k,
+        (Some((&a, ka)), Some((&b, kb))) => {
+            if a == b {
+                return *ka;
+            }
+            let t = ka.ease.apply((f - a) as f32 / (b - a) as f32);
+            let l = |x: f32, y: f32| x + (y - x) * t;
+            MotionKey { dx: l(ka.dx, kb.dx), dy: l(ka.dy, kb.dy), scale: l(ka.scale, kb.scale), rot: l(ka.rot, kb.rot), opacity: l(ka.opacity, kb.opacity), ease: ka.ease }
+        }
+    }
+}
+
+/// The pixels of `map` as one dense block: left, top, width, height, points.
+fn dense_of(map: &ColorMap) -> Dense {
+    match bounds(map) {
+        Some((x0, y0, x1, y1)) => {
+            let (w, h) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
+            let v = map.read_rect(x0, y0, w, h).into_iter().map(to_f32).collect();
+            (x0, y0, w, h, v)
+        }
+        None => (0, 0, 0, 0, Vec::new()),
+    }
+}
+
+/// `src` moved by `m` around `pivot`.
+fn apply_motion(src: &Dense, m: MotionKey, pivot: [f64; 2]) -> ColorMap {
+    let (x0, y0, w, h, v) = src;
+    let mut out = ColorMap::new();
+    let s = (m.scale as f64).max(0.001);
+    if v.is_empty() || m.opacity <= 0.0 {
+        return out;
+    }
+    let (sin, cos) = (m.rot as f64).to_radians().sin_cos();
+    let (tx, ty) = (pivot[0] + m.dx as f64, pivot[1] + m.dy as f64);
+    // forward: p' = t + s·R·(p − pivot)
+    let fwd = |x: f64, y: f64| {
+        let (a, b) = (x - pivot[0], y - pivot[1]);
+        (tx + s * (cos * a - sin * b), ty + s * (sin * a + cos * b))
+    };
+    let corners = [(*x0 as f64, *y0 as f64), ((*x0 + *w as i32) as f64, *y0 as f64), (*x0 as f64, (*y0 + *h as i32) as f64), ((*x0 + *w as i32) as f64, (*y0 + *h as i32) as f64)].map(|(x, y)| fwd(x, y));
+    let (mut lx, mut ly, mut hx, mut hy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for (x, y) in corners {
+        lx = lx.min(x);
+        ly = ly.min(y);
+        hx = hx.max(x);
+        hy = hy.max(y);
+    }
+    let (ox, oy) = (lx.floor() as i32 - 1, ly.floor() as i32 - 1);
+    let (dw, dh) = ((hx.ceil() as i32 + 1 - ox).max(0) as usize, (hy.ceil() as i32 + 1 - oy).max(0) as usize);
+    if dw * dh > 400_000_000 {
+        return out;
+    }
+    // back: p = pivot + R⁻¹·(p' − t)/s, in the block's own coordinates
+    let (c, sn) = (cos / s, -sin / s);
+    let inv = [c, -sn, pivot[0] - c * tx + sn * ty - *x0 as f64, sn, c, pivot[1] - sn * tx - c * ty - *y0 as f64];
+    let mut px = crate::resample::affine(v, *w, *h, inv, ox, oy, dw, dh, crate::resample::Mode::Bilinear);
+    let o = m.opacity.clamp(0.0, 1.0);
+    if o < 1.0 {
+        for p in px.iter_mut() {
+            *p = p.map(|c| c * o);
+        }
+    }
+    let px: Vec<_> = px.into_iter().map(from_f32).collect();
+    out.write_rect(ox, oy, dw, dh, &px);
+    out.tiles.retain(|_, t| t.0.iter().any(|p| p[3] != 0));
+    out
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Puppet {
     /// Исходный рисунок слоя (без деформации).
@@ -104,6 +236,8 @@ pub struct Puppet {
     /// Густота сетки 1–10.
     pub density: u8,
     pub pins: Vec<Pin>,
+    /// Keyed motion of the whole drawing (after the pins); empty — none.
+    pub motion: BTreeMap<u32, MotionKey>,
     /// Готовая сетка, исходник плотным массивом и прошлые положения вершин (не сохраняется).
     pub cache: Cache,
 }
@@ -170,7 +304,7 @@ fn bounds(src: &ColorMap) -> Option<(i32, i32, i32, i32)> {
 
 impl Puppet {
     pub fn new(source: ColorMap) -> Puppet {
-        Puppet { source, expansion: 3.0, density: 5, pins: Vec::new(), cache: Cache::default() }
+        Puppet { source, expansion: 3.0, density: 5, pins: Vec::new(), motion: BTreeMap::new(), cache: Cache::default() }
     }
 
     /// Сторона клетки сетки: не мельче таблицы густоты и не больше ~16–90 клеток по длинной
@@ -457,8 +591,19 @@ impl Puppet {
         out
     }
 
-    /// Пиксели кадра `f`.
+    /// Пиксели кадра `f`: the pins' bending, then the motion.
     pub fn frame(&self, f: u32) -> ColorMap {
+        if self.motion.is_empty() {
+            return self.bent(f);
+        }
+        let m = motion_at(&self.motion, f);
+        let pivot = bounds(&self.source).map_or([0.0; 2], |(x0, y0, x1, y1)| [(x0 + x1 + 1) as f64 / 2.0, (y0 + y1 + 1) as f64 / 2.0]);
+        let src = if self.pins.is_empty() { dense_of(&self.source) } else { dense_of(&self.bent(f)) };
+        apply_motion(&src, m, pivot)
+    }
+
+    /// The pins' bending in frame `f`.
+    fn bent(&self, f: u32) -> ColorMap {
         let key = (self.expansion.to_bits(), self.density);
         let mut g = self.cache.0.lock().unwrap_or_else(|e| e.into_inner());
         if g.as_ref().is_none_or(|c| c.key != key) {
@@ -628,14 +773,27 @@ impl Puppet {
                 s += &format!("key {f} {} {} {} {}\n", k.pos[0], k.pos[1], k.rot, k.scale);
             }
         }
+        for (f, k) in &self.motion {
+            s += &format!("motion {f} {} {} {} {} {} {}\n", k.dx, k.dy, k.scale, k.rot, k.opacity, k.ease.key());
+        }
         s
     }
 
     pub fn read_text(&mut self, s: &str) {
         self.pins.clear();
+        self.motion.clear();
         for line in s.lines() {
             let mut it = line.split_ascii_whitespace();
             let head = it.next().unwrap_or("");
+            if head == "motion" {
+                let w: Vec<&str> = it.collect();
+                let n: Vec<f32> = w.iter().take(6).filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
+                if n.len() == 6 && self.motion.len() < 100_000 {
+                    let ease = w.get(6).and_then(|e| Ease::ALL.into_iter().find(|x| x.key() == *e)).unwrap_or_default();
+                    self.motion.insert(n[0].max(0.0) as u32, MotionKey { dx: n[1], dy: n[2], scale: n[3].clamp(0.001, 100.0), rot: n[4], opacity: n[5].clamp(0.0, 1.0), ease });
+                }
+                continue;
+            }
             let kind = if head == "pin" { it.next().unwrap_or("") } else { "" };
             let n: Vec<f32> = it.filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect();
             match head {
@@ -789,6 +947,28 @@ impl Factor {
 mod tests {
     use super::*;
     use crate::pixel::from_rgba8;
+
+    #[test]
+    fn motion_moves_and_eases() {
+        let mut p = bar();
+        p.motion.insert(0, MotionKey { ease: Ease::InOut, ..MotionKey::REST });
+        p.motion.insert(10, MotionKey { dx: 100.0, opacity: 0.5, ..MotionKey::REST });
+        // eased: a quarter of the time goes less than a quarter of the way
+        let m = motion_at(&p.motion, 2);
+        assert!(m.dx > 0.0 && m.dx < 20.0, "{}", m.dx);
+        let f = p.frame(10);
+        let (x0, _, x1, _) = bounds(&f).unwrap();
+        assert!((x0 - 140).abs() <= 2 && (x1 - 259).abs() <= 2, "{x0}..{x1}");
+        let a = to_f32(f.get(200, 100))[3];
+        assert!((a - 0.5).abs() < 0.02, "{a}");
+        // turned a quarter: the bar stands upright
+        p.motion.insert(10, MotionKey { rot: 90.0, ..MotionKey::REST });
+        let (x0, y0, x1, y1) = bounds(&p.frame(10)).unwrap();
+        assert!(x1 - x0 < 30 && y1 - y0 > 110, "{x0},{y0}..{x1},{y1}");
+        let mut q = Puppet::new(ColorMap::new());
+        q.read_text(&p.to_text());
+        assert_eq!(q.motion, p.motion);
+    }
 
     /// Полоса 120×20: от 40 до 160 по x, от 90 до 110 по y.
     fn bar() -> Puppet {

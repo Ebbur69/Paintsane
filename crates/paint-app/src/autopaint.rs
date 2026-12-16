@@ -935,9 +935,8 @@ impl PaintApp {
                 kinds.push(k);
             }
         }
-        let mut path = self.selected.clone();
-        let index = path.pop().map_or(0, |i| i + 1);
-        path.push(index);
+        // above the selected layer, out of an animation folder (there it would show in no frame)
+        let path = self.new_layer_path();
         let mut sheets = Vec::new();
         let mut mine = None;
         if self.autopaint_ui.layered {
@@ -1225,8 +1224,10 @@ impl PaintApp {
             let mut p = Vec::new();
             find_uid(&self.doc.layers, uid, &mut p).then_some(p)
         });
-        // paused, or one is painting a stroke oneself: wait
-        if run.paused || self.live.is_some() {
+        // paused, or one is painting a stroke oneself, or the screen has not yet drawn the last
+        // big strokes (a ground over the whole canvas): wait, rather than pile up more
+        let drawing = self.queue.len() > 256 && self.visible_pending();
+        if run.paused || self.live.is_some() || drawing {
             self.autopaint = Some(run);
             ctx.request_repaint_after(Duration::from_millis(60));
             return;

@@ -127,11 +127,14 @@ pub enum Action {
     ZoomTool,
     Commands,
     QuickAccess,
+    PrevFrame,
+    NextFrame,
+    PlayStop,
 }
 
 /// Действие, имя для настроек, подпись в окне, клавиша по умолчанию.
 /// Пустая клавиша — по умолчанию не назначена (в SAI её нет).
-pub const ALL: [(Action, &str, &str, &str); 97] = [
+pub const ALL: [(Action, &str, &str, &str); 100] = [
     (Action::Undo, "undo", "Отменить", "Ctrl+Z"),
     (Action::Redo, "redo", "Повторить", "Ctrl+Y"),
     (Action::Open, "open", "Открыть", "Ctrl+O"),
@@ -230,6 +233,9 @@ pub const ALL: [(Action, &str, &str, &str); 97] = [
     (Action::ZoomTool, "zoom_tool", "Масштаб (инструмент)", ""),
     (Action::Commands, "commands", "Поиск команд", "Ctrl+Shift+P"),
     (Action::QuickAccess, "quick_access", "Быстрый доступ", ""),
+    (Action::PrevFrame, "prev_frame", "Предыдущий кадр", "Comma"),
+    (Action::NextFrame, "next_frame", "Следующий кадр", "Period"),
+    (Action::PlayStop, "play_stop", "Проиграть / стоп", "Shift+Space"),
 ];
 
 /// Клавиша с модификаторами (Ctrl — это Cmd на macOS).

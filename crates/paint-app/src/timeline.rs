@@ -21,6 +21,29 @@ pub struct TimelineUi {
     pub copied_cel: Option<(Vec<usize>, String)>,
     /// Скопированный ключ марионетки: положение каждой булавки.
     pub copied_pose: Option<Vec<paint_core::puppet::PinPose>>,
+    /// A video being coded in the browser, a few frames each frame of the program.
+    pub video: Option<VideoJob>,
+    /// The sound track, and the name of one the browser is still decoding.
+    pub audio: Option<crate::audio::Track>,
+    pub audio_loading: Option<String>,
+    /// The frame shown last while playing (to start the sound again when it loops).
+    pub audio_last: Option<u32>,
+}
+
+/// A video coded by the browser (`web::video`): the frames still to send, then the file.
+pub struct VideoJob {
+    pub path: PathBuf,
+    /// The frames in play order, and how many are sent.
+    pub order: Vec<u32>,
+    pub at: usize,
+    pub fps: u32,
+    /// The frame size (even: H.264 needs it).
+    pub size: (u32, u32),
+    /// The frame shown before, put back when done.
+    pub keep: u32,
+    pub finishing: bool,
+    /// The coded picture, kept while the sound is coded.
+    pub picture: Option<(Vec<Vec<u8>>, Vec<bool>, Vec<u8>)>,
 }
 
 /// Что сделать с дорожкой по итогам кадра окна.
@@ -37,6 +60,18 @@ enum TrackCmd {
     PoseRemove(Vec<usize>, u32),
     PoseMove(Vec<usize>, u32, u32, bool),
     PosePaste(Vec<usize>, u32),
+    /// Hold the drawing in a frame longer or shorter by so many frames.
+    Hold(Vec<usize>, u32, i32),
+    /// Show a cel in every frame: as the background (`false`) or the foreground (`true`);
+    /// `None` — no longer.
+    Always(Vec<usize>, Option<String>, bool),
+    /// A suggested in-between after the drawing of this frame.
+    Inbetween(Vec<usize>, u32),
+}
+
+/// The drawing in frame `f` has a drawing after it (an in-between can go between them).
+fn has_next_drawing(track: &paint_core::anim::AnimTrack, f: u32) -> bool {
+    track.key_at(f).is_some_and(|(k, c)| !c.is_empty() && track.keys.range(k + 1..).next().is_some_and(|(_, n)| !n.is_empty()))
 }
 
 /// Пути слоёв-марионеток (сверху вниз).
@@ -78,6 +113,107 @@ impl PaintApp {
         self.doc.layer(parent).filter(|l| l.anim.is_some()).map(|_| parent.to_vec())
     }
 
+    /// Play, or stop playing.
+    pub(crate) fn toggle_play(&mut self) {
+        self.timeline.playing = match self.timeline.playing {
+            Some(_) => None,
+            None => {
+                let t = &self.doc.timeline;
+                let f = if t.frame < t.start || t.frame >= t.end { t.start } else { t.frame };
+                self.doc.timeline.enabled = true;
+                Some((Instant::now(), f))
+            }
+        };
+        match self.timeline.playing {
+            Some((_, f)) => {
+                self.audio_at(f, false);
+                self.timeline.audio_last = Some(f);
+            }
+            None => self.audio_stop(),
+        }
+    }
+
+    /// The frame before or after (round the play range when it loops).
+    pub(crate) fn step_frame(&mut self, delta: i32) {
+        let t = &self.doc.timeline;
+        let (start, end) = (t.start, t.end.max(t.start));
+        let f = t.frame as i64 + delta as i64;
+        let f = if t.looped && f > end as i64 { start as i64 } else if t.looped && f < start as i64 { end as i64 } else { f.clamp(0, t.frames.saturating_sub(1) as i64) };
+        self.timeline.playing = None;
+        self.set_frame(f as u32);
+    }
+
+    /// The flip bar at the foot of the canvas (with the timeline on and an animation folder):
+    /// drag along it with a finger or the pencil to riffle through the frames like a flip book,
+    /// buttons for the frame before, after, and play.
+    pub(crate) fn flip_strip(&mut self, ctx: &egui::Context) {
+        let t = &self.doc.timeline;
+        if !t.enabled || self.timeline.video.is_some() {
+            return;
+        }
+        let mut folders = Vec::new();
+        anim_folders(&self.doc.layers, &mut Vec::new(), &mut folders);
+        if folders.is_empty() {
+            return;
+        }
+        let (frames, cur, start, end) = (t.frames.max(1), t.frame, t.start, t.end.max(t.start));
+        let playing = self.timeline.playing.is_some();
+        let mut go = None;
+        let (mut back, mut fwd, mut play) = (false, false, false);
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("flip_strip"))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -34.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let big = Vec2::new(36.0, 30.0) * sai_ui::touch().max(1.0);
+                        back = ui.add_sized(big, egui::Button::new("◀")).on_hover_text(tr("Предыдущий кадр")).clicked();
+                        play = ui.add_sized(big, egui::Button::new(if playing { "⏸" } else { "▶" })).on_hover_text(tr("Проиграть / стоп")).clicked();
+                        fwd = ui.add_sized(big, egui::Button::new("▶|")).on_hover_text(tr("Следующий кадр")).clicked();
+                        // the riffle bar: each frame a slice; dragging across shows them in turn
+                        let w = (screen.width() * 0.4).clamp(160.0, 520.0);
+                        let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, big.y), egui::Sense::click_and_drag());
+                        let p = ui.painter();
+                        p.rect_filled(rect, 4.0, sai_ui::gray(235));
+                        let cw = rect.width() / frames as f32;
+                        for f in 0..frames {
+                            let r = Rect::from_min_size(Pos2::new(rect.left() + cw * f as f32, rect.top()), Vec2::new(cw, rect.height()));
+                            if f < start || f > end {
+                                p.rect_filled(r, 0.0, sai_ui::gray(205));
+                            }
+                            if cw >= 4.0 && f > 0 {
+                                p.line_segment([r.left_top() + Vec2::new(0.0, 6.0), r.left_bottom() - Vec2::new(0.0, 6.0)], egui::Stroke::new(1.0_f32, sai_ui::gray(190)));
+                            }
+                        }
+                        let x = rect.left() + cw * (cur as f32 + 0.5);
+                        p.rect_filled(Rect::from_center_size(Pos2::new(x, rect.center().y), Vec2::new(cw.max(4.0), rect.height())), 2.0, Color32::from_rgb(120, 150, 230));
+                        p.text(rect.right_center() - Vec2::new(6.0, 0.0), egui::Align2::RIGHT_CENTER, format!("{}/{}", cur + 1, frames), egui::FontId::proportional(11.0), sai_ui::gray(60));
+                        if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked() || resp.dragged()) {
+                            let f = ((pos.x - rect.left()) / cw).floor().clamp(0.0, (frames - 1) as f32) as u32;
+                            if f != cur {
+                                go = Some(f);
+                            }
+                        }
+                        resp.on_hover_text(tr("Дорожка кадров: проведите по ней пальцем или пером, чтобы листать кадры"));
+                    });
+                });
+            });
+        if back {
+            self.step_frame(-1);
+        }
+        if fwd {
+            self.step_frame(1);
+        }
+        if play {
+            self.toggle_play();
+        }
+        if let Some(f) = go {
+            self.timeline.playing = None;
+            self.set_frame(f);
+        }
+    }
+
     /// Перейти к кадру: показать его, выбрать его cel в папке выбранного слоя.
     pub(crate) fn set_frame(&mut self, f: u32) {
         let t = &mut self.doc.timeline;
@@ -94,6 +230,10 @@ impl PaintApp {
             }
         }
         self.frame_changed();
+        // stepping or scrubbing: the sound of this frame
+        if self.timeline.playing.is_none() && self.timeline.video.is_none() {
+            self.audio_at(f, true);
+        }
     }
 
     /// Кадр сменился: пересчитать только рисунок папок анимации и марионетки, не весь холст.
@@ -121,6 +261,58 @@ impl PaintApp {
         self.after_structure(keys);
         self.refresh_all();
         self.timeline.show = true;
+    }
+
+    /// A suggested in-between: a new cel halfway to the next drawing (a frame is made when they
+    /// sit side by side), both drawings moved to the middle and mixed, half see-through.
+    fn make_inbetween(&mut self, folder: &[usize], f: u32) {
+        let Some(l) = self.doc.layer(folder) else { return };
+        let Some(mut track) = l.anim.as_deref().cloned() else { return };
+        if !has_next_drawing(&track, f) {
+            return;
+        }
+        let Some((ka, ca)) = track.key_at(f).map(|(k, c)| (k, c.to_string())) else { return };
+        let Some((mut kb, cb)) = track.keys.range(ka + 1..).next().map(|(k, c)| (*k, c.clone())) else { return };
+        let children = l.children.as_deref().unwrap_or(&[]);
+        let pix = |n: &str| children.iter().find(|c| c.name == n).map(|c| c.pixels.clone());
+        let (Some(pa), Some(pb)) = (pix(&ca), pix(&cb)) else { return };
+        let names: Vec<String> = children.iter().map(|c| c.name.clone()).collect();
+        let count = names.len();
+        let mut n = count + 1;
+        while names.contains(&n.to_string()) {
+            n += 1;
+        }
+        let name = n.to_string();
+        // side by side: room for one frame between them
+        if kb - ka < 2 {
+            track.hold(ka, 1);
+            kb += 1;
+            let t = &mut self.doc.timeline;
+            if kb >= t.frames {
+                let grow = t.end + 1 == t.frames;
+                t.frames = kb + 1;
+                if grow {
+                    t.end = kb;
+                }
+            }
+        }
+        let m = ka + (kb - ka) / 2;
+        let mut layer = Layer::new(&name);
+        layer.pixels = paint_core::anim::inbetween(&pa, &pb, (m - ka) as f32 / (kb - ka) as f32);
+        layer.opacity = 0.5;
+        let mark = self.doc.history_mark();
+        let mut at = folder.to_vec();
+        at.push(count);
+        let mut keys = self.doc.insert_layer(&at, layer);
+        track.keys.insert(m, name);
+        keys.extend(self.doc.set_anim(folder, Some(track)));
+        self.doc.squash_since(mark);
+        self.selected = at;
+        self.after_structure(keys);
+        self.refresh_all();
+        self.dirty = true;
+        self.set_frame(m);
+        self.status = tr("Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх)").to_string();
     }
 
     /// Новый cel в текущей папке анимации — в текущий кадр.
@@ -203,33 +395,221 @@ impl PaintApp {
     }
 
     /// Изменить ключи булавок марионетки `path` (одна отмена) и показать кадр заново.
-    fn edit_pose(&mut self, path: &[usize], edit: impl FnOnce(&mut Vec<paint_core::puppet::Pin>)) {
+    fn edit_pose(&mut self, path: &[usize], edit: impl FnOnce(&mut Vec<paint_core::puppet::Pin>, &mut std::collections::BTreeMap<u32, paint_core::puppet::MotionKey>)) {
         let Some(before) = self.doc.layer(path).and_then(|l| l.puppet.as_deref()).cloned() else { return };
         if let Some(pp) = self.doc.layer_mut(path).and_then(|l| l.puppet.as_deref_mut()) {
-            edit(&mut pp.pins);
+            edit(&mut pp.pins, &mut pp.motion);
         }
         self.doc.puppet_edited(path, before);
         self.dirty = true;
         self.refresh_puppets();
     }
 
-    /// Проигрывание: следующий кадр по времени.
-    pub(crate) fn timeline_tick(&mut self, ctx: &egui::Context) {
-        let Some((t0, f0)) = self.timeline.playing else { return };
-        let t = &self.doc.timeline;
-        let (start, end, fps, looped) = (t.start, t.end.max(t.start), t.fps.max(1), t.looped);
-        let len = end - start + 1;
-        let passed = (t0.elapsed().as_secs_f64() * fps as f64) as u32;
-        let mut f = f0.saturating_sub(start) + passed;
-        if f >= len {
-            if looped {
-                f %= len;
-            } else {
-                self.timeline.playing = None;
-                f = len - 1;
+    /// The browser's video: frames sent as long as its encoder keeps up, then the file.
+    #[cfg(target_arch = "wasm32")]
+    fn video_tick(&mut self, ctx: &egui::Context) {
+        use crate::web::video;
+        let Some(mut job) = self.timeline.video.take() else { return };
+        ctx.request_repaint();
+        let (state, err) = video::state();
+        let fail = |app: &mut Self, job: &VideoJob, e: &str| {
+            app.doc.timeline.frame = job.keep;
+            let keys = app.doc.update_puppets();
+            app.invalidate(keys);
+            app.status = trf("Не удалось вывести анимацию: {0}", &[&e]);
+        };
+        match state.as_str() {
+            "error" => return fail(self, &job, &err),
+            "config" | "flush" => {}
+            "ready" if !job.finishing => {
+                let t0 = web_time::Instant::now();
+                while job.at < job.order.len() && video::queue() < 4 && t0.elapsed().as_millis() < 30 {
+                    let f = job.order[job.at];
+                    self.doc.timeline.frame = f;
+                    self.doc.update_puppets();
+                    let full = self.doc.flatten_frame(f);
+                    let (w, h) = job.size;
+                    let dw = self.doc.width as usize;
+                    // the even size: a column or row less where the canvas is odd
+                    let rgba: Vec<u8> = if w as usize == dw && h == self.doc.height { full } else { (0..h as usize).flat_map(|y| full[y * dw * 4..(y * dw + w as usize) * 4].to_vec()).collect() };
+                    let i = job.at as u32;
+                    video::frame(&rgba, w, h, i, job.fps, i % (job.fps * 2) == 0);
+                    job.at += 1;
+                }
+                self.status = trf("Видео: кадр {0} из {1}", &[&job.at, &job.order.len()]);
+                if job.at >= job.order.len() {
+                    video::finish();
+                    job.finishing = true;
+                }
+            }
+            "done" => {
+                let (samples, keys, avcc) = video::take();
+                if samples.is_empty() || avcc.is_empty() {
+                    return fail(self, &job, "no video");
+                }
+                // with a sound track: the sound is coded next, from the first frame on
+                if self.timeline.audio.is_some() && crate::web::audio::supports_aac() {
+                    let from = job.order.first().copied().unwrap_or(0) as f32 / job.fps as f32;
+                    crate::web::audio::encode(from, job.order.len() as f32 / job.fps as f32);
+                    job.picture = Some((samples, keys, avcc));
+                    self.status = tr("Видео: звук…").to_string();
+                    self.timeline.video = Some(job);
+                    return;
+                }
+                return self.video_write(job, (samples, keys, avcc), None);
+            }
+            _ if job.picture.is_some() => {
+                let (st, _) = crate::web::audio::state();
+                if st == "coded" || st == "error" {
+                    let sound = (st == "coded").then(crate::web::audio::take_aac);
+                    let picture = job.picture.take().unwrap_or_default();
+                    return self.video_write(job, picture, sound);
+                }
+            }
+            _ => {}
+        }
+        self.timeline.video = Some(job);
+    }
+
+    /// The finished video file: the picture, and the sound when there is one.
+    #[cfg(target_arch = "wasm32")]
+    fn video_write(&mut self, job: VideoJob, picture: (Vec<Vec<u8>>, Vec<bool>, Vec<u8>), sound: Option<(Vec<Vec<u8>>, Vec<u8>, u32, u16)>) {
+        {
+            {
+                let (samples, keys, avcc) = picture;
+                let n = samples.len();
+                let track = paint_formats::mp4::Track {
+                    kind: paint_formats::mp4::Kind::Avc { width: job.size.0 as u16, height: job.size.1 as u16, avcc },
+                    timescale: job.fps * 1000,
+                    durations: vec![1000; n],
+                    keys,
+                    samples,
+                };
+                let mut tracks = vec![track];
+                if let Some((frames, config, rate, channels)) = sound.filter(|s| !s.0.is_empty() && !s.1.is_empty()) {
+                    let k = frames.len();
+                    tracks.push(paint_formats::mp4::Track { kind: paint_formats::mp4::Kind::Aac { channels, rate, config }, timescale: rate, durations: vec![1024; k], keys: vec![true; k], samples: frames });
+                }
+                let bytes = paint_formats::mp4::write(&tracks);
+                crate::web::download(&job.path, &bytes);
+                self.doc.timeline.frame = job.keep;
+                let keys = self.doc.update_puppets();
+                self.invalidate(keys);
+                self.status = trf("Анимация выведена ({0} кадров): {1}", &[&n, &job.path.display()]);
             }
         }
-        let f = start + f;
+    }
+
+    /// Open a sound file as the animation's sound track.
+    pub(crate) fn load_audio(&mut self, path: &std::path::Path) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let bytes = match paint_core::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.status = trf("Звук не открылся: {0}", &[&e]);
+                return;
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::web::audio::load(&bytes);
+            self.timeline.audio_loading = Some(name);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        match crate::audio::read_wav(&bytes) {
+            Some((samples, rate)) => {
+                self.timeline.audio = Some(crate::audio::Track { name, seconds: samples.len() as f32 / rate, peaks: crate::audio::peaks_of(&samples, rate) });
+                self.status = tr("Звук открыт: волна видна на таймлайне (играет он в браузере и на iPad)").to_string();
+            }
+            None => self.status = tr("Здесь открываются только файлы WAV; в браузере и на iPad — и MP3, M4A, OGG").to_string(),
+        }
+    }
+
+    /// The browser decoding a sound: take it when ready.
+    fn audio_tick(&mut self, ctx: &egui::Context) {
+        let Some(_name) = self.timeline.audio_loading.as_ref() else { return };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let (st, err) = crate::web::audio::state();
+            match st.as_str() {
+                "loading" => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+                "ready" => {
+                    let name = self.timeline.audio_loading.take().unwrap_or_default();
+                    if let Some((seconds, peaks)) = crate::web::audio::decoded() {
+                        self.timeline.audio = Some(crate::audio::Track { name, seconds, peaks });
+                        self.status = tr("Звук открыт").to_string();
+                    }
+                }
+                _ => {
+                    self.timeline.audio_loading = None;
+                    self.status = trf("Звук не открылся: {0}", &[&err]);
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = ctx;
+    }
+
+    /// Sound from frame `f`: to the end while playing, else a frame's blip (lip sync by ear).
+    fn audio_at(&mut self, f: u32, blip: bool) {
+        if self.timeline.audio.is_none() {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let fps = self.doc.timeline.fps.max(1) as f32;
+            crate::web::audio::play(f as f32 / fps, if blip { 1.5 / fps } else { 0.0 });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (f, blip);
+    }
+
+    fn audio_stop(&mut self) {
+        self.timeline.audio_last = None;
+        #[cfg(target_arch = "wasm32")]
+        crate::web::audio::stop();
+    }
+
+    pub(crate) fn audio_clear(&mut self) {
+        self.audio_stop();
+        self.timeline.audio = None;
+        #[cfg(target_arch = "wasm32")]
+        crate::web::audio::clear();
+    }
+
+    /// Проигрывание: следующий кадр по времени.
+    pub(crate) fn timeline_tick(&mut self, ctx: &egui::Context) {
+        #[cfg(target_arch = "wasm32")]
+        self.video_tick(ctx);
+        self.audio_tick(ctx);
+        let Some((t0, f0)) = self.timeline.playing else { return };
+        let t = &self.doc.timeline;
+        let fps = t.fps.max(1);
+        let order = t.play_order();
+        let base = order.iter().position(|&x| x == f0).unwrap_or(0) as u64;
+        let passed = (t0.elapsed().as_secs_f64() * fps as f64) as u64;
+        let f = match t.frame_after(base + passed) {
+            Some(f) => f,
+            None => {
+                self.timeline.playing = None;
+                *order.last().unwrap_or(&t.end)
+            }
+        };
+        // the sound goes on with the frames: again from the start when it loops round; not
+        // backwards (forth and back plays it only going forth)
+        let pingpong = t.pingpong;
+        if self.timeline.playing.is_none() {
+            self.audio_stop();
+        } else if self.timeline.audio.is_some() {
+            let last = self.timeline.audio_last;
+            if last.is_some_and(|l| f < l) {
+                self.audio_stop();
+                if !pingpong || f == order[0] {
+                    self.audio_at(f, false);
+                }
+            }
+            self.timeline.audio_last = Some(f);
+        }
         // прошлый кадр ещё не показан целиком — подождать, а потом перескочить по времени:
         // каждый показанный кадр целый, без «волн» (на медленной машине кадры пропускаются)
         if f != self.doc.timeline.frame && self.visible_pending() {
@@ -277,9 +657,14 @@ impl PaintApp {
             }
             ui.separator();
             crate::touch::sub_menu(ui, menu_icons::label("Вывод анимации"), |ui| {
+                #[cfg(target_arch = "wasm32")]
+                let ffmpeg = *self.timeline.ffmpeg.get_or_insert_with(crate::web::video::supported);
+                #[cfg(not(target_arch = "wasm32"))]
                 let ffmpeg = *self.timeline.ffmpeg.get_or_insert_with(paint_formats::anim_export::has_ffmpeg);
                 for (k, (label, _)) in EXPORTS.iter().enumerate() {
                     let enabled = k != 3 || ffmpeg;
+                    // in the browser the video is the browser's own, no ffmpeg
+                    let label = if k == 3 && cfg!(target_arch = "wasm32") { "Видео MP4…" } else { label };
                     let r = ui.add_enabled(enabled, egui::Button::new(tr(label)));
                     let r = if enabled { r } else { r.on_disabled_hover_text(tr("Нужен ffmpeg: установите его и перезапустите программу")) };
                     if r.clicked() {
@@ -308,8 +693,10 @@ impl PaintApp {
         }
         let t = self.doc.timeline.clone();
         let (w, h) = (self.doc.width, self.doc.height);
-        let range = t.start..=t.end.max(t.start);
-        let n = range.clone().count();
+        // GIF, APNG and video play in the timeline's order (forth and back too); frames and
+        // sprite sheets are the range as it is
+        let order: Vec<u32> = if matches!(kind, 0 | 1 | 3) { t.play_order() } else { (t.start..=t.end.max(t.start)).collect() };
+        let n = order.len();
         let keep = self.doc.timeline.frame;
         // Спрайт-лист: размер атласа проверяем до рендера кадров (защита памяти).
         if kind == 4 {
@@ -321,9 +708,21 @@ impl PaintApp {
                 return;
             }
         }
+        // in the browser, video is coded by the browser over the next frames
+        #[cfg(target_arch = "wasm32")]
+        if kind == 3 {
+            let (vw, vh) = (w & !1, h & !1);
+            if vw == 0 || vh == 0 {
+                return;
+            }
+            crate::web::video::start(vw, vh, t.fps.max(1) as u32);
+            self.timeline.video = Some(VideoJob { path, order, at: 0, fps: t.fps.max(1) as u32, size: (vw, vh), keep, finishing: false, picture: None });
+            self.status = tr("Видео: подготовка…").to_string();
+            return;
+        }
         let doc = &mut self.doc;
         // у марионеток пиксели — кадр таймлайна: пересчитать для каждого кадра
-        let frames = range.map(|f| {
+        let frames = order.into_iter().map(|f| {
             doc.timeline.frame = f;
             doc.update_puppets();
             doc.flatten_frame(f)
@@ -404,6 +803,7 @@ impl PaintApp {
         let mut select: Option<Vec<usize>> = None;
         let mut settings_changed = false;
         let mut play_toggle = false;
+        let (mut pick_audio, mut drop_audio) = (false, false);
         let mut body = |ui: &mut egui::Ui| {
             let t = &mut self.doc.timeline;
             let playing = self.timeline.playing.is_some();
@@ -423,7 +823,20 @@ impl PaintApp {
                 if ui.button("⏭").on_hover_text(tr("В конец")).clicked() {
                     go = Some(t.end);
                 }
-                settings_changed |= ui.checkbox(&mut t.looped, tr("По кругу")).changed();
+                // playing: round, forth and back, or once
+                let mode = if !t.looped { 2 } else if t.pingpong { 1 } else { 0 };
+                let names = ["По кругу", "Туда и обратно", "Один раз"];
+                let mut m = mode;
+                egui::ComboBox::from_id_salt("play_mode").width(110.0).selected_text(tr(names[mode])).show_ui(ui, |ui| {
+                    for (i, n) in names.iter().enumerate() {
+                        ui.selectable_value(&mut m, i, tr(n));
+                    }
+                });
+                if m != mode {
+                    t.looped = m != 2;
+                    t.pingpong = m == 1;
+                    settings_changed = true;
+                }
                 settings_changed |= ui.checkbox(&mut t.onion_on, tr("Калька")).changed();
                 settings_changed |= ui.checkbox(&mut t.enabled, tr("Таймлайн")).changed();
             });
@@ -441,6 +854,17 @@ impl PaintApp {
                 t.end = e.saturating_sub(1);
                 t.clamp();
             });
+            // the sound track for lip sync
+            ui.horizontal(|ui| {
+                pick_audio = ui.button(tr("♪ Звук…")).on_hover_text(tr("Звук под анимацию: волна на таймлайне, звучит при проигрывании и коротко при смене кадра; попадает в видео")).clicked();
+                if let Some(a) = self.timeline.audio.as_ref() {
+                    ui.label(format!("{} — {:.1} s", a.name, a.seconds));
+                    drop_audio = ui.small_button("✕").on_hover_text(tr("Убрать звук")).clicked();
+                } else if let Some(n) = self.timeline.audio_loading.as_ref() {
+                    ui.spinner();
+                    ui.label(n.as_str());
+                }
+            });
             ui.separator();
             if folders.is_empty() && puppets.is_empty() {
                 ui.label(tr("Нет папок анимации: «Анимация → Новая папка анимации»"));
@@ -449,6 +873,7 @@ impl PaintApp {
             let cell = 22.0f32;
             let name_w = 110.0f32;
             let frames = t.frames;
+            let fps_now = t.fps.max(1) as f32;
             let cur = t.frame;
             let (r0, r1) = (t.start, t.end);
             let alt = ui.input(|i| i.modifiers.alt);
@@ -472,6 +897,34 @@ impl PaintApp {
                     let f = ((pos.x - rect.left() - name_w) / cell).floor();
                     if f >= 0.0 {
                         go = Some((f as u32).min(frames - 1));
+                    }
+                }
+                // the sound's wave under the frame numbers: where a sound starts, a mouth opens
+                if let Some(a) = self.timeline.audio.as_ref() {
+                    let fps = fps_now;
+                    let (rect, resp) = ui.allocate_exact_size(Vec2::new(name_w + cell * frames as f32, 26.0), egui::Sense::click_and_drag());
+                    let p = ui.painter();
+                    p.text(rect.min + Vec2::new(4.0, 13.0), egui::Align2::LEFT_CENTER, "♪", egui::FontId::proportional(13.0), sai_ui::ink());
+                    let mid = rect.center().y;
+                    for f in 0..frames {
+                        let x = rect.left() + name_w + cell * f as f32;
+                        let (a0, a1) = (f as f32 / fps, (f + 1) as f32 / fps);
+                        if a0 >= a.seconds {
+                            break;
+                        }
+                        // a few bars a frame
+                        for k in 0..4 {
+                            let (s0, s1) = (a0 + (a1 - a0) * k as f32 / 4.0, a0 + (a1 - a0) * (k + 1) as f32 / 4.0);
+                            let v = a.peak(s0, s1) * 12.0;
+                            let xx = x + 2.0 + (cell - 4.0) * (k as f32 + 0.5) / 4.0;
+                            p.line_segment([Pos2::new(xx, mid - v.max(0.5)), Pos2::new(xx, mid + v.max(0.5))], egui::Stroke::new(2.0_f32, if f == cur { Color32::from_rgb(60, 90, 200) } else { Color32::from_rgb(90, 160, 120) }));
+                        }
+                    }
+                    if let Some(pos) = resp.interact_pointer_pos().filter(|_| resp.clicked() || resp.dragged()) {
+                        let f = ((pos.x - rect.left() - name_w) / cell).floor();
+                        if f >= 0.0 && (f as u32) != cur {
+                            go = Some((f as u32).min(frames - 1));
+                        }
                     }
                 }
                 let frame_at = |x: f32, rect: Rect| -> Option<u32> {
@@ -572,6 +1025,36 @@ impl PaintApp {
                                 cmd = Some(TrackCmd::Key(path.clone(), f, None));
                                 ui.close_menu();
                             }
+                            // a suggested in-between to draw over
+                            ui.separator();
+                            if ui.add_enabled(has_next_drawing(track, f), egui::Button::new(tr("Промежуточный кадр"))).on_hover_text(tr("Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его")).clicked() {
+                                cmd = Some(TrackCmd::Inbetween(path.clone(), f));
+                                ui.close_menu();
+                            }
+                            // a cel in every frame: background under the drawings, foreground over
+                            ui.separator();
+                            for (fg, label) in [(false, "Фон во всех кадрах"), (true, "Передний план во всех кадрах")] {
+                                let now = if fg { track.foreground.clone() } else { track.background.clone() };
+                                let on = now.is_some() && now == shown.clone();
+                                let mut tick = on;
+                                if ui.add_enabled(shown.is_some() || on, egui::Checkbox::new(&mut tick, tr(label))).clicked() {
+                                    cmd = Some(TrackCmd::Always(path.clone(), if on { None } else { shown.clone() }, fg));
+                                    ui.close_menu();
+                                }
+                            }
+                            // the drawing's hold: how many frames it stays (the later keys move)
+                            let has_next = track.key_at(f).is_some_and(|(k, _)| track.keys.range(k + 1..).next().is_some());
+                            ui.horizontal(|ui| {
+                                ui.label(tr("Держать:"));
+                                if ui.add_enabled(has_next, egui::Button::new("+1")).on_hover_text(tr("Рисунок держится на кадр дольше, следующие метки сдвигаются")).clicked() {
+                                    cmd = Some(TrackCmd::Hold(path.clone(), f, 1));
+                                    ui.close_menu();
+                                }
+                                if ui.add_enabled(has_next, egui::Button::new("−1")).on_hover_text(tr("Рисунок держится на кадр меньше")).clicked() {
+                                    cmd = Some(TrackCmd::Hold(path.clone(), f, -1));
+                                    ui.close_menu();
+                                }
+                            });
                             ui.separator();
                             if ui.add_enabled(shown.is_some(), egui::Button::new(tr("Копировать cel"))).clicked() {
                                 copy_cel = shown.clone().map(|c| (path.clone(), c));
@@ -588,7 +1071,7 @@ impl PaintApp {
                 for path in &puppets {
                     let Some(layer) = self.doc.layer(path) else { continue };
                     let Some(pp) = layer.puppet.as_deref() else { continue };
-                    let keyed = |f: u32| pp.pins.iter().any(|pin| pin.keys.contains_key(&f));
+                    let keyed = |f: u32| pp.motion.contains_key(&f) || pp.pins.iter().any(|pin| pin.keys.contains_key(&f));
                     let (rect, resp, clicked, drop, menu) = row(ui, path, &layer.name, &keyed);
                     let p = ui.painter();
                     for f in 0..frames {
@@ -650,15 +1133,14 @@ impl PaintApp {
         };
         body(ui);
         if play_toggle {
-            self.timeline.playing = match self.timeline.playing {
-                Some(_) => None,
-                None => {
-                    let t = &self.doc.timeline;
-                    let f = if t.frame < t.start || t.frame >= t.end { t.start } else { t.frame };
-                    self.doc.timeline.enabled = true;
-                    Some((Instant::now(), f))
-                }
-            };
+            self.toggle_play();
+        }
+        if pick_audio {
+            let dir = paint_core::fs::current_dir().unwrap_or_default().join("x");
+            self.native_dialog(crate::files::Ask::Audio, &dir);
+        }
+        if drop_audio {
+            self.audio_clear();
         }
         if settings_changed {
             self.refresh_all();
@@ -677,19 +1159,54 @@ impl PaintApp {
             Some(TrackCmd::NewCel) => self.new_cel(),
             Some(TrackCmd::Key(path, f, cel)) => self.set_key(&path, f, cel),
             Some(TrackCmd::MoveKey(path, a, b, copy)) => self.move_key(&path, a, b, copy),
+            Some(TrackCmd::Inbetween(path, f)) => self.make_inbetween(&path, f),
+            Some(TrackCmd::Always(path, cel, fg)) => {
+                let mut track = self.doc.layer(&path).and_then(|l| l.anim.as_deref().cloned()).unwrap_or_default();
+                if fg {
+                    track.foreground = cel;
+                } else {
+                    track.background = cel;
+                }
+                let keys = self.doc.set_anim(&path, Some(track));
+                self.invalidate(keys);
+                self.dirty = true;
+            }
+            Some(TrackCmd::Hold(path, f, d)) => {
+                let mut track = self.doc.layer(&path).and_then(|l| l.anim.as_deref().cloned()).unwrap_or_default();
+                if track.hold(f, d) {
+                    // the timeline grows to the last key
+                    let last = track.keys.keys().next_back().copied().unwrap_or(0);
+                    let t = &mut self.doc.timeline;
+                    if last >= t.frames {
+                        let grow = t.end + 1 == t.frames;
+                        t.frames = last + 1;
+                        if grow {
+                            t.end = last;
+                        }
+                    }
+                    let keys = self.doc.set_anim(&path, Some(track));
+                    self.invalidate(keys);
+                    self.dirty = true;
+                }
+            }
             Some(TrackCmd::PasteCel(path, f)) => self.paste_cel(&path, f),
-            Some(TrackCmd::PoseKey(path, f)) => self.edit_pose(&path, |pins| {
+            Some(TrackCmd::PoseKey(path, f)) => self.edit_pose(&path, |pins, _| {
                 for pin in pins {
                     let pose = pin.pose(f);
                     pin.keys.insert(f, pose);
                 }
             }),
-            Some(TrackCmd::PoseRemove(path, f)) => self.edit_pose(&path, |pins| {
+            Some(TrackCmd::PoseRemove(path, f)) => self.edit_pose(&path, |pins, motion| {
+                motion.remove(&f);
                 for pin in pins {
                     pin.keys.remove(&f);
                 }
             }),
-            Some(TrackCmd::PoseMove(path, a, b, copy)) => self.edit_pose(&path, |pins| {
+            Some(TrackCmd::PoseMove(path, a, b, copy)) => self.edit_pose(&path, |pins, motion| {
+                let k = if copy { motion.get(&a).copied() } else { motion.remove(&a) };
+                if let Some(k) = k {
+                    motion.insert(b, k);
+                }
                 for pin in pins {
                     let k = if copy { pin.keys.get(&a).copied() } else { pin.keys.remove(&a) };
                     if let Some(k) = k {
@@ -699,7 +1216,7 @@ impl PaintApp {
             }),
             Some(TrackCmd::PosePaste(path, f)) => {
                 let poses = self.timeline.copied_pose.clone().unwrap_or_default();
-                self.edit_pose(&path, |pins| {
+                self.edit_pose(&path, |pins, _| {
                     for (pin, pose) in pins.iter_mut().zip(poses) {
                         pin.keys.insert(f, pose);
                     }

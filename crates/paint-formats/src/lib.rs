@@ -21,6 +21,7 @@ pub use clip_web::{clip_3d, clip_doc, csp};
 pub mod descriptor;
 pub mod jssf;
 pub mod krita;
+pub mod mp4;
 pub mod mypaint;
 pub mod linework;
 pub mod ora;
