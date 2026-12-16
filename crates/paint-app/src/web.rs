@@ -55,6 +55,10 @@ thread_local! {
     static PEN_POINTER_DOWN: Cell<bool> = const { Cell::new(false) };
     /// Apple Pencil hovering over the screen (iPad M2 and later): where, and when last seen.
     static HOVER: Cell<Option<(f32, f32, web_time::Instant)>> = const { Cell::new(None) };
+    /// Every pen sample since the app last asked (CSS pixels and raw pressure): the browser hands
+    /// the page one move per screen frame, but keeps the pen's other samples (the Apple Pencil
+    /// gives 240 a second) as "coalesced events".
+    static PEN_TRAIL: RefCell<Vec<(f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Touch radius (CSS px) above which a touch is taken for a resting hand.
@@ -70,6 +74,38 @@ pub fn pen_hover() -> Option<(f32, f32)> {
     HOVER.get().filter(|h| h.2.elapsed().as_millis() < 400).map(|h| (h.0, h.1))
 }
 
+/// The pen samples gathered since the last call, oldest first, in CSS pixels with the browser's
+/// raw pressure (0 when it gives none). Empty when the pen is up or the browser has no pen.
+pub fn take_pen_trail() -> Vec<(f32, f32, f32)> {
+    PEN_TRAIL.with(|t| std::mem::take(&mut *t.borrow_mut()))
+}
+
+/// Keeps the samples of one pen move: its coalesced events if the browser has them, else the
+/// move itself.
+fn record_pen_trail(e: &web_sys::PointerEvent) {
+    let js: &JsValue = e.as_ref();
+    let sample = |v: &JsValue| -> Option<(f32, f32, f32)> {
+        Some((prop_f64(v, "clientX")? as f32, prop_f64(v, "clientY")? as f32, prop_f64(v, "pressure").unwrap_or(0.0) as f32))
+    };
+    let mut got: Vec<(f32, f32, f32)> = js_sys::Reflect::get(js, &JsValue::from_str("getCoalescedEvents"))
+        .ok()
+        .and_then(|f| f.dyn_into::<js_sys::Function>().ok())
+        .and_then(|f| f.call0(js).ok())
+        .and_then(|a| a.dyn_into::<js_sys::Array>().ok())
+        .map(|a| a.iter().filter_map(|v| sample(&v)).collect())
+        .unwrap_or_default();
+    if got.is_empty() {
+        got.extend(sample(js));
+    }
+    PEN_TRAIL.with(|t| {
+        let mut t = t.borrow_mut();
+        // a page that is not asking (hidden tab) must not grow it without end
+        if t.len() < 4096 {
+            t.extend(got);
+        }
+    });
+}
+
 /// Pencil hover: pointer events of type "pen" with no button pressed.
 /// Also feeds pressure and tilt of pens that are not an Apple Pencil (Android S Pen and
 /// other styluses, Windows Ink and drawing tablets in a PC browser) into the pen feed.
@@ -80,6 +116,11 @@ fn install_hover(feed: pen::PenFeed) {
             return;
         }
         let kind = e.type_();
+        match kind.as_str() {
+            "pointerdown" => PEN_TRAIL.with(|t| t.borrow_mut().clear()),
+            "pointermove" if e.buttons() != 0 => record_pen_trail(&e),
+            _ => {}
+        }
         // the Apple Pencil is read from its touch events (force, altitude), see install_pencil
         let apple = feed.lock().is_ok_and(|s| s.api == "Apple Pencil");
         // some browsers give the Apple Pencil's touches no force: then its pointer events carry it

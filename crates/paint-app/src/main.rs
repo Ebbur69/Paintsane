@@ -688,6 +688,18 @@ pub static NvOptimusEnablement: u32 = 1;
 #[used]
 pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
 
+/// The browser's pen samples of one frame with the pressure scale of the pen source the app
+/// reads (`raw_now`, the frame's pressure): the samples give the shape of the pressure between
+/// frames, `raw_now` its level, so the last sample has exactly the frame's pressure.
+fn trail_raw_pressure(trail: &[(Pos2, f32)], raw_now: f32) -> Vec<(Pos2, f32)> {
+    let last = trail.last().map_or(0.0, |t| t.1);
+    if last <= 0.0 {
+        return trail.iter().map(|&(p, _)| (p, raw_now)).collect();
+    }
+    let k = raw_now / last;
+    trail.iter().map(|&(p, r)| (p, (r * k).clamp(0.0, 1.0))).collect()
+}
+
 /// Точки пера за кадр: если их меньше `want`, путь от прошлой точки `last` через `moves`
 /// делится на `want` равных по длине шагов (нажим — плавно от прошлого к `pressure`).
 fn resample_moves(last: (Pos2, f32), moves: &[Pos2], pressure: f32, want: usize) -> Vec<(Pos2, f32)> {
@@ -6927,6 +6939,13 @@ app.open_canvas_dialog(d == "resolution")
     }
 
     /// Текущий нажим и признак «ластик на обратном конце пера».
+    /// The pen's raw pressure through the user's gain, curve and threshold.
+    fn map_pressure(&self, raw: f32) -> f32 {
+        let m = self.opts.min_pressure;
+        let p = self.opts.pressure_curve.apply((raw * self.opts.pressure_gain).clamp(0.0, 1.0));
+        ((p - m) / (1.0 - m)).max(0.0)
+    }
+
     fn pressure(&mut self) -> (f32, bool) {
         let (fresh, pose, api) = self.pen.lock().ok().map_or((None, [0.0; 3], ""), |s| {
             let fresh = s.at.filter(|t| t.elapsed() < Duration::from_millis(250)).map(|_| (s.pressure, s.eraser));
@@ -6937,11 +6956,11 @@ app.open_canvas_dialog(d == "resolution")
             live.stroke.pen = if fresh.is_some() { pose } else { [0.0; 3] };
         }
         let m = self.opts.min_pressure;
-        let gate = |p: f32| ((p - m) / (1.0 - m)).max(0.0);
         let gain = self.opts.pressure_gain;
         let boost = |p: f32| (p * gain).clamp(0.0, 1.0);
+        let gate = |p: f32| ((p - m) / (1.0 - m)).max(0.0);
         let (raw, pressure, eraser, source) = match (fresh, self.touch_force) {
-            (Some((p, e)), _) => (p, gate(self.opts.pressure_curve.apply(boost(p))), e, if api == "WinTab" { tr("перо (WinTab)") } else if api == "Apple Pencil" { "pen (Apple Pencil)" } else { tr("перо (XInput 2)") }),
+            (Some((p, e)), _) => (p, self.map_pressure(p), e, if api == "WinTab" { tr("перо (WinTab)") } else if api == "Apple Pencil" { "pen (Apple Pencil)" } else { tr("перо (XInput 2)") }),
             (None, Some(f)) if self.touch_down || (self.stroke_by_touch && (self.live.is_some() || self.line_stroke.is_some() || self.sel_stroke.is_some() || self.mask_stroke.is_some())) => (f, gate(self.opts.pressure_curve.apply(boost(f))), false, tr("перо (Windows Ink)")),
             _ => (1.0, 1.0, false, tr("мышь")),
         };
@@ -13107,6 +13126,14 @@ app.open_canvas_dialog(d == "resolution")
                     touches,
                 )
             });
+        // every pen sample of this frame (the browser gives the page only one move per frame)
+        #[cfg(target_arch = "wasm32")]
+        let mut pen_trail: Vec<(Pos2, f32)> = {
+            let z = ui.ctx().zoom_factor();
+            web::take_pen_trail().into_iter().map(|(x, y, p)| (Pos2::new(x, y) / z, p)).collect()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut pen_trail: Vec<(Pos2, f32)> = Vec::new();
         // Перо через Windows Ink приходит касанием с силой нажима.
         // несколько видов: ввод принимает тот, в котором нажали; другой в это время только показывает
         if pressed && response.hovered() {
@@ -13116,6 +13143,7 @@ app.open_canvas_dialog(d == "resolution")
             pressed = false;
             released = false;
             moves.clear();
+            pen_trail.clear();
             middle = false;
             if !response.hovered() {
                 scroll = 0.0;
@@ -13604,6 +13632,10 @@ app.open_canvas_dialog(d == "resolution")
                 let pts = match self.raw_last {
                     // Прямая не проходит через стабилизатор. Важна только последняя точка кадра.
                     _ if self.line_from.is_some() && self.live.is_some() => moves.last().map(|&p| (p, pressure)).into_iter().collect(),
+                    // the browser kept the pen's own samples: they are the real path and pressure
+                    _ if stabilized && pen_trail.len() >= 2 && self.last_source != tr("мышь") => {
+                        trail_raw_pressure(&pen_trail, self.last_raw).into_iter().map(|(p, raw)| (p, self.map_pressure(raw))).collect()
+                    }
                     Some(last) if stabilized && !moves.is_empty() => resample_moves(last, &moves, pressure, (dt * 240.0).ceil() as usize),
                     _ => moves.iter().map(|&p| (p, pressure)).collect(),
                 };
@@ -18599,6 +18631,18 @@ mod input_tests {
     /// Сглаживание не зависит от того, как часто приходят точки: путь, присланный редкими
     /// склеенными точками (тяжёлая кисть, Windows), после дополнения сглаживается почти так же,
     /// как присланный часто (лёгкий карандаш).
+    #[test]
+    fn pen_trail_keeps_its_points_and_takes_the_frame_pressure() {
+        let t = [(Pos2::new(0.0, 0.0), 0.2), (Pos2::new(1.0, 2.0), 0.4), (Pos2::new(3.0, 3.0), 0.5)];
+        let out = trail_raw_pressure(&t, 0.25);
+        assert_eq!(out.iter().map(|o| o.0).collect::<Vec<_>>(), t.iter().map(|o| o.0).collect::<Vec<_>>());
+        // the last sample has the frame's pressure, the others keep their share of it
+        assert!((out[2].1 - 0.25).abs() < 1e-6 && (out[1].1 - 0.2).abs() < 1e-6 && (out[0].1 - 0.1).abs() < 1e-6);
+        // a browser without pen pressure: every sample gets the frame's pressure
+        let flat = trail_raw_pressure(&[(Pos2::ZERO, 0.0), (Pos2::new(1.0, 0.0), 0.0)], 0.7);
+        assert!(flat.iter().all(|o| o.1 == 0.7));
+    }
+
     #[test]
     fn stabilizer_strength_does_not_depend_on_input_rate() {
         // дуга за 1 с; «часто» — 240 точек в секунду, «редко» — 20 кадров по 50 мс
