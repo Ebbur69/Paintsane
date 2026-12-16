@@ -84,6 +84,13 @@ pub fn png_sequence(path: &Path, w: u32, h: u32, frames: impl Iterator<Item = Ve
     let result = (|| -> Res<()> {
         for (i, f) in frames.enumerate() {
             let p = dir.join(format!("{stem}_{:04}.png", i + 1));
+            // In the browser an empty reserved file would be handed over as a download of its own:
+            // there only check that the name is free.
+            #[cfg(target_arch = "wasm32")]
+            if paint_core::fs::exists(&p) {
+                return Err(format!("{}: already exists", p.display()));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             std::fs::File::create_new(&p).map_err(|e| format!("{}: {e}", p.display()))?;
             out.push(p.clone());
             paint_core::io::save_png(&p, w, h, &f).map_err(|e| e.to_string())?;
@@ -92,7 +99,7 @@ pub fn png_sequence(path: &Path, w: u32, h: u32, frames: impl Iterator<Item = Ve
     })();
     if let Err(e) = result {
         for p in out {
-            let _ = std::fs::remove_file(p);
+            let _ = paint_core::fs::remove_file(p);
         }
         return Err(e);
     }
@@ -109,16 +116,16 @@ pub fn sprite_sheet(png: &Path, json: &Path, w: u32, h: u32, cols: u32, padding:
     let frames: Vec<Vec<u8>> = frames.collect();
     let n = frames.len();
     if n == 0 {
-        return Err("Спрайт-лист: нет кадров".into());
+        return Err("Sprite sheet: no frames".into());
     }
     let fw = w as usize;
     let fh = h as usize;
     if fw == 0 || fh == 0 {
-        return Err("Спрайт-лист: пустой холст".into());
+        return Err("Sprite sheet: empty canvas".into());
     }
     for f in &frames {
         if fw * fh * 4 != f.len() {
-            return Err("Спрайт-лист: неверный размер кадра".into());
+            return Err("Sprite sheet: wrong frame size".into());
         }
     }
     let cols = if cols == 0 { ((n as f64).sqrt().ceil() as usize).max(1) } else { cols as usize };
@@ -130,7 +137,7 @@ pub fn sprite_sheet(png: &Path, json: &Path, w: u32, h: u32, cols: u32, padding:
     let atlas_w = (cols * cell_w - pad) as u32;
     let atlas_h = (rows * cell_h - pad) as u32;
     if (atlas_w as u64) * (atlas_h as u64) > (1u64 << 29) {
-        return Err("Спрайт-лист: атлас слишком велик (нужно больше 2 ГБ памяти разом)".into());
+        return Err("Sprite sheet: too large (needs more than 2 GB of memory at once)".into());
     }
     let mut atlas = vec![0u8; atlas_w as usize * atlas_h as usize * 4];
     for (i, f) in frames.iter().enumerate() {
@@ -153,7 +160,7 @@ pub fn sprite_sheet(png: &Path, json: &Path, w: u32, h: u32, cols: u32, padding:
         s.push_str(&format!("    {{ \"name\": \"frame_{:03}\", \"x\": {x}, \"y\": {y}, \"width\": {w}, \"height\": {h}, \"duration_ms\": {dur} }}{comma}\n", first + i as u32));
     }
     s.push_str("  ]\n}\n");
-    publish(json, |tmp| std::fs::write(tmp, s).map_err(|e| e.to_string()))?;
+    publish(json, |tmp| paint_core::fs::write(tmp, s).map_err(|e| e.to_string()))?;
     Ok((atlas_w, atlas_h, n))
 }
 
