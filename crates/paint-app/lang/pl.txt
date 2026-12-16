@@ -2012,3 +2012,4 @@ OpenGL (наименьшая задержка пера) = OpenGL (najmniejsze op
 Промежуточный кадр = Klatka pośrednia
 Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его = Nowy cel w połowie drogi do następnego rysunku: oba rysunki przesunięte do środka i zmieszane, półprzezroczyste — obrysuj go
 Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх) = Klatka pośrednia: obrysuj ją i zwiększ krycie (albo rysuj na niej)
+Повторять = Zapętl

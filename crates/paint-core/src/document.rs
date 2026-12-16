@@ -741,6 +741,15 @@ impl Document {
         let budget = crate::history_disk::ram_budget();
         let mut total: usize = self.undo.iter().map(HistoryEntry::bytes).sum();
         let mut i = 0;
+        // in the browser there is no disk: the "files" would stay in memory, unpacked, and the
+        // page runs out of its 4 GB. The oldest steps go instead
+        #[cfg(target_arch = "wasm32")]
+        {
+            while total > budget && self.undo.len() > 1 {
+                total -= self.undo.remove(0).bytes();
+            }
+            i = self.undo.len();
+        }
         while total > budget && i + 1 < self.undo.len() {
             let before = self.undo[i].bytes();
             for op in self.undo[i].0.iter_mut() {

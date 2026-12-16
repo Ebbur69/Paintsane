@@ -6571,6 +6571,8 @@ app.open_canvas_dialog(d == "resolution")
     /// Undo memory and the timelapse as light mode wants them.
     fn apply_light(&mut self) {
         let mb = if self.opts.light { self.opts.history_mb.min(128) } else { self.opts.history_mb };
+        // the browser page has 4 GB in all, for the canvas too: history keeps to a share of it
+        let mb = if cfg!(target_arch = "wasm32") { mb.min(512) } else { mb };
         paint_core::history_disk::set_ram_budget(mb as usize * (1 << 20));
         if self.opts.light {
             self.tl = None;

@@ -2012,3 +2012,4 @@ OpenGL (наименьшая задержка пера) = OpenGL (jeda pena terk
 Промежуточный кадр = Bingkai antara
 Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его = Cel baru di tengah menuju gambar berikutnya: kedua gambar digeser ke tengah dan dicampur, semi-transparan — jiplak di atasnya
 Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх) = Bingkai antara: jiplak dan naikkan opasitasnya (atau gambar di atasnya)
+Повторять = Ulang

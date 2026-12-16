@@ -162,7 +162,7 @@ impl PaintApp {
         let (mut back, mut fwd, mut play) = (false, false, false);
         let screen = ctx.screen_rect();
         egui::Area::new(egui::Id::new("flip_strip"))
-            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -34.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -62.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -825,7 +825,7 @@ impl PaintApp {
                 }
                 // playing: round, forth and back, or once
                 let mode = if !t.looped { 2 } else if t.pingpong { 1 } else { 0 };
-                let names = ["По кругу", "Туда и обратно", "Один раз"];
+                let names = ["Повторять", "Туда и обратно", "Один раз"];
                 let mut m = mode;
                 egui::ComboBox::from_id_salt("play_mode").width(110.0).selected_text(tr(names[mode])).show_ui(ui, |ui| {
                     for (i, n) in names.iter().enumerate() {

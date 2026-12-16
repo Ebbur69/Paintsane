@@ -2011,3 +2011,4 @@ OpenGL (наименьшая задержка пера) = OpenGL (menor retraso 
 Промежуточный кадр = Intercalado
 Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его = Un cel nuevo a medio camino del siguiente dibujo: ambos dibujos movidos al centro y mezclados, semitransparente; cálcalo
 Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх) = Intercalado: cálcalo y sube la opacidad (o dibuja encima)
+Повторять = En bucle

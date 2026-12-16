@@ -2011,3 +2011,4 @@ OpenGL (наименьшая задержка пера) = OpenGL (geringste Stif
 Промежуточный кадр = Zwischenbild
 Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его = Ein neues Cel auf halbem Weg zur nächsten Zeichnung: beide Zeichnungen zur Mitte verschoben und gemischt, halbtransparent — zeichnen Sie darüber
 Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх) = Zwischenbild: nachzeichnen und die Deckkraft erhöhen (oder darüber zeichnen)
+Повторять = Wiederholen

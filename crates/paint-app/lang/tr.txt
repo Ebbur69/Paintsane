@@ -2012,3 +2012,4 @@ OpenGL (наименьшая задержка пера) = OpenGL (en az kalem ge
 Промежуточный кадр = Ara kare
 Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его = Sonraki çizime giden yolun ortasında yeni bir cel: iki çizim ortaya kaydırılıp karıştırılmış, yarı saydam — üzerinden çizin
 Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх) = Ara kare: üzerinden çizin ve opaklığı artırın (veya üstüne çizin)
+Повторять = Döngü

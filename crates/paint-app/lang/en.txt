@@ -2012,3 +2012,4 @@ OpenGL (наименьшая задержка пера) = OpenGL (lowest pen del
 Промежуточный кадр = In-between
 Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его = A new cel halfway to the next drawing: both drawings moved to the middle and mixed, half see-through — trace over it
 Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх) = In-between: trace it and raise its opacity (or draw over it)
+Повторять = Loop
