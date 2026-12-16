@@ -915,6 +915,10 @@ struct Options {
     /// «Минимальный нажим для мазка» (SAI 2024+): слабее — перо не рисует, сильнее — нажим
     /// отсчитывается от этого порога. 0..0.9.
     min_pressure: f32,
+    /// Without a pen: the mouse's speed is the pressure (slow presses hard, fast lightly).
+    mouse_speed: bool,
+    /// Light mode (`paint_core::lite`).
+    lite: bool,
     /// Средняя и правая кнопки над холстом — у пера это обычно две его кнопки:
     /// 0 — ничего (правая: палитра, если она включена), 1 — рука, 2 — пипетка, 3 — палитра у
     /// курсора, 4 — отменить.
@@ -937,7 +941,7 @@ struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, composite_backend: gpu_composite::Backend::Auto, btn_middle: 1, btn_right: 0 }
+        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, mouse_speed: true, lite: false, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, composite_backend: gpu_composite::Backend::Auto, btn_middle: 1, btn_right: 0 }
     }
 }
 
@@ -1793,6 +1797,8 @@ struct PaintApp {
     finger_lock: bool,
     /// Последний использованный нажим — для строки состояния.
     last_pressure: f32,
+    /// The mouse's pressure from its speed, eased from frame to frame.
+    mouse_press: f32,
     /// Raw pen pressure before sensitivity and curve (for the calibration window).
     last_raw: f32,
     /// Pen calibration window shown; samples of raw pressure while calibrating.
@@ -1859,6 +1865,9 @@ struct PaintApp {
     save_path: String,
     /// Миниатюры слоёв по пути в дереве; сбрасываются после правок.
     thumbs: HashMap<Vec<usize>, egui::TextureHandle>,
+    /// The layer thumbnails are out of date since this moment (strokes): redrawn once no stroke
+    /// is under way and a little time has passed, not after every stroke.
+    thumbs_due: Option<Instant>,
     /// Виртуальное перо для проверок без планшета (`PAINT_VIRTUAL_PEN`).
     virtual_pen: Option<virtual_pen::VirtualPen>,
     /// Кадров после конца сценария до сохранения результата (`PAINT_VIRTUAL_PEN_OUT`).
@@ -2205,6 +2214,7 @@ impl PaintApp {
             finger_wait: None,
             finger_lock: false,
             last_pressure: 1.0,
+            mouse_press: 1.0,
             last_raw: 0.0,
             show_pen_cal: false,
             pen_cal: None,
@@ -2254,6 +2264,7 @@ impl PaintApp {
             ctx: None,
             save_path: String::new(),
             thumbs: HashMap::new(),
+            thumbs_due: None,
             virtual_pen: virtual_pen::VirtualPen::from_env(),
             virtual_done: 0,
             pen_stats: HashMap::new(),
@@ -2751,6 +2762,20 @@ app.open_canvas_dialog(d == "resolution")
         if let Some(v) = s.bool("opt.wintab") {
             o.wintab = v;
         }
+        if let Some(v) = s.bool("opt.mouse_speed") {
+            o.mouse_speed = v;
+        }
+        match s.bool("opt.lite") {
+            Some(v) => o.lite = v,
+            // first start on a touch screen (an iPad): light
+            None => {
+                #[cfg(target_arch = "wasm32")]
+                if web::touch_screen() {
+                    o.lite = true;
+                }
+            }
+        }
+        paint_core::lite::set(o.lite);
         if let Some(v) = s.f32("opt.min_pressure") {
             o.min_pressure = v.clamp(0.0, 0.9);
         }
@@ -3088,6 +3113,8 @@ app.open_canvas_dialog(d == "resolution")
         let [[x1, y1], [x2, y2]] = o.pressure_curve.points;
         s.set("opt.pressure_curve", format!("{x1:.3},{y1:.3},{x2:.3},{y2:.3}"));
         s.set("opt.min_pressure", o.min_pressure);
+        s.set("opt.mouse_speed", o.mouse_speed);
+        s.set("opt.lite", o.lite);
         s.set("opt.pressure_gain", o.pressure_gain);
         s.set("opt.finger_pan", o.finger_pan as u8);
         s.set("opt.finger_rotate", o.finger_rotate as u8);
@@ -7963,6 +7990,28 @@ app.open_canvas_dialog(d == "resolution")
         self.last_end = self.last_point;
         let keys = self.doc.live_finish(live);
         self.invalidate(keys);
+        self.thumbs_later();
+    }
+
+    /// The layer thumbnails need redrawing, soon: see `thumbs_due`.
+    pub(crate) fn thumbs_later(&mut self) {
+        self.thumbs_due.get_or_insert_with(Instant::now);
+    }
+
+    /// Redraws the thumbnails that are due: half a second after the first stroke since they
+    /// were drawn, and only while no stroke is being drawn.
+    fn thumbs_refresh(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.thumbs_due else { return };
+        if self.live.is_some() {
+            return;
+        }
+        let wait = Duration::from_millis(if self.autopaint.is_some() { 1500 } else { 500 });
+        if t.elapsed() >= wait {
+            self.thumbs.clear();
+            self.thumbs_due = None;
+        } else {
+            ctx.request_repaint_after(wait - t.elapsed());
+        }
     }
 
     /// Инструмент слоя контура в точке `p` (ластик, толщина, цвет — по пути под точкой; узлы и
@@ -10890,6 +10939,17 @@ app.open_canvas_dialog(d == "resolution")
                 l.wet.tiles.clear();
             }
         }
+        if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paintsane_dry_all"))).unwrap_or(false) {
+            fn dry(layers: &mut [paint_core::Layer]) {
+                for l in layers {
+                    l.wet.tiles.clear();
+                    if let Some(c) = l.children.as_mut() {
+                        dry(c);
+                    }
+                }
+            }
+            dry(&mut self.doc.layers);
+        }
         if color {
         // Переключатели панели цвета, как у образца: круг, ползунки RGB, ползунки HSV — каждый
         // показывается или прячется отдельно.
@@ -11643,9 +11703,14 @@ app.open_canvas_dialog(d == "resolution")
             if r.flow > 0.0 || r.edge > 0.0 {
                 slider(ui, tr("Растекание"), tr("Вода разносит пигмент по мазку и в сырую краску рядом; на сухой краске край остаётся чётким."), &mut r.flow, 100.0, 100.0);
             }
-            if ui.button(tr("Высушить слой")).on_hover_text(tr("Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь.")).clicked() {
-                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_dry_layer"), true));
-            }
+            ui.horizontal(|ui| {
+                if ui.button(tr("Высушить слой")).on_hover_text(tr("Вся сырая краска слоя сразу высыхает: следующие мазки ложатся поверх, не смешиваясь.")).clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_dry_layer"), true));
+                }
+                if ui.button(tr("Высушить всё")).on_hover_text(tr("Сырая краска на всех слоях сразу высыхает.")).clicked() {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_dry_all"), true));
+                }
+            });
         }
         if let Some(mix) = brush.mix.as_mut() {
             // Смешивание с холстом (как у Кисти, Акварели и Маркера в SAI).
@@ -13608,7 +13673,18 @@ app.open_canvas_dialog(d == "resolution")
                 self.pick_color(c.x, c.y);
             }
         } else if !panning {
-            let (pressure, eraser_end) = self.pressure();
+            let (mut pressure, eraser_end) = self.pressure();
+            // a mouse has no pressure: its speed stands in for it (slow presses hard)
+            if self.opts.mouse_speed && self.last_source == tr("мышь") {
+                let v = ui.input(|i| i.pointer.velocity().length());
+                let target = 1.0 - 0.7 * (v / 1600.0).clamp(0.0, 1.0).powf(0.8);
+                if pressed {
+                    self.mouse_press = 1.0;
+                }
+                self.mouse_press += (target - self.mouse_press) * 0.25;
+                pressure = self.mouse_press;
+                self.last_pressure = pressure;
+            }
             // точка пера — середина пикселя экрана под ним, как в SAI (позиция указателя — угол)
             let half = Vec2::splat(0.5 / self.ppp);
             let point = |p: Pos2, zoom: f32, offset: Vec2| {
@@ -16208,6 +16284,10 @@ impl PaintApp {
                     o.min_pressure = (v / 100.0).clamp(0.0, 0.9);
                 }
             }).response.on_hover_text(tr("Слабее — перо не рисует (защита от случайных касаний); нажим отсчитывается от этого порога"));
+            ui.checkbox(&mut o.mouse_speed, tr("Мышь: нажим от скорости")).on_hover_text(tr("Без пера: медленный мазок — сильный нажим (толще), быстрый — лёгкий (тоньше)."));
+            if ui.checkbox(&mut o.lite, tr("Лёгкий режим (планшет)")).on_hover_text(tr("Настоящие кисти с вдвое меньшим числом волосков, рельеф обновляется реже: быстрее на iPad и слабых компьютерах.")).changed() {
+                paint_core::lite::set(o.lite);
+            }
             if cfg!(windows) {
             ui.checkbox(&mut o.wintab, tr("Windows: перо через WinTab (нужен перезапуск)")).on_hover_text(tr("WinTab даёт нажим, наклон и поворот пера, если драйвер планшета его поддерживает; выключено или без WinTab — Windows Ink"));
             }
@@ -16663,6 +16743,7 @@ impl eframe::App for PaintApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.thumbs_refresh(ctx);
         // a CJK font only once a layer's name needs one (13–19 MB otherwise saved)
         if !i18n::cjk_needed() {
             fn any(layers: &[paint_core::Layer]) -> bool {

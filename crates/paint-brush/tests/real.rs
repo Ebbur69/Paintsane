@@ -423,3 +423,47 @@ fn relief_while_drawing() {
     live_doc.undo();
     assert!(live_doc.layers[0].height.tiles.values().all(|t| t.0.iter().all(|&v| v == 0)), "undo left relief");
 }
+
+/// A painting knife's relief: a loaded knife lays a flat slab with raised lips at its sides and
+/// a heap where it lifts; dragged through thick paint, it pushes the paint aside into ridges.
+#[test]
+fn knife_relief_has_ridges() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let list = paint_brush::real_brushes();
+    let get = |n: &str| list.iter().find(|(name, _)| *name == n).unwrap().1.clone();
+    let mut doc = Document::new(400, 300);
+    let go = |doc: &mut Document, b: &paint_brush::Brush, y: f32, x0: f32, x1: f32| {
+        let mut st = b.stroke(None);
+        for i in 0..=40 {
+            let x = x0 + (x1 - x0) * i as f32 / 40.0;
+            st.add_point(InputPoint { x, y, pressure: 0.8 });
+        }
+        doc.live_finish(LiveStroke::new(vec![0], st, [60, 90, 200]));
+    };
+    // a loaded knife across the top
+    go(&mut doc, &get("Мастихин: масляный"), 80.0, 40.0, 360.0);
+    // thick paint below, then a bare knife dragged through it
+    let flat = get("Масло: плоская");
+    for k in 0..5 {
+        go(&mut doc, &flat, 190.0 + k as f32 * 8.0, 60.0, 340.0);
+    }
+    go(&mut doc, &get("Мастихин"), 205.0, 40.0, 360.0);
+    let h = &doc.layers[0].height;
+    // across the loaded stroke: the lip at its edge stands over its middle
+    let col: Vec<u8> = (40..120).map(|y| h.get(200, y)).collect();
+    eprintln!("loaded knife across: {:?}", col);
+    let col2: Vec<u8> = (160..250).map(|y| h.get(200, y)).collect();
+    eprintln!("bare knife through paint across: {:?}", col2);
+    // the loaded knife's slab is flat, its lips stand over it
+    let mid = col[40];
+    let lip = *col[15..35].iter().max().unwrap();
+    assert!(lip as f32 > mid as f32 * 1.6, "lip {lip} over slab {mid}");
+    assert!(col[30..50].iter().all(|v| v.abs_diff(mid) <= 4), "slab not flat: {col:?}");
+    // thick paint under the stroke's start does not pile into a tower
+    let start = (20..60).map(|x| h.get(x, 205)).max().unwrap();
+    assert!(start < 160, "tower at the start: {start}");
+    if let Ok(p) = std::env::var("KNIFE_RELIEF_PNG") {
+        let px: Vec<u8> = (0..300).flat_map(|y| (0..400).map(move |x| (x, y))).flat_map(|(x, y)| { let v = h.get(x, y); [v, v, v, 255] }).collect();
+        paint_core::io::save_png(std::path::Path::new(&p), 400, 300, &px).unwrap();
+    }
+}

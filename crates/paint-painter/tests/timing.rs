@@ -5,7 +5,7 @@
 #[ignore]
 fn pass_timing() {
     use paint_core::{Document, LiveStroke};
-    let (w, h) = (1200usize, 900usize);
+    let (w, h) = std::env::var("PAINT_W").ok().and_then(|v| v.parse::<usize>().ok()).map_or((1200usize, 900usize), |w| (w, w * 3 / 4));
     // a picture with soft areas and sharp detail: smooth colour fields and a pattern of rings
     let mut img = vec![0u8; w * h * 4];
     for y in 0..h {

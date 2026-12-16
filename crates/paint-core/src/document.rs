@@ -389,7 +389,7 @@ impl Document {
         }
         // not every frame for a step of a pixel or two: at least a quarter of the brush
         let step: f32 = trail[at.max(1) - 1..hi].windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum();
-        if !finish && step < p.diameter_at(1.0) * 0.25 {
+        if !finish && step < p.diameter_at(1.0) * if crate::lite::on() { 0.6 } else { 0.25 } {
             return Vec::new();
         }
         let window = back(at, reach)..if finish { n } else { (hi + 1).max(n.min(hi + 64)).min(n) };
@@ -595,7 +595,7 @@ impl Document {
         let mut wet = Vec::new();
         if (live.stroke.is_real() || live.stroke.params.real.is_some_and(|r| r.flow > 0.0)) && !live.originals.is_empty() {
             if let Some(layer) = self.layer_mut(&live.path) {
-                wet = stamp_wet(layer, &live.originals, live.seconds);
+                wet = stamp_wet(layer, &live.originals, &height, live.seconds);
             }
         }
         let mut ops = Vec::new();
@@ -676,6 +676,12 @@ impl Document {
         if let Some(j) = self.journal.as_mut() {
             j.extend(out);
         }
+    }
+
+    /// Forgets the undo and redo steps (a document no one undoes, as a preview's).
+    pub fn clear_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
     }
 
     fn push(&mut self, mut ops: Vec<Op>) {
@@ -2708,7 +2714,7 @@ pub(crate) fn blend_paint(px: Px, rgb: [u8; 3], m: u32, preserve: bool) -> Px {
 /// Real brushes: the pixels a stroke changed (`originals` holds them before) get the layer's next
 /// stroke clock as their wet stamp. Returns the stamp tiles before (for undo). Every 64 strokes
 /// the tiles whose paint is all dry are dropped: wetness costs memory only where paint is wet.
-fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>, seconds: f64) -> Vec<(Key, Option<Tile<u16>>)> {
+fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>, relief: &[(Key, Option<Tile<u8>>)], seconds: f64) -> Vec<(Key, Option<Tile<u16>>)> {
     let old = layer.wet_clock;
     let mut clock = wet_now(layer, seconds);
     if clock == 0 {
@@ -2723,6 +2729,21 @@ fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>, seco
         let px = |t: Option<&Tile<Px>>, i: usize| t.map_or([0; 4], |t| t.0[i]);
         for i in 0..TILE_LEN {
             if px(now, i) != px(old.as_ref(), i) {
+                let (x, y) = (key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
+                let (bx, by) = (x.div_euclid(crate::stroke::WET_BLOCK), y.div_euclid(crate::stroke::WET_BLOCK));
+                let wk = crate::tile::key_of(bx, by);
+                before.entry(wk).or_insert_with(|| layer.wet.tiles.get(&wk).cloned());
+                layer.wet.set(bx, by, clock);
+            }
+        }
+    }
+    // the paint's thickness reaches a little past the colour the hairs laid: wet too, or the
+    // next stroke stacks more on it (it counts as dry) and the stroke's ends grow into towers
+    for (key, old) in relief {
+        let now = layer.height.tiles.get(key);
+        let hv = |t: Option<&Tile<u8>>, i: usize| t.map_or(0, |t| t.0[i]);
+        for i in 0..TILE_LEN {
+            if hv(now, i) != hv(old.as_ref(), i) {
                 let (x, y) = (key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
                 let (bx, by) = (x.div_euclid(crate::stroke::WET_BLOCK), y.div_euclid(crate::stroke::WET_BLOCK));
                 let wk = crate::tile::key_of(bx, by);

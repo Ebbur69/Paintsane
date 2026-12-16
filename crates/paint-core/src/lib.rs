@@ -62,3 +62,16 @@ pub fn threads() -> usize {
 pub fn threads() -> usize {
     1
 }
+
+/// Light mode (tablets, slow computers): real brushes with half their hairs, the relief laid
+/// in longer pieces while drawing.
+pub mod lite {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ON: AtomicBool = AtomicBool::new(false);
+    pub fn set(on: bool) {
+        ON.store(on, Ordering::Relaxed);
+    }
+    pub fn on() -> bool {
+        ON.load(Ordering::Relaxed)
+    }
+}

@@ -242,6 +242,7 @@ pub fn relief_part(
 ) -> f32 {
     let erase = params.erase;
     let thick = relief_thickness(params);
+    let knife = !erase && params.real.is_some_and(|r| r.push > 0.0);
     let window = window.start.min(trail.len())..window.end.min(trail.len());
     if window.is_empty() || thick <= 0.0 {
         return 0.0;
@@ -359,8 +360,12 @@ pub fn relief_part(
         }
         touched[(y.div_euclid(TILE) - ky0) as usize * kw + (x.div_euclid(TILE) - kx0) as usize] = true;
         let h = hv[i] as f32 / 255.0;
+        // a knife's blade is straight: how far across it (not from the dab's middle) is where
+        // the slab ends, so its sides are straight and sharp
+        let d = if knife { off.abs().min(d.max(off.abs())).min(0.999) } else { d };
         // how much the stroke takes hold here: fully inside, easing to nothing at its edge
-        let t = ((1.0 - d) / 0.45).clamp(0.0, 1.0);
+        // (a blade's edge is sharp)
+        let t = ((1.0 - d) / if knife { 0.12 } else { 0.45 }).clamp(0.0, 1.0);
         let cover = t * t * (3.0 - 2.0 * t);
         let new = if erase {
             h * (1.0 - cover)
@@ -368,14 +373,21 @@ pub fn relief_part(
             // wet paint is levelled to the stroke's own thickness (thin over thick smooths it,
             // thick over thin builds it), with the bristles' grooves along it; what it pushes
             // aside piles up in a soft ridge at its edge
-            let body = p * thick * 0.6 * (1.0 + 0.12 * (off * std::f32::consts::PI * 5.0).sin());
+            // (a knife's slab is smooth: no hairs, no grooves)
+            let grooves = if knife { 0.0 } else { 0.12 };
+            let body = p * thick * 0.6 * (1.0 + grooves * (off * std::f32::consts::PI * 5.0).sin());
             let w = wetness(x, y);
             // wet: levelled to the stroke's thickness; dry: the new paint lies on top
             let level = h + cover * (body - h);
             let stack = h + cover * body * 0.5;
             let base = w * level + (1.0 - w) * stack;
             // a small brush moves little paint: its ridge is low
-            let gauss = (-((d - 0.8) / 0.13).powi(2)).exp() * (r / 14.0).clamp(0.15, 1.0);
+            // (a knife's lip is a crisp ridge right at the blade's side)
+            let gauss = if knife {
+                (-((d - 0.88) / 0.06).powi(2)).exp() * 1.6 * (r / 14.0).clamp(0.3, 1.0)
+            } else {
+                (-((d - 0.8) / 0.13).powi(2)).exp() * (r / 14.0).clamp(0.15, 1.0)
+            };
             let excess = w * (h - body).max(0.0);
             let ridge = gauss * (p * thick * 0.3 + excess * 0.4);
             // the wet paint taken off and not piled into the ridge goes with the brush
@@ -761,35 +773,58 @@ fn push_paint(
                         continue;
                     }
                     carried[j] -= out;
-                    let spots = (r * 0.5).max(1.0) as i32;
+                    // a soft ridge just outside the blade's end (spread over a few pixels across
+                    // and along, so it is a lip, not a line of dots)
+                    let spots = (r * 0.3).max(2.0) as i32;
+                    let mut total = 0.0;
+                    let mut cells = Vec::new();
                     for s in 0..spots {
-                        let off = side * r * (1.02 + 0.25 * s as f32 / spots as f32);
-                        add(height, (cx - fy * off) as i32, (cy + fx * off) as i32, out / spots as f32);
+                        let u = s as f32 / (spots - 1).max(1) as f32;
+                        let off = side * r * (0.92 + 0.3 * u);
+                        let w = (std::f32::consts::PI * (0.15 + 0.7 * u)).sin();
+                        for along in [-1.0f32, 0.0, 1.0] {
+                            let (x, y) = (cx - fy * off + fx * along, cy + fx * off + fy * along);
+                            let w = w * if along == 0.0 { 1.0 } else { 0.5 };
+                            cells.push((x as i32, y as i32, w));
+                            total += w;
+                        }
+                    }
+                    for (x, y, w) in cells {
+                        add(height, x, y, out * w / total.max(1e-6) * 3.0);
                     }
                 }
             }
             last = (cx, cy, fx, fy, r);
         }
     }
-    // where the blade lifts off: the carried paint heaps up past the stroke's end
+    // where the blade lifts off: the carried paint heaps up in a soft crescent at the
+    // stroke's end, joined to it (what each part of the blade carried lies across from it)
     let (cx, cy, fx, fy, r) = last;
-    for (bin, c) in carried.iter().enumerate() {
-        if *c <= 0.0 {
-            continue;
-        }
-        let across = ((bin as f32 + 0.5) / BINS as f32 * 2.0 - 1.0) * r;
-        let width = (2.0 * r / BINS as f32).max(1.0);
-        let depth = (r * 0.7).max(3.0);
-        let cells = (width.ceil() * depth.ceil()).max(1.0);
-        for i in 0..width.ceil() as i32 {
-            for j in 0..depth.ceil() as i32 {
-                let a = r * 1.02 + j as f32;
-                let s = across + i as f32 - width * 0.5;
-                // a heap: rounded, highest near the blade
-                let t = j as f32 / depth;
-                let bump = (std::f32::consts::PI * t).sin().powf(0.7) * (1.0 - 0.4 * t);
-                add(height, (cx + fx * a - fy * s) as i32, (cy + fy * a + fx * s) as i32, (c / cells * 1.4 * bump).min(0.12));
+    let total: f32 = carried.iter().sum();
+    if total > 0.0 {
+        let reach = (r * 1.8).ceil() as i32;
+        let mut cells = Vec::new();
+        let mut wsum = 0.0f32;
+        for py in (cy as i32 - reach)..=(cy as i32 + reach) {
+            for px in (cx as i32 - reach)..=(cx as i32 + reach) {
+                let (ox, oy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+                let along = ox * fx + oy * fy;
+                let across = -ox * fy + oy * fx;
+                if across.abs() >= r {
+                    continue;
+                }
+                let bin = (((across / r + 1.0) * 0.5 * BINS as f32) as usize).min(BINS - 1);
+                // highest just past the blade, falling away ahead of it
+                let t = (along - r * 0.85) / (r * 0.35);
+                let w = (-t * t).exp() * (1.0 - (across / r).powi(4)) * (carried[bin] / total * BINS as f32).sqrt();
+                if w > 0.01 {
+                    cells.push((px, py, w));
+                    wsum += w;
+                }
             }
+        }
+        for (x, y, w) in cells {
+            add(height, x, y, (total * 1.2 * w / wsum.max(1e-6)).min(0.2));
         }
     }
 }

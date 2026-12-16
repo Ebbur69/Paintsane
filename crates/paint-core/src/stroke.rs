@@ -1010,8 +1010,13 @@ impl Stroke {
             // pressed down, the hairs splay out
             radius *= 0.8 + 0.4 * p.pressure;
         }
-        let hair_d = hair_diameter(b, diameter, p.pressure);
-        let offsets = hairs.offsets.clone();
+        let mut hair_d = hair_diameter(b, diameter, p.pressure);
+        let mut offsets = hairs.offsets.clone();
+        // light mode: every other hair of a real brush, each a little wider (the same cover)
+        if self.params.real.is_some() && crate::lite::on() && offsets.len() > 8 {
+            offsets = offsets.into_iter().step_by(2).collect();
+            hair_d *= std::f32::consts::SQRT_2;
+        }
         let seed = hairs.seed;
         let real = self.params.real;
         let load = self.load_now;

@@ -7,7 +7,7 @@ use super::*;
 use paint_painter::{ColorMode, Ground, Harmony, Options, Painter, Palette, Pass, Step, Style};
 
 /// The picture to paint.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Source {
     /// The picture on the canvas as it is (a photo opened as a layer, say).
     Canvas,
@@ -48,6 +48,48 @@ pub(crate) struct Dialog {
     pub picking_focus: bool,
     /// The centre of interest chosen (canvas pixels); `None`: found in the picture.
     focus_pick: Option<(f32, f32)>,
+    /// A small painting with the settings, to see the style before starting.
+    preview: Option<Preview>,
+    /// Oil and impressionism: each step with a real brush of its own (wet into wet).
+    real: bool,
+}
+
+/// The preview: the painter at a small size, painting in the background while the window is
+/// open (a few milliseconds a frame), shown as it goes.
+pub(crate) struct Preview {
+    painter: Painter,
+    style: Style,
+    impasto: bool,
+    pass: Option<Pass>,
+    stroke: usize,
+    doc: paint_core::Document,
+    done: bool,
+    texture: Option<egui::TextureHandle>,
+    shown: Option<Instant>,
+    /// The settings it was painted with: changed since, it is out of date.
+    key: String,
+    brushes: [Option<paint_brush::Brush>; STEPS],
+}
+
+/// The preview's width in pixels.
+const PREVIEW_W: usize = 160;
+
+/// The stroke for planned stroke `s` of `pass`: with the step's own brush (at the step's size
+/// and density) if it has one, else the style's.
+fn stroke_of(pass: &Pass, s: &paint_painter::PlannedStroke, style: Style, impasto: bool, brushes: &[Option<paint_brush::Brush>; STEPS]) -> paint_core::Stroke {
+    match step_slot(pass.step).and_then(|k| brushes[k].as_ref()) {
+        Some(b) => {
+            let mut b = b.clone();
+            b.params.size = pass.size;
+            b.params.density = pass.density;
+            // no relief when it is not wanted (a real brush lays its own)
+            if !impasto {
+                b.params.thickness = 0.0;
+            }
+            b.stroke(None)
+        }
+        None => pass.stroke_for(style, s, impasto),
+    }
 }
 
 /// The layers of a painting: the steps that belong together share one.
@@ -159,7 +201,7 @@ fn default_opts() -> Options {
 
 impl Default for Dialog {
     fn default() -> Self {
-        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, style_pic: None, style_strength: 0.85, picking_style: false, impasto: true, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None }
+        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, style_pic: None, style_strength: 0.85, picking_style: false, impasto: true, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None, preview: None, real: false }
     }
 }
 
@@ -288,6 +330,10 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             ui.checkbox(&mut d.impasto, tr("Импасто"))
                 .on_hover_text(tr("Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом."));
             ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut d.real, tr("Настоящие кисти"))
+                .on_hover_text(tr("Каждый шаг своей настоящей кистью: плоская для крупных форм, филберт для уточнения, круглая для акцентов. Краска смешивается по-мокрому."));
+            ui.end_row();
         }
         if painterly && o.style != Style::Pointillism {
             ui.label("");
@@ -405,13 +451,20 @@ impl PaintApp {
     pub(crate) fn autopaint_frame(&mut self, ctx: &egui::Context) {
         self.autopaint_strokes(ctx);
         if !self.autopaint_ui.open {
+            // closed: its preview is not needed (it is memory)
+            self.autopaint_ui.preview = None;
             return;
+        }
+        if self.autopaint.is_none() {
+            self.preview_step(ctx, Duration::from_millis(10));
         }
         let mut open = true;
         let mut start = false;
         let mut stop = false;
         let mut pick = false;
         let mut style_chosen = false;
+        let mut preview = false;
+        let preview_key = self.preview_key();
         egui::Window::new(tr("Нарисовать по образцу"))
             .id(egui::Id::new("autopaint_dialog"))
             .open(&mut open)
@@ -566,8 +619,27 @@ impl PaintApp {
                 if !run.paused {
                     ui.label(egui::RichText::new(tr("Можно рисовать вместе с ней: на слое «Мои мазки».")).small().weak());
                 }
-            } else if ui.button(tr("Начать")).clicked() {
-                start = true;
+            } else {
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Начать")).clicked() {
+                        start = true;
+                    }
+                    if ui.button(tr("Предпросмотр")).on_hover_text(tr("Маленькая картина с этими настройками: стиль виден до начала.")).clicked() {
+                        preview = true;
+                    }
+                });
+                if let Some(pv) = &self.autopaint_ui.preview {
+                    if let Some(t) = &pv.texture {
+                        let w = ui.available_width().min(300.0);
+                        let size = egui::vec2(w, w * pv.doc.height as f32 / pv.doc.width.max(1) as f32);
+                        ui.image((t.id(), size));
+                    }
+                    if !pv.done {
+                        ui.label(egui::RichText::new(tr("Пишется предпросмотр…")).small().weak());
+                    } else if pv.key != preview_key {
+                        ui.label(egui::RichText::new(tr("Настройки изменились: нажмите «Предпросмотр» ещё раз.")).small().weak());
+                    }
+                }
             }
             if pause {
                 if let Some(mut run) = self.autopaint.take() {
@@ -625,12 +697,18 @@ impl PaintApp {
             self.autopaint_stop();
         }
         if start {
+            self.autopaint_ui.preview = None;
             self.autopaint_start();
+        }
+        if preview {
+            self.preview_start();
         }
         self.autopaint_ui.open = open;
     }
 
-    fn autopaint_start(&mut self) {
+    /// The picture to paint as the window is set (its colours from the style picture, if one is
+    /// chosen): RGBA, width, height.
+    fn autopaint_reference(&self) -> Option<(Vec<u8>, usize, usize)> {
         let (w, h) = (self.doc.width as usize, self.doc.height as usize);
         let (rgba, rw, rh) = match self.autopaint_ui.source {
             Source::Ref(id) => match self.refs.iter().find(|r| r.id == id) {
@@ -645,13 +723,116 @@ impl PaintApp {
             Source::Sketch => (paint_painter::colour_sketch(&self.doc.flatten(), w, h), w, h),
         };
         if rw == 0 || rh == 0 {
-            return;
+            return None;
         }
         // a style picture's colours on the reference
         let rgba = match self.autopaint_ui.style_pic.and_then(|id| self.refs.iter().find(|r| r.id == id)) {
             Some(s) if self.autopaint_ui.style_strength > 0.0 => paint_painter::borrow_colours(&rgba, rw, rh, &s.rgba, s.size[0], s.size[1], self.autopaint_ui.style_strength),
             _ => rgba,
         };
+        Some((rgba, rw, rh))
+    }
+
+    /// The settings that decide the painting (not its seed, which moves on with each start).
+    fn preview_key(&self) -> String {
+        let d = &self.autopaint_ui;
+        let mut o = d.opts;
+        o.seed = 0;
+        format!("{o:?}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{}x{}", d.source, d.style_pic, d.style_strength, d.impasto, d.real, d.focus_pick, d.brushes, self.doc.width, self.doc.height)
+    }
+
+    /// The brush of each step: the one chosen for it, else (with real brushes on, for oil and
+    /// impressionism) a real brush that suits the step, else the style's own (`None`).
+    fn step_brushes(&self) -> [Option<paint_brush::Brush>; STEPS] {
+        let d = &self.autopaint_ui;
+        let real = d.real && matches!(d.opts.style, Style::Oil | Style::Impressionism);
+        let presets = if real { paint_brush::real_brushes() } else { Vec::new() };
+        let preset = |name: &str| presets.iter().find(|(n, _)| *n == name).map(|(_, b)| b.clone());
+        std::array::from_fn(|k| {
+            let own = d.brushes[k].and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone());
+            own.or_else(|| match SLOT_STEPS[k] {
+                Step::BlockIn => preset("Масло: плоская"),
+                Step::Refine => preset("Масло: филберт"),
+                Step::Accents => preset("Масло: круглая"),
+                Step::Soften => preset("Растушёвщик"),
+                _ => None,
+            })
+        })
+    }
+
+    /// Starts the preview with the window's settings.
+    fn preview_start(&mut self) {
+        let Some((rgba, rw, rh)) = self.autopaint_reference() else { return };
+        let (w, h) = (self.doc.width as usize, self.doc.height as usize);
+        let pw = PREVIEW_W.min(w).max(8);
+        let ph = (pw * h / w.max(1)).max(8);
+        let scale = pw as f32 / w.max(1) as f32;
+        let key = self.preview_key();
+        let d = &mut self.autopaint_ui;
+        let mut opts = d.opts;
+        opts.focus_point = d.focus_pick.map(|(x, y)| (x * scale, y * scale));
+        let style = opts.style;
+        let impasto = d.impasto && matches!(style, Style::Oil | Style::Impressionism);
+        let painter = Painter::new(&rgba, rw, rh, pw, ph, opts);
+        let mut doc = paint_core::Document::new(pw as u32, ph as u32);
+        if impasto {
+            doc.layers[0].effect = Some(paint_core::effects::Effect::Impasto { depth: 45, light: 135 });
+        }
+        d.preview = Some(Preview { painter, style, impasto, pass: None, stroke: 0, doc, done: false, texture: None, shown: None, key, brushes: [None, None, None, None, None] });
+        let brushes = self.step_brushes();
+        if let Some(pv) = self.autopaint_ui.preview.as_mut() {
+            pv.brushes = brushes;
+        }
+    }
+
+    /// Paints the preview for `budget`, and shows it every quarter of a second.
+    fn preview_step(&mut self, ctx: &egui::Context, budget: Duration) {
+        let Some(pv) = self.autopaint_ui.preview.as_mut() else { return };
+        if pv.done {
+            return;
+        }
+        let started = Instant::now();
+        while started.elapsed() < budget {
+            if pv.pass.as_ref().is_none_or(|p| pv.stroke >= p.strokes.len()) {
+                let canvas = pv.doc.flatten();
+                match pv.painter.next_pass(&canvas) {
+                    Some(p) => {
+                        pv.pass = Some(p);
+                        pv.stroke = 0;
+                    }
+                    None => {
+                        pv.done = true;
+                        break;
+                    }
+                }
+                continue;
+            }
+            let Some(pass) = pv.pass.as_ref() else { break };
+            let s = &pass.strokes[pv.stroke];
+            let mut st = stroke_of(pass, s, pv.style, pv.impasto, &pv.brushes);
+            for q in &s.points {
+                st.add_point(*q);
+            }
+            pv.doc.live_finish(paint_core::LiveStroke::new(vec![0], st, s.rgb));
+            pv.stroke += 1;
+        }
+        // the history of a preview is never undone
+        pv.doc.clear_history();
+        if pv.done || pv.shown.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
+            let rgba = pv.doc.flatten();
+            let img = egui::ColorImage::from_rgba_unmultiplied([pv.doc.width as usize, pv.doc.height as usize], &rgba);
+            match &mut pv.texture {
+                Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                None => pv.texture = Some(ctx.load_texture("autopaint_preview", img, egui::TextureOptions::LINEAR)),
+            }
+            pv.shown = Some(Instant::now());
+        }
+        ctx.request_repaint();
+    }
+
+    fn autopaint_start(&mut self) {
+        let (w, h) = (self.doc.width as usize, self.doc.height as usize);
+        let Some((rgba, rw, rh)) = self.autopaint_reference() else { return };
         let d = &mut self.autopaint_ui;
         let mut opts = d.opts;
         opts.focus_point = d.focus_pick;
@@ -718,7 +899,7 @@ impl PaintApp {
         }
         self.after_structure(Vec::new());
         self.thumbs.clear();
-        let brushes = self.autopaint_ui.brushes.map(|i| i.and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone()));
+        let brushes = self.step_brushes();
         self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: 0, brushes, impasto: self.autopaint_ui.impasto });
     }
 
@@ -856,16 +1037,7 @@ impl PaintApp {
             }
             let sheet = if self.autopaint_ui.layered || run.sheets.len() > 1 { sheet_of(pass.step) } else { Sheet::Paint };
             let Some(target) = paths.iter().find(|(k, _)| *k == sheet).or(paths.first()).map(|(_, p)| p.clone()) else { break };
-            let mut st = match step_slot(pass.step).and_then(|k| run.brushes[k].as_ref()) {
-                // the user's own brush, at the step's size and density
-                Some(b) => {
-                    let mut b = b.clone();
-                    b.params.size = pass.size;
-                    b.params.density = pass.density;
-                    b.stroke(None)
-                }
-                None => pass.stroke_for(run.style, s, run.impasto),
-            };
+            let mut st = stroke_of(pass, s, run.style, run.impasto, &run.brushes);
             for p in &s.points {
                 st.add_point(*p);
             }
@@ -875,9 +1047,7 @@ impl PaintApp {
             run.strokes_done += 1;
         }
         self.dirty = true;
-        if run.strokes_done % 200 == 0 {
-            self.thumbs.clear();
-        }
+        self.thumbs_later();
         run.last = Some(Instant::now());
         self.autopaint = Some(run);
         ctx.request_repaint();
