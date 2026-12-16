@@ -402,6 +402,39 @@ fn cpu_needs_gpu(per_tile: f64) -> bool {
     per_tile * BATCH as f64 > CPU_BATCH_BUDGET
 }
 
+/// Кто сведает плитки показа: процессор, видеокарта или тот, кого покажет замер. Пункт 4 карты
+/// оптимизации: видеокарта становится явной backend-опцией, а не только автоматической гонкой.
+/// Режим действует на показ; сохранение и экспорт всегда считает процессор (см. заголовок файла).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Backend {
+    /// Мерить на первой большой пачке и взять того, кто быстрее, до конца сеанса.
+    #[default]
+    Auto,
+    /// Всегда процессор (например, когда видеодрайвер нестабилен).
+    Cpu,
+    /// Всегда видеокарта (например, на слабом процессоре — разгрузить ядра и убрать джиттер).
+    Gpu,
+}
+
+impl Backend {
+    /// Прочитать из настроек («auto», «cpu», «gpu»); неизвестное — авто.
+    pub fn parse(s: &str) -> Backend {
+        match s {
+            "cpu" => Backend::Cpu,
+            "gpu" => Backend::Gpu,
+            _ => Backend::Auto,
+        }
+    }
+    /// Строка для записи в настройки.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Backend::Auto => "auto",
+            Backend::Cpu => "cpu",
+            Backend::Gpu => "gpu",
+        }
+    }
+}
+
 /// Кто быстрее, выясняется замером на этой машине и этой картинке: на сильном процессоре со
 /// встроенной видеокартой выигрывает процессор (4K, 20 слоёв: 96 мс против 140 мс). Проигравшая
 /// видеокарта освобождает память и больше не пробуется до конца сеанса.
@@ -412,13 +445,40 @@ pub struct Race {
     /// Время процессора на плитку в прошлой большой пачке, секунды.
     cpu_per_tile: Option<f64>,
     decided: bool,
+    /// Явный выбор backend'а (настройки); `Auto` — решить замером.
+    backend: Backend,
 }
 
 impl Race {
+    /// Видеокарта принудительно: переменная окружения (для проверок) или явный режим `Gpu`.
+    fn forced(&self) -> bool {
+        std::env::var("PAINT_GPU_COMPOSITE").as_deref() == Ok("force") || self.backend == Backend::Gpu
+    }
+
+    /// Гонка с заданным backend'ом (из настроек).
+    pub fn with_backend(backend: Backend) -> Self {
+        Self { backend, ..Default::default() }
+    }
+
+    /// Сменить режим без перезапуска (окно настроек). Новый режим — начало заново: замер
+    /// повторяется, прошлое «выключено» (проигрыш или сбой) уже не действует.
+    pub fn set_backend(&mut self, backend: Backend) {
+        if self.backend == backend {
+            return;
+        }
+        self.backend = backend;
+        self.off = false;
+        self.decided = false;
+        self.cpu_per_tile = None;
+    }
+
     /// Нужно ли сейчас попробовать видеокарту при длине очереди `queue`.
     pub fn wanted(&self, queue: usize) -> bool {
-        let forced = std::env::var("PAINT_GPU_COMPOSITE").as_deref() == Ok("force");
-        !self.off && queue >= MIN_QUEUE && (forced || self.decided || self.cpu_per_tile.is_some_and(cpu_needs_gpu))
+        // `Cpu` — никогда видеокарта, даже при замере и переменной окружения: это явный выбор.
+        if self.backend == Backend::Cpu {
+            return false;
+        }
+        !self.off && queue >= MIN_QUEUE && (self.forced() || self.decided || self.cpu_per_tile.is_some_and(cpu_needs_gpu))
     }
 
     /// Запомнить замер процессора на большой пачке.
@@ -435,7 +495,7 @@ impl Race {
             return None;
         }
         doc.gpu_stack()?;
-        let forced = std::env::var("PAINT_GPU_COMPOSITE").as_deref() == Ok("force");
+        let forced = self.forced();
         if self.composer.is_none() {
             let Some(gpu) = crate::gpu_filter::current() else {
                 self.off = true;
@@ -508,6 +568,54 @@ mod tests {
     fn fast_cpu_skips_cold_gpu_probe() {
         assert!(!cpu_needs_gpu(0.006 / BATCH as f64));
         assert!(cpu_needs_gpu(0.020 / BATCH as f64));
+    }
+
+    #[test]
+    fn backend_parse_roundtrip() {
+        assert_eq!(Backend::parse("cpu"), Backend::Cpu);
+        assert_eq!(Backend::parse("gpu"), Backend::Gpu);
+        assert_eq!(Backend::parse("auto"), Backend::Auto);
+        assert_eq!(Backend::parse("junk"), Backend::Auto);
+        assert_eq!(Backend::default(), Backend::Auto);
+        for b in [Backend::Auto, Backend::Cpu, Backend::Gpu] {
+            assert_eq!(Backend::parse(b.as_str()), b);
+        }
+    }
+
+    #[test]
+    fn cpu_backend_never_wants_gpu() {
+        let mut r = Race::with_backend(Backend::Cpu);
+        assert!(!r.wanted(MIN_QUEUE * 4));
+        r.note_cpu(0.05); // даже медленный процессор не заманит видеокарту
+        assert!(!r.wanted(MIN_QUEUE * 4));
+    }
+
+    #[test]
+    fn gpu_backend_wants_gpu_on_long_queue() {
+        let r = Race::with_backend(Backend::Gpu);
+        assert!(!r.wanted(MIN_QUEUE - 1)); // короткая очередь — всё ещё процессор
+        assert!(r.wanted(MIN_QUEUE));
+        assert!(r.wanted(MIN_QUEUE * 4));
+    }
+
+    #[test]
+    fn auto_backend_needs_a_long_queue_and_a_measurement() {
+        let mut r = Race::default();
+        assert!(!r.wanted(MIN_QUEUE - 1)); // короткая очередь — никогда
+        r.note_cpu(0.05); // процессор не успевает — видеокарта манит
+        assert!(r.wanted(MIN_QUEUE));
+    }
+
+    #[test]
+    fn set_backend_restarts_the_race() {
+        let mut r = Race::with_backend(Backend::Auto);
+        r.note_cpu(0.05);
+        r.decided = true; // «видеокарта выиграла»
+        r.set_backend(Backend::Gpu);
+        assert_eq!(r.backend, Backend::Gpu);
+        assert!(!r.decided); // решено заново
+        r.set_backend(Backend::Cpu);
+        assert!(!r.wanted(MIN_QUEUE * 4));
     }
 
     /// Одна экранная порция с 25 плотными слоями; CPU ограничить через `taskset` для пробы.

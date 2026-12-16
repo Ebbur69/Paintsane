@@ -24,7 +24,8 @@ git add -A
 git commit -q -m "GrazySAI $V: $TITLE"
 git tag "v$V"
 git push -q origin HEAD:main "v$V"
-EXTRA=$(ls dist/release/GrazySAI-$V-freebsd-x86_64.tar.gz dist/release/grazysai-$V.pkg dist/release/GrazySAI-$V-windows7-x86_64.zip 2>/dev/null || true)
+# AppImage/flatpak — условно: автообновлению из AppImage нужен свой артефакт в релизе
+EXTRA=$(ls dist/release/GrazySAI-$V-freebsd-x86_64.tar.gz dist/release/grazysai-$V.pkg dist/release/GrazySAI-$V-windows7-x86_64.zip dist/release/GrazySAI-$V-x86_64.AppImage dist/release/GrazySAI-$V-x86_64.flatpak 2>/dev/null || true)
 gh release create "v$V" -R $R -t "GrazySAI $V" -F "$NOTES" dist/release/GrazySAI-$V-windows-x86_64.zip dist/release/GrazySAI-$V-linux-x86_64.tar.gz $EXTRA
 for i in "$@"; do gh issue close "$i" -R $R -c "Сделано в $V / Done in $V"; done
 echo "выпущено $V"

@@ -57,7 +57,7 @@ fn brightness_matches_the_reference_program() {
     let src = layer();
     let (w, _, sai) = load("sai-line-brightness-51.png");
     let f = BrightnessContrast { brightness: 51, ..Default::default() };
-    let ours = paint_core::filters::map_pixels(&src, &|_, _| paint_core::pixel::ONE, &|p| f.apply(p));
+    let ours = paint_core::filters::map_pixels(&src, |_, _| paint_core::pixel::ONE, |p| f.apply(p));
     for y in 255..266 {
         let d = (gray(&sai, w, 250, y) - shown(&ours, 250, y as i32)).abs();
         assert!(d <= 1.5, "строка {y}: разница {d}");

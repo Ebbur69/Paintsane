@@ -606,17 +606,14 @@ pub fn export(rec: &Path, out: &Path, opts: &Export, progress: &dyn Fn(f32)) -> 
     let hold_frames = (opts.hold.max(0.0) * fps as f32) as u32;
     let mut reader = Reader::open(rec, false)?;
     // видео пишется сразу на диск (рядом с выгрузкой), в памяти — только текущий кадр
-    let tmp = {
-        let mut t = out.as_os_str().to_owned();
-        t.push(".part");
-        PathBuf::from(t)
-    };
+    // a free name next to the output: a file that happens to be there already is never touched
+    let tmp = paint_core::io::reserve_tmp(out)?;
     let png_file = Buf(std::rc::Rc::new(std::cell::RefCell::new(BufWriter::new(paint_core::fs::File::create(&tmp)?))));
     // the format follows the file name: .gif — GIF, .mp4 — video through ffmpeg, else animated PNG
     let ext = out.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     let kind = match ext.as_str() {
         "gif" => Kind::Gif,
-        "mp4" => Kind::Video(tmp.with_extension("video.part")),
+        "mp4" => Kind::Video(paint_core::io::reserve_tmp(&out.with_extension("video"))?),
         _ => Kind::Apng,
     };
     let r = encode(&mut reader, &pick, hold_frames, fps, opts, &png_file, &kind, progress);
@@ -942,7 +939,13 @@ mod tests {
         let support = i.layers.iter().find(|(_, n)| n == "Опора").unwrap().0;
         let out = dir.join("процесс.png");
         let opts = Export { exclude: [support].into(), max_side: 160, hold: 0.0, ..Default::default() };
+        let part = dir.join("процесс.png.part");
+        let tmp = dir.join("процесс.png.tmp");
+        std::fs::write(&part, b"part").unwrap();
+        std::fs::write(&tmp, b"tmp").unwrap();
         let n = export(&rec, &out, &opts, &|_| {}).unwrap();
+        assert_eq!(std::fs::read(part).unwrap(), b"part");
+        assert_eq!(std::fs::read(tmp).unwrap(), b"tmp");
         assert_eq!(n, 4);
         // последний кадр APNG = финальная картинка без опоры: читаем и смотрим строки 20 и 70
         let dec = png::Decoder::new(std::io::Cursor::new(paint_core::fs::read(&out).unwrap()));

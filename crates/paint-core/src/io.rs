@@ -1,14 +1,35 @@
 //! Чтение и запись картинок.
 
 use crate::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-/// Временный файл рядом с `path` (`имя.расширение.tmp`).
-fn tmp_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+/// Резервируем имя рядом с оригиналом. После сбоя или при двух запусках
+/// .tmp может быть занят, тогда берём следующее свободное имя.
+pub fn reserve_tmp(path: &Path) -> std::io::Result<PathBuf> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".tmp");
-    path.with_file_name(name)
+    let mut tmp = path.with_file_name(&name);
+    let mut n = 0u64;
+    loop {
+        // the browser's in-memory files have no other writer: a free name is enough
+        #[cfg(target_arch = "wasm32")]
+        let created = if crate::fs::exists(&tmp) { Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists)) } else { Ok(()) };
+        #[cfg(not(target_arch = "wasm32"))]
+        let created = File::create_new(&tmp).map(|_| ());
+        match created {
+            Ok(_) => return Ok(tmp),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // `name.1.tmp`, not `name.tmp.1`: the browser version hands a finished file to
+                // the downloads only when its name does not end in .tmp
+                n += 1;
+                let mut numbered = path.file_name().unwrap_or_default().to_os_string();
+                numbered.push(format!(".{n}.tmp"));
+                tmp = path.with_file_name(numbered);
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 /// Подменить `path` готовым временным файлом: сначала данные — на диск (`sync_all`), потом
@@ -28,18 +49,25 @@ pub fn replace_with(tmp: &Path, path: &Path) -> std::io::Result<()> {
 
 /// Записать файл целиком так, что прежний не пострадает при сбое (`replace_with`).
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = tmp_path(path);
-    crate::fs::write(&tmp, bytes)?;
-    replace_with(&tmp, path).inspect_err(|_| {
+    let tmp = reserve_tmp(path)?;
+    crate::fs::write(&tmp, bytes).and_then(|_| replace_with(&tmp, path)).inspect_err(|_| {
         let _ = crate::fs::remove_file(&tmp);
     })
 }
 
 pub fn save_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
-    let mut enc = png::Encoder::new(BufWriter::new(File::create(path)?), width, height);
+    atomic_output(path, |tmp| write_png(tmp, width, height, rgba))
+}
+
+fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = BufWriter::new(File::create(path)?);
+    let mut enc = png::Encoder::new(&mut out, width, height);
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
-    enc.write_header()?.write_image_data(rgba)?;
+    let mut writer = enc.write_header()?;
+    writer.write_image_data(rgba)?;
+    writer.finish()?;
+    out.flush()?;
     Ok(())
 }
 
@@ -120,10 +148,26 @@ pub fn decode_image(data: &[u8]) -> Res<Image> {
 
 /// Сохранить картинку по расширению: PNG, JPEG (92), BMP, TGA, TIFF, WebP (без потерь), QOI.
 pub fn save_image(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Res<()> {
-    // пишется во временный файл, потом подменяет прежний (сбой не портит старый экспорт)
-    let tmp = tmp_path(path);
     let ext = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
-    let r = save_image_as(&tmp, ext.as_deref(), width, height, rgba).and_then(|_| Ok(replace_with(&tmp, path)?));
+    atomic_output(path, |tmp| save_image_as(tmp, ext.as_deref(), width, height, rgba))
+}
+
+/// Рабочий файл рядом с назначением. Не используем занятые имена.
+pub fn with_temp<T>(path: &Path, write: impl FnOnce(&Path) -> Res<T>) -> Res<T> {
+    let tmp = reserve_tmp(path)?;
+    let result = write(&tmp);
+    let _ = crate::fs::remove_file(tmp);
+    result
+}
+
+// Все публичные способы экспорта заменяют оригинал только после успешного
+// завершения кодировщика и сброса буфера. Чужой .tmp не трогаем.
+pub fn atomic_output<T>(path: &Path, write: impl FnOnce(&Path) -> Res<T>) -> Res<T> {
+    let tmp = reserve_tmp(path)?;
+    let r = write(&tmp).and_then(|value| {
+        replace_with(&tmp, path)?;
+        Ok(value)
+    });
     if r.is_err() {
         let _ = crate::fs::remove_file(&tmp);
     }
@@ -132,13 +176,13 @@ pub fn save_image(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Res<()> 
 
 fn save_image_as(path: &Path, ext: Option<&str>, width: u32, height: u32, rgba: &[u8]) -> Res<()> {
     match ext {
-        Some("jpg") | Some("jpeg") => save_jpeg(path, width, height, rgba, 92),
+        Some("jpg") | Some("jpeg") => write_jpeg(path, width, height, rgba, 92),
         Some("bmp") => Ok(crate::fs::write(path, encode_bmp(width, height, rgba))?),
-        Some("tga") => Ok(crate::fs::write(path, encode_tga(width, height, rgba))?),
-        Some("tif") | Some("tiff") => save_tiff(path, width, height, rgba),
-        Some("webp") => save_webp(path, width, height, rgba),
+        Some("tga") => Ok(crate::fs::write(path, encode_tga(width, height, rgba)?)?),
+        Some("tif") | Some("tiff") => write_tiff(path, width, height, rgba),
+        Some("webp") => write_webp(path, width, height, rgba),
         Some("qoi") => Ok(crate::fs::write(path, encode_qoi(width, height, rgba))?),
-        _ => save_png(path, width, height, rgba),
+        _ => write_png(path, width, height, rgba),
     }
 }
 
@@ -261,16 +305,25 @@ pub fn decode_bmp(d: &[u8]) -> Res<Image> {
     Ok((w as u32, h as u32, out))
 }
 
+/// JPEG и TGA хранят каждую сторону в двух байтах.
+pub fn dimensions16(width: u32, height: u32) -> Res<(u16, u16)> {
+    match (u16::try_from(width), u16::try_from(height)) {
+        (Ok(w), Ok(h)) if w > 0 && h > 0 => Ok((w, h)),
+        _ => Err(format!("JPEG/TGA: размер {width}×{height} вне диапазона 1–65535").into()),
+    }
+}
+
 /// TGA: 32 бита с альфой, без сжатия, строки сверху вниз.
-pub fn encode_tga(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+pub fn encode_tga(width: u32, height: u32, rgba: &[u8]) -> Res<Vec<u8>> {
+    let (width, height) = dimensions16(width, height)?;
     let mut out = vec![0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    out.extend((width as u16).to_le_bytes());
-    out.extend((height as u16).to_le_bytes());
+    out.extend(width.to_le_bytes());
+    out.extend(height.to_le_bytes());
     out.extend([32, 0x28]);
     for p in rgba.chunks(4) {
         out.extend([p[2], p[1], p[0], p[3]]);
     }
-    out
+    Ok(out)
 }
 
 /// TGA: цветной 24/32 и серый 8 бит, без сжатия и RLE.
@@ -333,8 +386,14 @@ pub fn decode_tga(d: &[u8]) -> Res<Image> {
 
 /// TIFF: RGBA 8 бит, сжатие Deflate.
 pub fn save_tiff(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Res<()> {
-    let mut enc = tiff::encoder::TiffEncoder::new(BufWriter::new(File::create(path)?))?;
+    atomic_output(path, |tmp| write_tiff(tmp, width, height, rgba))
+}
+
+fn write_tiff(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Res<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    let mut enc = tiff::encoder::TiffEncoder::new(&mut out)?;
     enc.write_image_with_compression::<tiff::encoder::colortype::RGBA8, _>(width, height, tiff::encoder::compression::Deflate::default(), rgba)?;
+    out.flush()?;
     Ok(())
 }
 
@@ -365,8 +424,14 @@ pub fn load_tiff(path: &Path) -> Res<Image> {
 
 /// WebP без потерь.
 pub fn save_webp(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Res<()> {
-    let enc = image_webp::WebPEncoder::new(BufWriter::new(File::create(path)?));
+    atomic_output(path, |tmp| write_webp(tmp, width, height, rgba))
+}
+
+fn write_webp(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Res<()> {
+    let mut out = BufWriter::new(File::create(path)?);
+    let enc = image_webp::WebPEncoder::new(&mut out);
     enc.encode(rgba, width, height, image_webp::ColorType::Rgba8)?;
+    out.flush()?;
     Ok(())
 }
 
@@ -495,6 +560,11 @@ pub fn decode_qoi(d: &[u8]) -> Res<Image> {
 
 /// Сохранить JPEG с качеством 1–100 (прозрачность ложится на белый).
 pub fn save_jpeg(path: &Path, width: u32, height: u32, rgba: &[u8], quality: u8) -> Result<(), Box<dyn std::error::Error>> {
+    atomic_output(path, |tmp| write_jpeg(tmp, width, height, rgba, quality))
+}
+
+fn write_jpeg(path: &Path, width: u32, height: u32, rgba: &[u8], quality: u8) -> Result<(), Box<dyn std::error::Error>> {
+    let (width, height) = dimensions16(width, height)?;
     let rgb: Vec<u8> = rgba
         .chunks(4)
         .flat_map(|p| {
@@ -502,8 +572,10 @@ pub fn save_jpeg(path: &Path, width: u32, height: u32, rgba: &[u8], quality: u8)
             [0, 1, 2].map(|c| ((p[c] as u32 * a + 255 * (255 - a) + 127) / 255) as u8)
         })
         .collect();
-    let enc = jpeg_encoder::Encoder::new_file(path, quality.clamp(1, 100))?;
-    enc.encode(&rgb, width as u16, height as u16, jpeg_encoder::ColorType::Rgb)?;
+    let mut out = BufWriter::new(File::create(path)?);
+    let enc = jpeg_encoder::Encoder::new(&mut out, quality.clamp(1, 100));
+    enc.encode(&rgb, width, height, jpeg_encoder::ColorType::Rgb)?;
+    out.flush()?;
     Ok(())
 }
 
@@ -520,6 +592,47 @@ mod tests {
             }
         }
         (w, h, v)
+    }
+
+    #[test]
+    fn large_dimensions_do_not_wrap_or_replace_an_existing_file() {
+        assert_eq!(dimensions16(65535, 65535).unwrap(), (65535, 65535));
+        let dir = std::env::temp_dir().join(format!("gs-side-{}", std::process::id()));
+        crate::fs::create_dir_all(&dir).unwrap();
+        for ext in ["jpg", "tga"] {
+            let path = dir.join(format!("wide.{ext}"));
+            crate::fs::write(&path, b"original").unwrap();
+            for (w, h) in [(65536, 1), (1, 65538), (65538, 1)] {
+                assert!(save_image(&path, w, h, &vec![255; (w * h * 4) as usize]).is_err());
+                assert_eq!(crate::fs::read(&path).unwrap(), b"original");
+            }
+        }
+        crate::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unrelated_temporary_file_survives_export() {
+        let dir = std::env::temp_dir().join(format!("gs-stale-{}", std::process::id()));
+        crate::fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("image.png.tmp");
+        let path = dir.join("image.png");
+        crate::fs::write(&old, b"existing").unwrap();
+        save_png(&path, 2, 2, &[255; 16]).unwrap();
+        assert_eq!(load_png(&path).unwrap().0, 2);
+        assert_eq!(crate::fs::read(old).unwrap(), b"existing");
+        crate::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn buffered_encoders_report_final_write_failure() {
+        let full = Path::new("/dev/full");
+        if !full.exists() {
+            return;
+        }
+        for ext in ["png", "jpg", "webp", "tiff"] {
+            assert!(save_image_as(full, Some(ext), 2, 2, &[255; 16]).is_err(), "{ext}");
+        }
     }
 
     /// Каждый формат без потерь: записали — прочитали то же самое.

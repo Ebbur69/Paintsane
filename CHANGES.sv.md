@@ -134,6 +134,22 @@ En ny verktygsgrupp, *Riktiga penslar* (högerklicka på en verktygsgrupps flik 
 - Språken ligger packade i programmet. Bara det du använder packas upp.
 - **Riktiga penslar drar lite minne:** impasto-reliefen lagras med 8 bitar per pixel, vätan en gång per 4×4 pixlar, och rutor som har samma värde överallt delas. Ångra för ett drag sparar bara rutorna som ändrades.
 
+## Från GrazySAI 1.4.11 och 1.5.0
+
+Paintsane har också tagit in GrazySAI:s senare uppdateringar, anpassade till Paintsane
+(webbläsaren, iPad och riktiga penslar):
+- **Återställning efter krasch** för varje öppen duk. Sparandet skriver först till en tillfällig
+  fil, så en krasch lämnar aldrig en halvsparad bild.
+- **Snabbare verktyg:** markering, fyllning, lasso, toning och transformering. Stora dukar läser
+  bara in de delar som syns.
+- **Mycket stora pensel- och akvarelldrag** ritas i delar, så programmet inte fryser.
+- **Spritesheet-export** för animationer: alla bildrutor i en PNG.
+- Snabbare sammanslagning av lager på nyare processorer (AVX2), och ett val mellan processor och
+  grafikkort för den i Inställningar.
+- En rak linje (Shift) visas som en lätt förhandsvisning medan du drar och ritas en gång när du
+  släpper.
+- Utjämningen går upp till 100, och inställningsfönstret går att rulla på små skärmar.
+
 ## Hjälp och feedback
 
 - **Hjälp → Report a problem or suggest an idea** öppnar ett formulär på GitHub. Du får skriva

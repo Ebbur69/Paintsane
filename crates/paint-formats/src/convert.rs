@@ -64,6 +64,10 @@ fn with_baked_styles(doc: &Document) -> Option<Document> {
 /// Записать рисунок по расширению: форматы со слоями — со слоями, остальные — сведённым.
 pub fn save(doc: &Document, path: &Path, psd: crate::psd::SaveOptions) -> Res<()> {
     let e = ext(path);
+    // Отклонить неподдерживаемые размеры до выделения буфера сведения.
+    if matches!(e.as_str(), "jpg" | "jpeg" | "tga") {
+        paint_core::io::dimensions16(doc.width, doc.height)?;
+    }
     // всем форматам, кроме .sai2, нужна вся сведённая картинка разом
     if e != "sai2" && !doc.fits_flat() {
         return Err(format!("canvas {}×{} is too large for .{e} — save it as .sai2", doc.width, doc.height).into());

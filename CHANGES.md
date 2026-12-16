@@ -148,6 +148,21 @@ have the paint physics below. Everything else paints as before.
   once per 4×4 pixels, and tiles that are all one value are shared. Undo for a stroke stores only
   the tiles it changed.
 
+## From GrazySAI 1.4.11 and 1.5.0
+
+Paintsane also takes in the later GrazySAI updates, adapted to Paintsane (the browser, the iPad
+and the real brushes):
+- **Recovery after a crash** for each open canvas. Saving writes to a temporary file first, so a
+  crash never leaves a half-saved picture.
+- **Faster tools:** selection, fill, lasso, gradient and transform. Large canvases load only the
+  parts that are visible.
+- **Very large brush and watercolour strokes** are drawn in parts, so the program does not freeze.
+- **Sprite sheet export** for animations: all frames in one PNG.
+- Faster layer blending on newer processors (AVX2), and a choice of processor or graphics card for
+  it in Settings.
+- A straight line (Shift) shows a light preview while you drag and is drawn once when you let go.
+- Smoothing goes up to 100, and the Settings window scrolls on small screens.
+
 ## Help and feedback
 
 - **Help → Report a problem or suggest an idea** opens a form on GitHub. You can write in any

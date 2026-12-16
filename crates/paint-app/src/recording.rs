@@ -57,22 +57,54 @@ fn unsaved() -> PathBuf {
     let dir = settings::dir().unwrap_or_else(std::env::temp_dir).join("recordings");
     let _ = paint_core::fs::create_dir_all(&dir);
     let t = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    dir.join(format!("unsaved-{t}.gsrec"))
+    // two unsaved drawings started in the same second each get their own recording
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("unsaved-{t}-{}-{id}.gsrec", paint_core::fs::process_id()));
+        if !path.fs_exists() {
+            return path;
+        }
+    }
 }
 
-/// Перенести запись: нет файла на новом месте — переименовать, есть — дописать в его конец.
-fn move_record(from: &Path, to: &Path) -> std::io::Result<()> {
-    if !to.fs_exists() {
-        if paint_core::fs::rename(from, to).is_ok() {
-            return Ok(());
-        }
-        paint_core::fs::copy(from, to)?;
-    } else {
-        let data = paint_core::fs::read(from)?;
-        let mut f = paint_core::fs::OpenOptions::new().append(true).open(to)?;
-        std::io::Write::write_all(&mut f, data.get(8..).unwrap_or_default())?;
+/// Перенести запись, сохраняя предыдущие шаги в уже существующем файле (GrazySAI 1.4.11):
+/// both files are checked to be recordings, and a failure leaves both where they were.
+fn move_record(from: &Path, to: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    use std::io::{Read, Write};
+    let mut src = paint_core::fs::File::open(from)?;
+    let mut magic = [0; 8];
+    src.read_exact(&mut magic)?;
+    if &magic != b"GSREC\x01\0\0" {
+        return Err(trf("Не удалось прочитать запись: {0}", &[&from.display()]).into());
     }
-    paint_core::fs::remove_file(from)
+    if to.fs_exists() && paint_core::fs::canonicalize(from)? == paint_core::fs::canonicalize(to)? {
+        return Ok(());
+    }
+    // on one disk: a second name, no copying of a big file
+    #[cfg(not(target_arch = "wasm32"))]
+    if !to.fs_exists() && std::fs::hard_link(from, to).is_ok() {
+        drop(src);
+        return Ok(paint_core::fs::remove_file(from)?);
+    }
+    paint_core::io::atomic_output(to, |tmp| {
+        let mut dst = paint_core::fs::File::create(tmp)?;
+        dst.write_all(&magic)?;
+        if to.fs_exists() {
+            let mut prev = paint_core::fs::File::open(to)?;
+            let mut header = [0; 8];
+            prev.read_exact(&mut header)?;
+            if header != magic {
+                return Err(trf("Не удалось прочитать запись: {0}", &[&to.display()]).into());
+            }
+            std::io::copy(&mut prev, &mut dst)?;
+        }
+        std::io::copy(&mut src, &mut dst)?;
+        dst.flush()?;
+        Ok(())
+    })?;
+    drop(src);
+    Ok(paint_core::fs::remove_file(from)?)
 }
 
 pub fn size_text(bytes: u64) -> String {
@@ -124,7 +156,9 @@ impl PaintApp {
         let Some(rec) = self.file.as_deref().map(sidecar).filter(|p| p.fs_exists()) else { return };
         if self.rec.is_none() && record::info(&rec).is_ok_and(|i| !i.stopped) {
             self.start_recording();
-            self.status = format!("{} — {}", self.status, tr("запись процесса продолжается"));
+            if self.rec.is_some() {
+                self.status = format!("{} — {}", self.status, tr("запись процесса продолжается"));
+            }
         }
     }
 
@@ -136,13 +170,20 @@ impl PaintApp {
         }
         let old = self.rec.as_ref().map(|r| r.path.clone()).unwrap_or_default();
         let status = self.status.clone();
-        self.stop_recording();
+        if let Some(rec) = self.rec.take() {
+            if let Err(e) = rec.stop(&mut self.doc, false) {
+                self.status = trf("Сбой записи: {0}", &[&e]);
+                return;
+            }
+        }
         if let Err(e) = move_record(&old, &target) {
             self.status = trf("Не удалось перенести запись: {0}", &[&e]);
             return;
         }
         self.start_recording_at(target);
-        self.status = status;
+        if self.rec.is_some() {
+            self.status = status;
+        }
     }
 
     /// Раз в кадр: записать сделанные шаги, следить за выгрузкой.
@@ -433,12 +474,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unsaved_drawings_have_distinct_recordings() {
+        assert_ne!(unsaved(), unsaved());
+    }
+
+    #[test]
     fn moving_appends_to_existing_record() {
         let dir = paint_core::fs::temp_dir().join(format!("grazysai-mv-{}", paint_core::fs::process_id()));
         paint_core::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.gsrec"), dir.join("b.gsrec"));
         paint_core::fs::write(&a, b"GSREC\x01\0\0AAAA").unwrap();
         paint_core::fs::write(&b, b"GSREC\x01\0\0BBBB").unwrap();
+        let other = dir.join("other");
+        paint_core::fs::write(&other, b"not a recording").unwrap();
+        assert!(move_record(&a, &other).is_err());
+        assert_eq!(paint_core::fs::read(&other).unwrap(), b"not a recording");
+        move_record(&a, &a).unwrap();
         move_record(&a, &b).unwrap();
         assert_eq!(paint_core::fs::read(&b).unwrap(), b"GSREC\x01\0\0BBBBAAAA");
         assert!(!a.exists());

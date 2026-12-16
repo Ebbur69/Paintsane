@@ -8,6 +8,14 @@ use crate::stroke::Stroke;
 use crate::tile::{ColorMap, Key, MaskMap, Tile, TILE, TILE_LEN};
 use std::collections::HashMap;
 
+// Промежуточный f32-буфер сведения плитки (OPT-03, аудит 11.12.2026): переиспользуется
+// по потоку вместо выделения 64 КБ на каждую плитку при непрерывном мазке. Содержимое
+// всегда перезаписывается перед чтением (`fill`), поэтому начальное значение не важно.
+thread_local! {
+    static TILE_F32: std::cell::RefCell<Vec<[f32; 4]>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Шаг истории. Обратный шаг получается при выполнении (`Document::apply_op`).
 enum Op {
     /// Вернуть плитки слоя к сохранённому виду.
@@ -156,6 +164,44 @@ pub struct Document {
     /// Сколько шагов записано в историю с начала (метки автодействий).
     pushes: u64,
     redo: Vec<HistoryEntry>,
+}
+
+/// Снимок слоя для независимого расчёта трансформации без блокировки документа.
+#[derive(Clone)]
+pub struct TransformSource {
+    pub pixels: ColorMap,
+    pub mask: Option<MaskMap>,
+    pub selection: Selection,
+}
+
+impl TransformSource {
+    pub fn render(&self, warp: crate::selection::Warp, grid: Option<&crate::gridwarp::GridWarp>, mode: crate::resample::Mode) -> Self {
+        // Целочисленный сдвиг всего слоя не требует плотных буферов
+        // ресэмплинга. Особенно важно для разреженных больших документов.
+        if let crate::selection::Warp::Affine([1.0, 0.0, dx, 0.0, 1.0, dy]) = warp {
+            if grid.is_none() && self.selection.mask.tiles.is_empty()
+                && matches!(mode, crate::resample::Mode::Nearest | crate::resample::Mode::Bilinear)
+                && dx == dx as i32 as f64 && dy == dy as i32 as f64
+            {
+                let (dx, dy) = (dx as i32, dy as i32);
+                return Self {
+                    pixels: crate::selection::shift_pixels(&self.pixels, &self.selection, dx, dy),
+                    mask: self.mask.as_ref().map(|m| crate::selection::shift_mask(m, dx, dy)),
+                    selection: Selection::default(),
+                };
+            }
+        }
+        Self::map(&self.pixels, self.mask.as_ref(), |pixels| match grid {
+            Some(g) => crate::gridwarp::warp_pixels(pixels, &self.selection, g, mode),
+            None => crate::selection::warp_pixels(pixels, &self.selection, warp, mode),
+        })
+    }
+
+    fn map(pixels: &ColorMap, mask: Option<&MaskMap>, transform: impl Fn(&ColorMap) -> (ColorMap, MaskMap)) -> Self {
+        let (pixels, sel) = transform(pixels);
+        let mask = mask.map(|m| color_as_mask(&transform(&mask_as_color(m)).0));
+        Self { pixels, mask, selection: Selection { mask: sel } }
+    }
 }
 
 impl Document {
@@ -875,7 +921,7 @@ impl Document {
 
     /// Соединяет область с выделением (`selection::Combine`) — одна запись истории.
     pub fn select(&mut self, area: &MaskMap, mode: Combine) {
-        let mut next = self.selection.clone();
+        let mut next = if mode == Combine::Replace { Selection::default() } else { self.selection.clone() };
         next.combine(area, mode);
         if next != self.selection {
             self.perform(vec![Op::Selection { mask: next.mask }]);
@@ -897,7 +943,7 @@ impl Document {
     /// (`original`, `orig_sel`) и сдвигаются на (`dx`, `dy`); маска слоя (`orig_mask` — какой она
     /// была до сдвига) едет вместе с ними. Возвращает плитки для перерисовки.
     pub fn move_preview(&mut self, path: &[usize], original: &ColorMap, orig_mask: Option<&MaskMap>, orig_sel: &Selection, dx: i32, dy: i32) -> Vec<Key> {
-        let previous = if orig_sel.mask.tiles.is_empty() && original.tiles.len() >= 256 && crate::threads() >= 2 {
+        let previous = if original.tiles.len() >= 256 && crate::threads() >= 2 {
             self.layer_mut(path).map(|layer| std::mem::take(&mut layer.pixels))
         } else {
             None
@@ -932,18 +978,19 @@ impl Document {
 
     /// Как `transform_preview`, но с любым отображением (в том числе перспективой).
     pub fn warp_preview(&mut self, path: &[usize], original: &ColorMap, orig_mask: Option<&MaskMap>, orig_sel: &Selection, warp: crate::selection::Warp, mode: crate::resample::Mode) -> Vec<Key> {
-        let (pixels, sel) = crate::selection::warp_pixels(original, orig_sel, warp, mode);
-        let mask = orig_mask.map(|m| color_as_mask(&crate::selection::warp_pixels(&mask_as_color(m), orig_sel, warp, mode).0));
-        self.selection.mask = sel;
-        self.replace_preview(path, pixels, mask)
+        let result = TransformSource::map(original, orig_mask, |pixels| crate::selection::warp_pixels(pixels, orig_sel, warp, mode));
+        self.show_transform(path, result)
     }
 
     /// Показ деформации сеткой (как `warp_preview`).
     pub fn grid_preview(&mut self, path: &[usize], original: &ColorMap, orig_mask: Option<&MaskMap>, orig_sel: &Selection, grid: &crate::gridwarp::GridWarp, mode: crate::resample::Mode) -> Vec<Key> {
-        let (pixels, sel) = crate::gridwarp::warp_pixels(original, orig_sel, grid, mode);
-        let mask = orig_mask.map(|m| color_as_mask(&crate::gridwarp::warp_pixels(&mask_as_color(m), orig_sel, grid, mode).0));
-        self.selection.mask = sel;
-        self.replace_preview(path, pixels, mask)
+        let result = TransformSource::map(original, orig_mask, |pixels| crate::gridwarp::warp_pixels(pixels, orig_sel, grid, mode));
+        self.show_transform(path, result)
+    }
+
+    pub fn show_transform(&mut self, path: &[usize], result: TransformSource) -> Vec<Key> {
+        self.selection = result.selection;
+        self.replace_preview(path, result.pixels, result.mask)
     }
 
     /// Поставить слою пиксели (и маску, если есть) без записи в историю; плитки для перерисовки.
@@ -985,7 +1032,7 @@ impl Document {
         self.move_commit_inner(path, original, orig_mask, orig_sel, Some(original_vector));
     }
 
-    fn move_commit_inner(&mut self, path: &[usize], original: ColorMap, orig_mask: Option<MaskMap>, orig_sel: Selection, original_vector: Option<crate::layer::VectorData>) {
+    fn move_commit_inner(&mut self, path: &[usize], mut original: ColorMap, orig_mask: Option<MaskMap>, orig_sel: Selection, original_vector: Option<crate::layer::VectorData>) {
         let Some(layer) = self.layer(path) else { return };
         let mask_changed = match (&orig_mask, &layer.mask) {
             (Some(o), Some(m)) => *o != m.hide,
@@ -999,7 +1046,8 @@ impl Document {
         keys.extend(original.tiles.keys().copied());
         keys.sort_unstable();
         keys.dedup();
-        let tiles: TileBackup = keys.into_iter().map(|k| (k, original.tiles.get(&k).cloned())).collect();
+        // Снимок уже принадлежит операции. Передаём плитки истории без копирования.
+        let tiles: TileBackup = keys.into_iter().map(|k| (k, original.tiles.remove(&k))).collect();
         let mut ops = vec![Op::Tiles { path: path.to_vec(), tiles }, Op::Selection { mask: orig_sel.mask }];
         if mask_changed {
             let flags = layer.mask.as_ref().map_or([1, 1, 1, 0], |m| m.flags);
@@ -1277,7 +1325,14 @@ impl Document {
         }
         let mut tiles: TileBackup = Vec::new();
         for (key, a) in &area.tiles {
-            let sel = if clip { self.selection.tile(*key) } else { None };
+            let sel = if clip && !self.selection.mask.tiles.is_empty() {
+                let Some(tile) = self.selection.mask.tiles.get(key) else { continue };
+                Some(tile)
+            } else { None };
+            if sel.is_none() && !layer.preserve_opacity && a.0.iter().all(|&v| v as u32 == ONE) {
+                tiles.push((*key, Some(Tile::filled(blend_paint([0; 4], rgb, ONE, false)))));
+                continue;
+            }
             let mut t = layer.pixels.tiles.get(key).cloned().unwrap_or_else(|| Tile::filled([0; 4]));
             let mut any = false;
             for (i, px) in t.0.iter_mut().enumerate() {
@@ -1305,36 +1360,32 @@ impl Document {
     /// Откуда палочка и заливка берут цвет: сведённые слои с «Источником выбора», а если таких
     /// нет — пиксели слоя `path`.
     pub fn pick_source(&self, path: &[usize]) -> ColorMap {
-        fn only_sources(layers: &[Layer]) -> (Vec<Layer>, bool) {
-            let mut any = false;
-            let out = layers
-                .iter()
-                .map(|l| {
-                    let mut c = l.clone();
-                    match &l.children {
-                        Some(ch) => {
-                            let (inner, a) = only_sources(ch);
-                            any |= a || l.selection_source;
-                            if !l.selection_source {
-                                c.children = Some(inner);
-                            }
-                        }
-                        None => {
-                            any |= l.selection_source;
-                            if !l.selection_source {
-                                c.visible = false;
-                            }
-                        }
-                    }
-                    c
-                })
-                .collect();
-            (out, any)
+        self.pick_source_view(path).into_owned()
+    }
+
+    /// Без отмеченных источников читаем текущий слой напрямую.
+    pub fn pick_source_view(&self, path: &[usize]) -> std::borrow::Cow<'_, ColorMap> {
+        use std::borrow::Cow;
+        fn marked(layers: &[Layer]) -> bool {
+            layers.iter().any(|l| l.selection_source || l.children.as_deref().is_some_and(marked))
         }
-        let (layers, any) = only_sources(&self.layers);
-        if !any {
-            return self.layer(path).map(|l| l.pixels.clone()).unwrap_or_default();
+        if !marked(&self.layers) {
+            return self.layer(path).map(|l| Cow::Borrowed(&l.pixels)).unwrap_or_default();
         }
+        fn hide_others(layers: &mut [Layer]) {
+            for layer in layers {
+                if layer.selection_source {
+                    continue;
+                }
+                if let Some(children) = &mut layer.children {
+                    hide_others(children);
+                } else {
+                    layer.visible = false;
+                }
+            }
+        }
+        let mut layers = self.layers.clone();
+        hide_others(&mut layers);
         let mut out = ColorMap::new();
         let (tw, th) = ((self.width as i32 + TILE - 1) / TILE, (self.height as i32 + TILE - 1) / TILE);
         for ty in 0..th {
@@ -1346,7 +1397,7 @@ impl Document {
                 }
             }
         }
-        out
+        Cow::Owned(out)
     }
 
     /// Сведённое изображение всех видимых слоёв (без фона холста) — плитками.
@@ -1407,13 +1458,13 @@ impl Document {
     }
 
     /// Новые кривые слоя и их пиксели — одна запись истории.
-    pub fn set_vector_layer(&mut self, path: &[usize], vector: crate::layer::VectorData, pixels: ColorMap) -> Vec<Key> {
+    pub fn set_vector_layer(&mut self, path: &[usize], vector: crate::layer::VectorData, mut pixels: ColorMap) -> Vec<Key> {
         let Some(layer) = self.layer(path) else { return Vec::new() };
         let mut keys: Vec<Key> = layer.pixels.tiles.keys().copied().collect();
         keys.extend(pixels.tiles.keys().copied());
         keys.sort_unstable();
         keys.dedup();
-        let tiles: TileBackup = keys.iter().map(|k| (*k, pixels.tiles.get(k).cloned())).collect();
+        let tiles: TileBackup = keys.into_iter().map(|k| (k, pixels.tiles.remove(&k))).collect();
         self.perform(vec![Op::Vector { path: path.to_vec(), vector: Some(vector) }, Op::Tiles { path: path.to_vec(), tiles }])
     }
 
@@ -1771,17 +1822,28 @@ impl Document {
     /// `cover` — покрытие мазка (0..=ONE), `target` — значение маски, к которому ведёт мазок
     /// (0 — показать, 16384 — скрыть). Возвращает изменившиеся плитки.
     pub fn mask_stroke_preview(&mut self, path: &[usize], orig: &MaskMap, cover: &MaskMap, target: u16) -> Vec<Key> {
+        self.mask_stroke_tiles(path, orig, cover, target, cover.tiles.keys().copied())
+    }
+
+    /// При продолжении штриха меняются только плитки новых отпечатков.
+    pub fn mask_stroke_delta(&mut self, path: &[usize], orig: &MaskMap, stroke: &mut Stroke, target: u16) -> Vec<Key> {
+        let touched = stroke.take_touched();
+        self.mask_stroke_tiles(path, orig, &stroke.mask, target, touched)
+    }
+
+    fn mask_stroke_tiles(&mut self, path: &[usize], orig: &MaskMap, cover: &MaskMap, target: u16, changed: impl IntoIterator<Item = Key>) -> Vec<Key> {
         let Some(mask) = self.layer_mut(path).and_then(|l| l.mask.as_mut()) else { return Vec::new() };
         let target = target.min(0x4000) as i32;
         let mut keys = Vec::new();
-        for (key, c) in &cover.tiles {
-            let base = orig.tiles.get(key);
-            let tile = mask.hide.tile_mut(*key);
+        for key in changed {
+            let Some(c) = cover.tiles.get(&key) else { continue };
+            let base = orig.tiles.get(&key);
+            let tile = mask.hide.tile_mut(key);
             for (i, &cv) in c.0.iter().enumerate() {
                 let o = base.map_or(0, |t| t.0[i]) as i32;
                 tile.0[i] = (o + ((target - o) * cv as i32 + (ONE as i32) / 2) / ONE as i32).clamp(0, 0x4000) as u16;
             }
-            keys.push(*key);
+            keys.push(key);
         }
         keys
     }
@@ -2044,6 +2106,17 @@ impl Document {
 
     /// Сведённая плитка для показа: RGBA по 8 бит, 64×64.
     pub fn render_tile(&self, key: Key) -> Vec<u8> {
+        let mut out = vec![0u8; TILE_LEN * 4];
+        self.render_tile_into(key, &mut out);
+        out
+    }
+
+    /// То же сведение в готовый буфер `out` (TILE_LEN·4 байта, RGBA8) — без выделения
+    /// памяти на вызов. Промежуточный f32-буфер берётся из `TILE_F32` (переиспользуется
+    /// по потоку): при непрерывном мазке показ выделял по 16 КБ + 64 КБ на каждую плитку
+    /// (аудит 11.12.2026, OPT-03). Результат побитово тот же, что у прежнего `render_tile`.
+    pub fn render_tile_into(&self, key: Key, out: &mut [u8]) {
+        assert_eq!(out.len(), TILE_LEN * 4);
         // Частый случай большого мазка: один обычный слой на белом холсте. Предумноженный
         // цвет слоя + (1 - alpha) белого фона точно даёт тот же результат, что и float-сведение,
         // но не требует буфера f32 и прохода через дерево слоёв на каждую плитку.
@@ -2055,7 +2128,7 @@ impl Document {
                 && layer.adjust.is_none() && layer.anim.is_none() && layer.puppet.is_none()
                 && layer.vector.is_none() && layer.scene3d.is_none()
             {
-                let mut out = vec![255u8; TILE_LEN * 4];
+                out.fill(255);
                 if let Some(tile) = layer.pixels.tiles.get(&key) {
                     for (src, dst) in tile.0.iter().zip(out.as_chunks_mut::<4>().0) {
                         let white = ONE.saturating_sub(u32::from(src[3]));
@@ -2065,23 +2138,27 @@ impl Document {
                         }
                     }
                 }
-                return out;
+                return;
             }
         }
-        let cx = self.rcx_display();
-        let mut buf = vec![self.background_f32(); TILE_LEN];
-        if self.background.is_none() {
-            // прозрачный холст на экране — шашкой или цветом, как выбрано в «Фоне холста»
-            for (i, b) in buf.iter_mut().enumerate() {
-                *b = self.display_bg(key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
+        TILE_F32.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            if buf.len() < TILE_LEN {
+                buf.resize(TILE_LEN, [0.0; 4]);
             }
-        }
-        render_group(&self.layers, key, &mut buf, &cx);
-        let mut out = vec![0u8; TILE_LEN * 4];
-        for (px, o) in buf.iter().zip(out.as_chunks_mut::<4>().0) {
-            *o = to_rgba8(from_f32(*px));
-        }
-        out
+            buf.fill(self.background_f32());
+            if self.background.is_none() {
+                // прозрачный холст на экране — шашкой или цветом, как выбрано в «Фоне холста»
+                for (i, b) in buf.iter_mut().enumerate() {
+                    *b = self.display_bg(key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
+                }
+            }
+            let cx = self.rcx_display();
+            render_group(&self.layers, key, buf.as_mut_slice(), &cx);
+            for (px, o) in buf.iter().zip(out.as_chunks_mut::<4>().0) {
+                *o = to_rgba8(from_f32(*px));
+            }
+        });
     }
 
     /// Помещается ли сведение всего холста в память одним буфером (до 30000×30000, 3,6 ГБ RGBA).
@@ -2150,22 +2227,28 @@ impl Document {
                             break;
                         }
                         let mut strip = strips[ty as usize].lock().unwrap();
+                        // Буфер строки: сворачиваем всю строку сразу и копируем её в полосу
+                        // одним вызовом — проверки границ на каждый пиксель и copy_from_slice
+                        // по 4 байта были горячим местом на больших холстах (OPT-05, аудит
+                        // 11.12.2026). Результат свёртки побитово тот же, что у цикла попиксельно.
+                        let mut row = [T::default(); (TILE * 4) as usize];
                         for tx in 0..cols {
                             buf.fill(bg);
                             render_group(&self.layers, (tx, y0 / TILE + ty), &mut buf, &self.rcx());
                             for y in 0..TILE {
-                                if ty * TILE + y >= h {
+                                let gy = ty * TILE + y;
+                                if gy >= h {
                                     break;
                                 }
-                                for x in 0..TILE {
-                                    let px = tx * TILE + x;
-                                    if px >= w {
-                                        break;
-                                    }
-                                    let c = conv(buf[(y * TILE + x) as usize]);
-                                    let o = (y as usize * w as usize + px as usize) * 4;
-                                    strip[o..o + 4].copy_from_slice(&c);
+                                // Пикселей в этой строке: полная плитка, кроме последней колонки
+                                let n = (w - tx * TILE).min(TILE) as usize;
+                                let src = &buf[(y * TILE) as usize..][..n];
+                                for (px, o) in src.iter().zip(row.as_chunks_mut::<4>().0.iter_mut()) {
+                                    let c = conv(*px);
+                                    o.copy_from_slice(&c);
                                 }
+                                let o = (y as usize * w as usize + tx as usize * TILE as usize) * 4;
+                                strip[o..o + n * 4].copy_from_slice(&row[..n * 4]);
                             }
                         }
                     }
@@ -2450,23 +2533,10 @@ fn render_group(layers: &[Layer], key: Key, backdrop: &mut [[f32; 4]], cx: &Rcx)
         if clips.is_empty() && base.children.is_none() && base.mask.is_none() && base.effect.is_none() && base.paper.is_none() && base.styles.is_none() {
             let Some(tile) = base.pixels.tiles.get(&key) else { continue };
             let op = base.opacity;
-            if base.mode == crate::blend::BlendMode::Normal {
-                for (dst, p) in backdrop.iter_mut().zip(tile.0.iter()) {
-                    if p[3] == 0 {
-                        continue;
-                    }
-                    let s = to_f32(*p);
-                    let sa = s[3] * op;
-                    let inv = 1.0 - sa;
-                    *dst = [s[0] * op + dst[0] * inv, s[1] * op + dst[1] * inv, s[2] * op + dst[2] * inv, sa + dst[3] * inv];
-                }
-            } else {
-                for (dst, p) in backdrop.iter_mut().zip(tile.0.iter()) {
-                    if p[3] != 0 {
-                        *dst = composite(base.mode, *dst, to_f32(*p), op);
-                    }
-                }
-            }
+            // Единый диспетч (OPT-02): Normal и Multiply/Screen — векторные ядра
+            // с проверкой железа, остальные режимы — прежний скалярный цикл.
+            // Бит-в-бит как скаляр, прозрачные пиксели ничего не вносят.
+            crate::simd::composite_layer(backdrop, &tile.0, op, base.mode);
             continue;
         }
         let src = layer_source(base, key, cx).or_else(|| styled_near(base, key).then(|| vec![[0.0f32; 4]; TILE_LEN]));

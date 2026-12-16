@@ -5,13 +5,20 @@ exclude = ["vendor/egui-wgpu"]
 
 [workspace.package]
 edition = "2021"
-version = "1.4.10"
+version = "1.4.11"
 license = "MIT"
 
 [profile.dev]
 opt-level = 1
 # промежуточные файлы каждой сборки занимали десятки гигабайт
 incremental = false
+
+# Релиз: весь крейт одним юнитом и Link-Time Optimization — вычислительные
+# пути (смешивание, фильтры, сведение) получают кросс-юнитную оптимизацию.
+# Цена: релизная сборка заметно дольше (см. docs/audit-2026-12-11.md, OPT-01).
+[profile.release]
+lto = "fat"
+codegen-units = 1
 
 # Правила сверх обычного clippy (выбраны из BeautifulRust): ship.sh гоняет clippy с -D warnings.
 [workspace.lints.clippy]

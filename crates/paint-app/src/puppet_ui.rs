@@ -130,6 +130,7 @@ impl PaintApp {
         let Some((i, _, record)) = self.puppet.drag.as_ref().map(|d| (d.0, (), d.2)) else { return };
         if let Some(p) = at {
             // запись: кадр идёт по времени, как при проигрывании
+            let mut changed = false;
             let frame = match record {
                 Some((t0, f0)) => {
                     let t = &self.doc.timeline;
@@ -138,7 +139,7 @@ impl PaintApp {
                     if fr != t.frame {
                         self.doc.timeline.frame = fr;
                         self.refresh_all();
-                        self.refresh_puppets();
+                        changed = true;
                     }
                     fr
                 }
@@ -146,6 +147,7 @@ impl PaintApp {
             };
             if let Some(pin) = self.doc.layer_mut(&path).and_then(|l| l.puppet.as_mut()).and_then(|pp| pp.pins.get_mut(i)) {
                 let pose = pin.pose(frame);
+                let previous = (pin.at, pin.keys.get(&frame).copied());
                 match pin.kind {
                     PinKind::Position | PinKind::Advanced => {
                         pin.keys.insert(frame, PinPose { pos: [p.x, p.y], ..pose });
@@ -158,8 +160,11 @@ impl PaintApp {
                     // Starch и Overlap не двигаются — переносится их место
                     _ => pin.at = [p.x, p.y],
                 }
+                changed |= previous != (pin.at, pin.keys.get(&frame).copied());
             }
-            self.refresh_puppets();
+            if changed {
+                self.refresh_puppets();
+            }
         }
         if released {
             if let Some((_, before, _)) = self.puppet.drag.take() {

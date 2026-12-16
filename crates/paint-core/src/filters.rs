@@ -193,16 +193,36 @@ impl HueSaturation {
 }
 
 /// Применить к каждой точке слоя (в пределах выделения: доля `sel(x, y)` 0..=ONE).
-pub fn map_pixels(src: &ColorMap, sel: &dyn Fn(i32, i32) -> u32, f: &dyn Fn(Px) -> Px) -> ColorMap {
+/// Обобщённая версия (OPT-08, аудит 11.12.2026): замыкания мономорфизируются — без
+/// vtable-вызова на пиксель; вложенные циклы вместо div/mod для индекса пикселя.
+pub fn map_pixels<S: Fn(i32, i32) -> u32, F: Fn(Px) -> Px>(src: &ColorMap, sel: S, f: F) -> ColorMap {
     let mut out = src.clone();
     for (&(tx, ty), t) in out.tiles.iter_mut() {
-        for (i, p) in t.0.iter_mut().enumerate() {
-            let s = sel(tx * TILE + i as i32 % TILE, ty * TILE + i as i32 / TILE);
-            if s == 0 || p[3] == 0 {
+        for (y, row) in t.0.chunks_mut(TILE as usize).enumerate() {
+            for (x, p) in row.iter_mut().enumerate() {
+                let s = sel(tx * TILE + x as i32, ty * TILE + y as i32);
+                if s == 0 || p[3] == 0 {
+                    continue;
+                }
+                let n = f(*p);
+                *p = if s >= ONE { n } else { mix(*p, n, s) };
+            }
+        }
+    }
+    out
+}
+
+/// Обычный случай «выделения нет»: `f` применяется ко всем непрозрачным точкам без
+/// вызова выделения на пиксель (OPT-08, аудит 11.12.2026). Битово то же, что
+/// `map_pixels` с `sel`, всегда возвращающим ONE.
+pub fn map_pixels_plain<F: Fn(Px) -> Px>(src: &ColorMap, f: F) -> ColorMap {
+    let mut out = src.clone();
+    for t in out.tiles.values_mut() {
+        for p in t.0.iter_mut() {
+            if p[3] == 0 {
                 continue;
             }
-            let n = f(*p);
-            *p = if s >= ONE { n } else { mix(*p, n, s) };
+            *p = f(*p);
         }
     }
     out
@@ -410,7 +430,7 @@ impl Gradient {
 
 /// Слой `src` с градиентом поверх (по всему холсту `w`×`h`, с долей выделения `sel`);
 /// `preserve` — сохранять непрозрачность слоя.
-pub fn gradient(src: &ColorMap, w: u32, h: u32, g: &Gradient, sel: &(dyn Fn(i32, i32) -> u32 + Sync), preserve: bool) -> ColorMap {
+pub fn gradient(src: &ColorMap, w: u32, h: u32, g: &Gradient, sel: &(impl Fn(i32, i32) -> u32 + Sync + ?Sized), preserve: bool) -> ColorMap {
     use crate::tile::Tile;
     let keys: Vec<(i32, i32)> = (0..h.div_ceil(TILE as u32) as i32).flat_map(|ty| (0..w.div_ceil(TILE as u32) as i32).map(move |tx| (tx, ty))).collect();
     let threads = crate::threads();
@@ -422,7 +442,8 @@ pub fn gradient(src: &ColorMap, w: u32, h: u32, g: &Gradient, sel: &(dyn Fn(i32,
                 scope.spawn(move || {
                     let mut out = Vec::new();
                     for &(tx, ty) in chunk {
-                        let mut t = src.tiles.get(&(tx, ty)).cloned().unwrap_or_else(|| Tile::filled([0; 4]));
+                        let original = src.tiles.get(&(tx, ty));
+                        let mut t = original.cloned().unwrap_or_else(|| Tile::filled([0; 4]));
                         let mut any = false;
                         for (i, px) in t.0.iter_mut().enumerate() {
                             let (x, y) = (tx * TILE + i as i32 % TILE, ty * TILE + i as i32 / TILE);
@@ -440,7 +461,7 @@ pub fn gradient(src: &ColorMap, w: u32, h: u32, g: &Gradient, sel: &(dyn Fn(i32,
                                 any = true;
                             }
                         }
-                        if any {
+                        if any || original.is_some() {
                             out.push(((tx, ty), t));
                         }
                     }
@@ -450,8 +471,14 @@ pub fn gradient(src: &ColorMap, w: u32, h: u32, g: &Gradient, sel: &(dyn Fn(i32,
             .collect();
         jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
     });
-    let mut out = src.clone();
-    out.tiles.extend(tiles);
+    // Рабочие потоки уже скопировали исходные плитки холста.
+    // Отдельно сохранить только содержимое за его границами.
+    let mut out = ColorMap { tiles: tiles.into_iter().collect() };
+    for (&(tx, ty), tile) in &src.tiles {
+        if tx < 0 || ty < 0 || tx >= w.div_ceil(TILE as u32) as i32 || ty >= h.div_ceil(TILE as u32) as i32 {
+            out.tiles.insert((tx, ty), tile.clone());
+        }
+    }
     out
 }
 

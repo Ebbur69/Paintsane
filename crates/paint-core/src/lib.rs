@@ -27,6 +27,7 @@ pub mod puppet;
 pub mod resample;
 pub mod scatter;
 pub mod selection;
+pub(crate) mod simd;
 pub mod stabilizer;
 pub mod stroke;
 pub mod style;

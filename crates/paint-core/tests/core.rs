@@ -376,7 +376,40 @@ fn stabilizer_follows_the_reference_rules() {
     let tail = s7.finish();
     assert_eq!(tail.len(), 15 * 8);
     assert!((tail.last().unwrap().x - 59.0).abs() < 1e-3);
-    assert_eq!(Level::all().len(), 23);
+    // 0…100 + S-1…S-7
+    assert_eq!(Level::all().len(), 108);
+}
+
+#[test]
+fn high_levels_smooth_harder_than_the_old_maximum() {
+    use paint_core::stabilizer::{Level, Stabilizer};
+    // псевдослучайный дрожащий путь вокруг y = 50 (детерминированный, без rand)
+    let jitter = |i: usize| 3.0 * (((i * 7919) % 23) as f32 / 11.0 - 1.0);
+    let residual_rms = |level: Level| {
+        let mut st = Stabilizer::with_level(level);
+        let mut sum = 0.0f64;
+        let mut n = 0;
+        for i in 0..300 {
+            let q = st.push(InputPoint { x: i as f32, y: 50.0 + jitter(i), pressure: 1.0 });
+            if i >= 150 {
+                sum += f64::from((q.y - 50.0) * (q.y - 50.0));
+                n += 1;
+            }
+        }
+        (sum / n as f64).sqrt() as f32
+    };
+    let rms14 = residual_rms(Level::Plain(14));
+    let rms100 = residual_rms(Level::Plain(100));
+    assert!(rms100 < rms14, "уровень 100 слабит: {:.3} против {:.3}", rms100, rms14);
+    assert!(rms100 < 0.5, "остаточное дрожание {rms100} px");
+    // уровень 100 доводит линию до места отрыва пера
+    let mut st = Stabilizer::with_level(Level::Plain(100));
+    for i in 0..50 {
+        st.push(InputPoint { x: i as f32, y: 0.0, pressure: 1.0 });
+    }
+    let tail = st.finish();
+    assert_eq!(tail.len(), 100);
+    assert!((tail.last().unwrap().x - 49.0).abs() < 1e-3);
 }
 
 #[test]
@@ -974,6 +1007,108 @@ fn mixing_brushes_fingerprint_large() {
         out.push(format!("{h:x}"));
     }
     assert_eq!(out.join(" "), "fd35badc61b48b13 184298a9dd1016b2 92bf592505a8c9e");
+}
+
+/// Большая смешивающая кисть (пачка > порога дробления): дроблёный путь (бюджет кадра, остаток
+/// откладывается до следующего вызова) совпадает с атомарным с точностью до итогового округления
+/// u16 — расходится только группировка примера холста, арифметика та же.
+#[test]
+fn mixing_large_brush_chunked_matches_atomic() {
+    use paint_core::mix::MixParams;
+    use paint_core::{BrushParams, InputPoint, LiveStroke, Stroke};
+    let render = |chunk_area: usize| -> Vec<u8> {
+        paint_core::stroke::set_mix_chunk_area_for_tests(chunk_area);
+        let mut doc = paint_core::Document::new(700, 500);
+        for y in 0..500 {
+            for x in 0..700 {
+                doc.layers[0].pixels.set(x, y, paint_core::pixel::from_rgba8([(x / 3) as u8, (y / 2) as u8, 90, 255]));
+            }
+        }
+        // 3000 px: границы пачки ~3000×3000 = 9M px — больше порога 2M, пример дробится чанками.
+        let params = BrushParams { size: 3000.0, hardness: 1.0, min_size: 0.5, density_by_pressure: true, mix: Some(MixParams::new(0.0, 0.0, 0.5)), ..Default::default() };
+        let mut live = LiveStroke::new(vec![0], Stroke::new(params), [10, 20, 200]);
+        for i in 0..=12 {
+            live.stroke.add_point(InputPoint { x: 200.0 + i as f32 * 6.0, y: 250.0 + (i as f32 * 0.3).sin() * 20.0, pressure: 0.4 + 0.6 * (i as f32 / 12.0) });
+            let _ = doc.live_update(&mut live);
+        }
+        doc.live_finish(live);
+        doc.flatten()
+    };
+    let chunked = render(2_000_000); // порог по умолчанию — дроблёный путь
+    let atomic = render(usize::MAX); // без дробления — прежний путь
+    paint_core::stroke::set_mix_chunk_area_for_tests(2_000_000);
+    assert_eq!(chunked.len(), atomic.len());
+    // Единственное расхождение — итоговое округление u16 суммы примера (группировка чанков).
+    let mut max_diff = 0i32;
+    for (a, b) in chunked.iter().zip(atomic.iter()) {
+        max_diff = max_diff.max((*a as i32 - *b as i32).abs());
+    }
+    assert!(max_diff <= 1, "макс. расхождение канала {max_diff} > 1");
+    // Санити: штрих действительно нарисован (пиксели поменялись местами с фоном).
+    let mut changed = 0usize;
+    for (y, row) in chunked.chunks(700 * 4).enumerate() {
+        for x in 0..700 {
+            let (r, g) = (row[x * 4] as i32, row[x * 4 + 1] as i32);
+            if r != (x / 3) as i32 || g != (y / 2) as i32 {
+                changed += 1;
+            }
+        }
+    }
+    assert!(changed > 1000, "штрих не нарисован: изменилось {changed} пикселей");
+}
+
+/// Чанковая Акварель (дробление примерки+размытия+укладки по кадрам) обязана давать ту же
+/// картинку, что и атомарный путь: расхождение не больше округления итогового u16.
+#[test]
+fn mixing_water_brush_chunked_matches_atomic() {
+    use paint_core::mix::MixParams;
+    use paint_core::{BrushParams, InputPoint, LiveStroke, Stroke};
+    let render = |chunk_area: usize| -> Vec<u8> {
+        paint_core::stroke::set_mix_chunk_area_for_tests(chunk_area);
+        let mut doc = paint_core::Document::new(700, 500);
+        for y in 0..500 {
+            for x in 0..700 {
+                doc.layers[0].pixels.set(x, y, paint_core::pixel::from_rgba8([(x / 3) as u8, (y / 2) as u8, 90, 255]));
+            }
+        }
+        // Акварель (blur), 3000 px: пачка дробится, размытие идёт чанковой записью с паузой.
+        let params = BrushParams {
+            size: 3000.0,
+            hardness: 1.0,
+            min_size: 0.5,
+            density_by_pressure: true,
+            ver1_density: true,
+            amplify: 0.5,
+            mix: Some(MixParams { blur: true, ..MixParams::new(0.3, 0.3, 0.5) }),
+            ..Default::default()
+        };
+        let mut live = LiveStroke::new(vec![0], Stroke::new(params), [10, 20, 200]);
+        for i in 0..=12 {
+            live.stroke.add_point(InputPoint { x: 200.0 + i as f32 * 6.0, y: 250.0 + (i as f32 * 0.3).sin() * 20.0, pressure: 0.4 + 0.6 * (i as f32 / 12.0) });
+            let _ = doc.live_update(&mut live);
+        }
+        doc.live_finish(live);
+        doc.flatten()
+    };
+    let chunked = render(2_000_000); // порог по умолчанию — дроблёный путь
+    let atomic = render(usize::MAX); // без дробления — прежний путь
+    paint_core::stroke::set_mix_chunk_area_for_tests(2_000_000);
+    assert_eq!(chunked.len(), atomic.len());
+    let mut max_diff = 0i32;
+    for (a, b) in chunked.iter().zip(atomic.iter()) {
+        max_diff = max_diff.max((*a as i32 - *b as i32).abs());
+    }
+    assert!(max_diff <= 1, "макс. расхождение канала {max_diff} > 1");
+    let mut changed = 0usize;
+    for (y, row) in chunked.chunks(700 * 4).enumerate() {
+        for x in 0..700 {
+            let (r, g) = (row[x * 4] as i32, row[x * 4 + 1] as i32);
+            if r != (x / 3) as i32 || g != (y / 2) as i32 {
+                changed += 1;
+            }
+        }
+    }
+    assert!(changed > 1000, "штрих не нарисован: изменилось {changed} пикселей");
 }
 
 #[test]

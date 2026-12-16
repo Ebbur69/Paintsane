@@ -80,7 +80,8 @@ impl Mirror {
         out
     }
 
-    fn reflections(&self, p: InputPoint) -> Vec<InputPoint> {
+    /// Точка и симметричные копии до переноса через границы холста.
+    pub fn reflections(&self, p: InputPoint) -> Vec<InputPoint> {
         if let Some(r) = self.radial {
             return r.copies(p.x, p.y).into_iter().map(|(x, y)| InputPoint { x, y, ..p }).collect();
         }
@@ -313,6 +314,9 @@ use crate::mix::{Mixer, Sample};
 pub const WET_BLOCK: i32 = 4;
 use crate::paper::PaperTexture;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+// web_time: std's Instant panics in the browser
+use web_time::Instant;
 use crate::pixel::{Px, ONE};
 use crate::tile::{index_of, key_of, ColorMap, Key, MaskMap, Tile, TILE};
 use std::collections::{HashMap, HashSet};
@@ -596,6 +600,8 @@ pub struct Stroke {
     touched: HashSet<Key>,
     /// Смешивающая кисть: отпечатки, ещё не нарисованные, и краска на кисти.
     pending: Vec<Pending>,
+    /// Остаток большой смешивающей пачки, не поместившейся в бюджет кадра (см. `MixPartial`).
+    mix_partial: Option<MixPartial>,
     /// Отпечатки обычной кисти, ещё не наложенные в покрытие.
     queued: Vec<Placed>,
     mixer: Option<Mixer>,
@@ -671,6 +677,7 @@ impl Stroke {
             trail: Vec::new(),
             touched: HashSet::new(),
             pending: Vec::new(),
+            mix_partial: None,
             queued: Vec::new(),
             mixer: None,
             smudge: None,
@@ -1398,7 +1405,86 @@ impl Stroke {
         let softness = 1.0 - self.params.hardness.clamp(0.0, 1.0);
         let mixer = self.mixer.get_or_insert_with(|| Mixer::new(mix, rgb));
         let mut changed = HashSet::new();
+        // Бюджет большой пачки: огромный отпечаток не помещается в кадр — остаток пачки
+        // дорабатывается следующим вызовом `paint_mixed` (`MixPartial`), кадр не замирает.
+        let deadline = if finish { None } else { Some(Instant::now() + MIX_CHUNK_BUDGET) };
         loop {
+            // Остаток прошлой большой пачки: пример чанками строк, затем укладка плиток
+            // порциями — обе стадии с бюджетом кадра; не закончились — остаток в следующий вызов.
+            if let Some(mut part) = self.mix_partial.take() {
+                // Стадии большой пачки с бюджетом кадра: пример (с весом для Акварели), затем
+                // размытие, затем укладка. Не закончилась стадия — остаток в следующий вызов.
+                if part.paint.is_none() {
+                    let ok = if part.blur.is_some() {
+                        step_sample_blur(&mut part, &self.hard_mask, pixels, deadline)
+                    } else {
+                        step_sample(&mut part, &self.hard_mask, pixels, deadline)
+                    };
+                    if !ok {
+                        self.mix_partial = Some(part);
+                        break;
+                    }
+                    let paint = mixer.paint(part.sample, part.batch.len(), part.batch[0].pressure);
+                    part.paint = Some(paint);
+                }
+                // Акварель: размытие — подготовка (атомарно, дёшева) и запись порциями.
+                if let Some(blur) = &mut part.blur {
+                    if !blur.done {
+                        if blur.prep.is_none() {
+                            let tb0 = Instant::now();
+                            let bounds = blur.fb;
+                            blur.prep = water_blur_prep(pixels, bounds, blur.size, &mut self.level_cache);
+                            if std::env::var_os("PAINT_BLUR_TIMING").is_some() { eprintln!("[blur] prep {:?} bounds {:?}", tb0.elapsed(), bounds); }
+                        }
+                        if let Some(prep) = blur.prep.as_ref() {
+                            if blur.write.is_none() {
+                                let (x0, y0, x1, y1) = blur.fb;
+                                let mut jobs: Vec<(Key, Option<Tile<Px>>)> = Vec::new();
+                                for ty in y0.div_euclid(TILE)..=y1.div_euclid(TILE) {
+                                    for tx in x0.div_euclid(TILE)..=x1.div_euclid(TILE) {
+                                        jobs.push(((tx, ty), pixels.tiles.remove(&(tx, ty))));
+                                    }
+                                }
+                                blur.write = Some(BlurWrite { jobs, paused: false });
+                            }
+                            let mut write = blur.write.take().expect("запись создана");
+                            let tw0 = Instant::now();
+                            let ok = step_water_blur(&mut write, prep, &blur.weight, sel, pixels, originals, &mut changed, deadline);
+                            if std::env::var_os("PAINT_BLUR_TIMING").is_some() { eprintln!("[blur] write {:?} ok={}", tw0.elapsed(), ok); }
+                            blur.write = Some(write);
+                            if !ok {
+                                self.mix_partial = Some(part);
+                                break;
+                            }
+                        }
+                        blur.done = true;
+                    }
+                }
+                // «Размытие» краску не кладёт — как в атомарном пути; у Акварели при низком
+                // нажиме краску тоже не кладём (only_blur).
+                let only_blur = mix.blur_only || (part.blur.is_some() && mix.blend_by_pressure && part.batch[0].pressure <= mix.blur_pressure + 1e-6);
+                if !mix.blur_only && !only_blur {
+                    if part.lay.is_none() {
+                        let paint = part.paint.expect("пример закончен");
+                        part.lay = Some(LayState::build(&part.batch, pixels, paint, part.marker, preserve_opacity));
+                    }
+                    let mut lay = part.lay.take().expect("укладка создана");
+                    if !step_lay(&mut lay, &part.batch, pixels, &self.hard_mask, sel, originals, &mut changed, deadline) {
+                        part.lay = Some(lay);
+                        self.mix_partial = Some(part);
+                        break;
+                    }
+                }
+                if mix.blur {
+                    // изменённые плитки пересчитаются в копии при следующей пачке
+                    for key in &changed {
+                        for level in 0..=3 {
+                            self.level_cache.remove(&(level, *key));
+                        }
+                    }
+                }
+                continue;
+            }
             let want = crate::mix::batch_dabs(softness).min(mixer.batch + 2);
             if self.pending.is_empty() || (!finish && self.pending.len() < want) {
                 break;
@@ -1406,16 +1492,45 @@ impl Stroke {
             let n = mixer.next_batch(softness).min(self.pending.len());
             let batch: Vec<Pending> = self.pending.drain(..n).collect();
             let mask = &self.hard_mask;
+            let (bx0, by0, bw, bh) = batch_bounds(&batch);
+            if bw.saturating_mul(bh) > mix_chunk_area() {
+                // Большая пачка (в том числе Акварель): пример чанками строк с бюджетом кадра,
+                // затем размытие и укладка порциями.
+                let blur_size = mix.blur.then(|| self.params.diameter_at(batch[0].pressure) * if mix.blur_only { (mix.blur_width / 0.5).clamp(0.02, 2.0) * 0.88 } else { 1.0 });
+                self.mix_partial = Some(MixPartial {
+                    batch,
+                    x0: bx0,
+                    x1: bx0 + bw as i32 - 1,
+                    y1: by0 + bh as i32 - 1,
+                    sample: Sample::default(),
+                    row: by0,
+                    paint: None,
+                    marker: (mix.marker && !preserve_opacity).then(|| rgb.map(|c| c as f64 / 255.0)),
+                    lay: None,
+                    blur: blur_size.map(|size| BlurState {
+                        size,
+                        weight: Bands { x0: bx0, y0: by0, w: bw, per: 0, parts: Vec::new() },
+                        fb: (i32::MAX, i32::MAX, i32::MIN, i32::MIN),
+                        row: by0,
+                        prep: None,
+                        write: None,
+                        done: false,
+                    }),
+                });
+                continue;
+            }
             // Средний цвет холста под пачкой — по всем пикселям, которых она касается.
             // Полосы строк — параллельно; сумма целая (точка — доли 2^-15), поэтому порядок
             // сложения не важен и итог тот же, что при обходе по очереди.
             let (sample, weight) = if mix.blur {
+                let tb0 = Instant::now();
                 let (weight, sample, bounds) = sample_batch::<f64, true>(&batch, mask, pixels, -1.0, |w, cov, opacity| {
                     let first = *w < 0.0;
                     if first { *w = 0.0; }
                     *w += (1.0 - *w) * (cov * opacity) as f64;
                     first
                 });
+                if std::env::var_os("PAINT_BLUR_TIMING").is_some() { eprintln!("[blur] sample {:?} bounds {:?}", tb0.elapsed(), bounds); }
                 (sample, Some((weight, bounds)))
             } else {
                 let (_, sample, _) = sample_batch::<bool, false>(&batch, mask, pixels, false, |seen, _, _| {
@@ -1431,7 +1546,9 @@ impl Stroke {
                 // paint-brush/tests/blur_tool_live.rs); у Акварели — как было
                 let k = if mix.blur_only { (mix.blur_width / 0.5).clamp(0.02, 2.0) * 0.88 } else { 1.0 };
                 let size = self.params.diameter_at(batch[0].pressure) * k;
+                let tw0 = Instant::now();
                 water_blur(pixels, &weight, bounds, size, sel, originals, &mut changed, &mut self.level_cache);
+                if std::env::var_os("PAINT_BLUR_TIMING").is_some() { eprintln!("[blur] water_blur {:?} size={}", tw0.elapsed(), size); }
             }
             let marker = (mix.marker && !preserve_opacity).then(|| rgb.map(|c| c as f64 / 255.0));
             // Акварель при нажиме не выше порога размытия только размывает — краску не кладёт
@@ -1448,8 +1565,7 @@ impl Stroke {
                     }
                 }
             }
-        }
-        let keys: Vec<Key> = changed.into_iter().collect();
+        }        let keys: Vec<Key> = changed.into_iter().collect();
         self.touched.extend(keys.iter().copied());
         keys
     }
@@ -1520,6 +1636,526 @@ impl Stroke {
         self.touched.extend(keys.iter().copied());
         keys
     }
+}
+
+
+/// Пачка больше этого числа пикселей границ делится на чанки: огромная кисть не блокирует кадр,
+/// остаток пачки дорабатывается следующим вызовом `paint_mixed` (`MixPartial`). Малые кисти идут
+/// прежним путём — отпечатки MIXHASH/RENDERHASH не меняются. Двигается только из тестов.
+static MIX_CHUNK_AREA: AtomicUsize = AtomicUsize::new(2_000_000);
+
+fn mix_chunk_area() -> usize {
+    // Переменная среды `PAINT_MIX_CHUNK_AREA` — для замеров: огромное значение отключает
+    // дробление (пачки атомарны, как до вытесняемой укладки). Тестовый крюк важнее среды.
+    static ENV: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ENV.get_or_init(|| {
+        if let Ok(v) = std::env::var("PAINT_MIX_CHUNK_AREA") {
+            if let Ok(n) = v.parse() {
+                MIX_CHUNK_AREA.store(n, Ordering::Relaxed);
+            }
+        }
+    });
+    MIX_CHUNK_AREA.load(Ordering::Relaxed)
+}
+
+/// Тестовый крюк: порог дробления большой пачки (`usize::MAX` — все пачки атомарны, как прежде).
+#[doc(hidden)]
+pub fn set_mix_chunk_area_for_tests(v: usize) {
+    MIX_CHUNK_AREA.store(v, Ordering::Relaxed);
+}
+
+/// Бюджет одного вызова `paint_mixed` для большой пачки (между чанками строкового примера).
+const MIX_CHUNK_BUDGET: std::time::Duration = std::time::Duration::from_millis(8);
+
+/// Чанк строк примера холста — примерно столько пикселей на чанк.
+const MIX_SAMPLE_CHUNK: usize = 500_000;
+
+/// Плитка большой пачки, вынутая из слоя для укладки.
+struct LayJob {
+    key: Key,
+    /// Прежний вид плитки (None — плитки не было); пока её кладут, она лежит вне слоя.
+    tile: Option<Tile<Px>>,
+    /// Индексы отпечатков, чей прямоугольник задевает плитку (в пачке).
+    dabs: Vec<usize>,
+}
+
+/// Состояние укладки большой пачки: плитки кладутся порциями с бюджетом кадра, остаток ждёт
+/// между вызовами `paint_mixed`. Арифметика на плитку та же, что в `lay_batch`, — меняется только
+/// порядок плиток; на паузе не уложенные плитки возвращаются в слой, чтобы показ не видел дыр.
+struct LayState {
+    jobs: Vec<LayJob>,
+    /// Индекс следующей не уложенной плитки.
+    pos: usize,
+    paint: [f64; 4],
+    marker: Option<[f64; 3]>,
+    preserve_opacity: bool,
+    /// Плитки на паузе возвращены в слой — при возврате их нужно снова вынуть.
+    paused: bool,
+}
+
+impl LayState {
+    /// Плитки пачки, вынутые из слоя (первая половина `lay_batch`, без обрезки — как там).
+    fn build(
+        batch: &[Pending],
+        pixels: &mut ColorMap,
+        paint: [f64; 4],
+        marker: Option<[f64; 3]>,
+        preserve_opacity: bool,
+    ) -> LayState {
+        let mut per_tile: HashMap<Key, Vec<usize>> = HashMap::new();
+        for (n, d) in batch.iter().enumerate() {
+            let reach = d.shape.outer() + 1.0;
+            let (x0, x1) = ((d.x - reach).floor() as i32, (d.x + reach).ceil() as i32);
+            let (y0, y1) = ((d.y - reach).floor() as i32, (d.y + reach).ceil() as i32);
+            for ty in y0.div_euclid(TILE)..=y1.div_euclid(TILE) {
+                for tx in x0.div_euclid(TILE)..=x1.div_euclid(TILE) {
+                    per_tile.entry((tx, ty)).or_default().push(n);
+                }
+            }
+        }
+        let jobs = per_tile
+            .into_iter()
+            .map(|(k, list)| LayJob { key: k, tile: pixels.tiles.remove(&k), dabs: list })
+            .collect();
+        LayState { jobs, pos: 0, paint, marker, preserve_opacity, paused: false }
+    }
+}
+
+/// Кладёт следующую порцию плиток. Ложет false, если бюджет вышел: не уложенные плитки возвращены
+/// в слой (показ не видит дыр), остаток продолжится следующим вызовом. На плитку — та же
+/// арифметика, что в `lay_batch`.
+#[allow(clippy::too_many_arguments, reason = "внутренняя функция горячего цикла: параметры раздельно")]
+fn step_lay(
+    st: &mut LayState,
+    batch: &[Pending],
+    pixels: &mut ColorMap,
+    mask: &MaskMap,
+    sel: &crate::selection::Selection,
+    originals: &mut HashMap<Key, Option<Tile<Px>>>,
+    changed: &mut HashSet<Key>,
+    deadline: Option<Instant>,
+) -> bool {
+    if st.paused {
+        // Возврат с паузы: плитки снова вынуть из слоя (на паузе они лежат в нём).
+        for job in st.jobs.iter_mut().skip(st.pos) {
+            job.tile = pixels.tiles.remove(&job.key);
+        }
+        st.paused = false;
+    }
+    let (paint, marker, preserve_opacity) = (st.paint, st.marker, st.preserve_opacity);
+    let run = |job: &mut LayJob| -> bool {
+        let (tx0, ty0) = (job.key.0 * TILE, job.key.1 * TILE);
+        let mut hit = false;
+        // выделение — плиткой (как `sel.amount`, без поиска на каждую точку)
+        let sel_all = sel.mask.tiles.is_empty();
+        let sel_tile = if sel_all { None } else { sel.mask.tiles.get(&job.key) };
+        for &n in job.dabs.iter() {
+            let d = &batch[n];
+            let opacity = d.shape.opacity() * if marker.is_some() { marker_dab_scale() } else { 1.0 };
+            // У обычной круглой кисти нет цвета в отдельных точках отпечатка. Не ищем его
+            // у каждого пикселя большой Акварели; цветной stamp и свои цвета оставлены ниже.
+            let plain = d.color.is_none() && !matches!(&d.shape, Shape::Stamp(st, ..) if st.color.is_some());
+            for_rows(d, mask, ty0..ty0 + TILE, tx0..tx0 + TILE, |y, ra, rb, covs| {
+                if y < ty0 || y >= ty0 + TILE {
+                    return;
+                }
+                for x in ra.max(tx0)..=rb.min(tx0 + TILE - 1) {
+                    let cov = covs[(x - ra) as usize];
+                    if cov <= 0.0 {
+                        continue;
+                    }
+                    let i = ((y - ty0) * TILE + x - tx0) as usize;
+                    let s = if sel_all { ONE } else { sel_tile.map_or(0, |t| t.0[i] as u32) };
+                    if s == 0 {
+                        continue;
+                    }
+                    let cov = cov * s as f32 / ONE as f32;
+                    hit = true;
+                    let t = job.tile.get_or_insert_with(|| Tile::filled([0; 4]));
+                    t.0[i] = match marker {
+                        Some(brush) => lay_marker(t.0[i], paint, brush, (cov * opacity) as f64),
+                        None if plain => lay(t.0[i], paint, (cov * opacity) as f64, preserve_opacity),
+                        None => {
+                            // цветной отпечаток: своя краска точки, плотность — в `d.color[3]`
+                            let own = d.shape.color_at(x as f32 + 0.5 - d.x, y as f32 + 0.5 - d.y).map(|c| {
+                                let k = d.color.map_or(1.0, |p| p[3]);
+                                [c[0] as f64 * k, c[1] as f64 * k, c[2] as f64 * k, k]
+                            });
+                            lay(t.0[i], own.or(d.color).unwrap_or(paint), (cov * opacity) as f64, preserve_opacity)
+                        }
+                    };
+                }
+            });
+        }
+        hit
+    };
+    while st.pos < st.jobs.len() {
+        // Порция: потоки делят остаток плиток поровну; бюджет проверяется между порциями.
+        let threads = crate::threads().max(1);
+        let round = (st.jobs.len() - st.pos).div_ceil(threads);
+        let mut jobs: Vec<LayJob> = st.jobs.drain(st.pos..st.pos + round).collect();
+        // прежний вид плиток — до правки (для отмены); снимок до `run`, как в `lay_batch`
+        let befores: Vec<Option<Tile<Px>>> =
+            jobs.iter().map(|j| if originals.contains_key(&j.key) { None } else { j.tile.clone() }).collect();
+        let hits: Vec<bool> = if jobs.len() < 2 || threads < 2 {
+            jobs.iter_mut().map(run).collect()
+        } else {
+            let chunk = jobs.len().div_ceil(threads);
+            crate::par::scope(|scope| {
+                let handles: Vec<_> = jobs.chunks_mut(chunk).map(|c| scope.spawn(move || c.iter_mut().map(run).collect::<Vec<bool>>())).collect();
+                handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+            })
+        };
+        for ((job, hit), before) in jobs.into_iter().zip(hits).zip(befores) {
+            if hit {
+                originals.entry(job.key).or_insert(before);
+                changed.insert(job.key);
+            }
+            if let Some(t) = job.tile {
+                pixels.tiles.insert(job.key, t);
+            }
+        }
+        if st.pos < st.jobs.len() && deadline.is_some_and(|d| Instant::now() >= d) {
+            // Бюджет вышел: не уложенные плитки — в слой, иначе показ увидел бы дыры.
+            for job in st.jobs.iter_mut() {
+                if let Some(t) = job.tile.take() {
+                    pixels.tiles.insert(job.key, t);
+                }
+            }
+            st.paused = true;
+            return false;
+        }
+    }
+    true
+}
+
+/// Большая не-блюр пачка, не поместившаяся в бюджет кадра: пример холста идёт чанками строк,
+/// затем укладка плиток порциями — обе стадии с бюджетом, остаток живёт здесь между вызовами
+/// `paint_mixed`. Арифметика та же, что в атомарном пути.
+struct MixPartial {
+    batch: Vec<Pending>,
+    /// Границы пачки: x0, x1, y1 (включительно); строка примера — в `row`.
+    x0: i32,
+    x1: i32,
+    y1: i32,
+    /// Пример холста под пачкой: сумма переводится в f64 на чанк строк, чанки — по порядку строк.
+    sample: Sample,
+    /// Следующая строка примера.
+    row: i32,
+    /// Цвет краски — вычисляется, когда пример закончен.
+    paint: Option<[f64; 4]>,
+    /// Перекраска Маркера (null — у обычной кисти).
+    marker: Option<[f64; 3]>,
+    /// Укладка плиток — создаётся, когда пример закончен; идёт порциями с бюджетом.
+    lay: Option<LayState>,
+    /// Состояние Акварели (вес + размытие); None у Кисти.
+    blur: Option<BlurState>,
+}
+
+/// Состояние Акварели большой пачки: плоская сетка весов (охват пачки, −1 = нетронутый пиксель),
+/// границы первого касания (по ним идёт размытие), подготовка уровня и посимвольная запись.
+struct BlurState {
+    /// Размер размытия в пикселях.
+    size: f32,
+    /// Сетка весов из примерки (полосы строк) — как в атомарном `water_blur`.
+    weight: Bands<f64>,
+    /// Границы первого касания (x0, y0, x1, y1) — из примерки.
+    fb: (i32, i32, i32, i32),
+    /// Следующая строка примерки (чанками строк с бюджетом кадра).
+    row: i32,
+    /// Подготовка уровня (копия + размытие) — атомарна, делается один раз.
+    prep: Option<WaterPrep>,
+    /// Посимвольная запись: снятые плитки + флаг паузы.
+    write: Option<BlurWrite>,
+    done: bool,
+}
+
+/// Запись размытия порциями: плитки первого касания сняты с холста, пишутся с бюджетом кадра.
+struct BlurWrite {
+    jobs: Vec<(Key, Option<Tile<Px>>)>,
+    paused: bool,
+}
+
+/// Результат одного чанка примерки Акварели: целые суммы, количество, границы первого касания
+/// и полоса весов чанка.
+type BlurChunk = (([u64; 4], u32, (i32, i32, i32, i32)), Vec<f64>);
+
+/// Примерка Акварели большой пачки чанками строк с бюджетом кадра: у каждого чанка своя полоса
+/// весов (пиксель принадлежит одной строке), примерка идёт по отпечаткам в порядке пачки (вес
+/// накапливается так же, как в `sample_batch`), чанки группы — параллельно, сливаются по порядку
+/// строк. Ложет false, если бюджет вышел — остаток продолжится следующим вызовом.
+fn step_sample_blur(part: &mut MixPartial, mask: &MaskMap, pixels: &ColorMap, deadline: Option<Instant>) -> bool {
+    let w = (part.x1 - part.x0 + 1).max(1) as usize;
+    let rows = (MIX_SAMPLE_CHUNK / w).max(64) as i32;
+    let threads = crate::threads().max(1);
+    while part.blur.as_ref().expect("акварель").row <= part.y1 {
+        let ya = part.blur.as_ref().expect("акварель").row;
+        let yb = (ya + rows * threads as i32 - 1).min(part.y1);
+        let mut chunks: Vec<(i32, i32)> = Vec::new();
+        let mut a = ya;
+        while a <= yb {
+            let b = (a + rows - 1).min(yb);
+            chunks.push((a, b));
+            a = b + 1;
+        }
+        // Каждый чанк владеет своей полосой весов; группа чанков считается параллельно.
+        let results: Vec<BlurChunk> = {
+            let pr: &MixPartial = part;
+            if chunks.len() < 2 || threads < 2 {
+                chunks.iter().map(|&(a, b)| {
+                    let mut buf = vec![-1.0f64; (b - a + 1) as usize * w];
+                    let r = sample_rows_blur(a, b, w, pr, mask, pixels, &mut buf);
+                    (r, buf)
+                }).collect()
+            } else {
+                crate::par::scope(|scope| {
+                    let handles: Vec<_> = chunks.iter().map(|&(a, b)| scope.spawn(move || {
+                        let mut buf = vec![-1.0f64; (b - a + 1) as usize * w];
+                        let r = sample_rows_blur(a, b, w, pr, mask, pixels, &mut buf);
+                        (r, buf)
+                    })).collect();
+                    handles.into_iter().map(|h| h.join().expect("полоса весов")).collect()
+                })
+            }
+        };
+        let k = 1.0 / ONE as f64;
+        for ((sum, count, bnd), buf) in results {
+            for (acc, v) in part.sample.sum.iter_mut().zip(sum) {
+                *acc += v as f64 * k;
+            }
+            part.sample.count += count;
+            let blur = part.blur.as_mut().expect("акварель");
+            blur.fb = (blur.fb.0.min(bnd.0), blur.fb.1.min(bnd.1), blur.fb.2.max(bnd.2), blur.fb.3.max(bnd.3));
+            blur.weight.parts.push(buf);
+        }
+        let blur = part.blur.as_mut().expect("акварель");
+        blur.weight.per = rows.max(1) as usize;
+        blur.row = yb + 1;
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Пример холста под чанком строк `ya..=yb` для Акварели: полоса весов `weight` (этих строк),
+/// обновление веса по отпечаткам в порядке пачки (как в `sample_batch`), целые суммы по пикселям
+/// первого касания и его границы.
+fn sample_rows_blur(ya: i32, yb: i32, w: usize, part: &MixPartial, mask: &MaskMap, pixels: &ColorMap, weight: &mut [f64]) -> ([u64; 4], u32, (i32, i32, i32, i32)) {
+    let mut sum = [0u64; 4];
+    let mut count = 0u32;
+    let mut bounds = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+    for d in &part.batch {
+        let opacity = d.shape.opacity();
+        for_rows(d, mask, ya..yb + 1, i32::MIN..i32::MAX, |y, ra, rb, covs| {
+            let row = (y - ya) as usize * w;
+            let mut cached: (Key, Option<&Tile<Px>>) = ((i32::MIN, 0), None);
+            for x in ra..=rb {
+                let cov = covs[(x - ra) as usize];
+                if cov <= 0.0 {
+                    continue;
+                }
+                let gi = row + (x - part.x0) as usize;
+                let first = weight[gi] < 0.0;
+                if first {
+                    weight[gi] = 0.0;
+                    bounds = (bounds.0.min(x), bounds.1.min(y), bounds.2.max(x), bounds.3.max(y));
+                }
+                weight[gi] += (1.0 - weight[gi]) * (cov * opacity) as f64;
+                if !first {
+                    continue;
+                }
+                let key = key_of(x, y);
+                if cached.0 != key {
+                    cached = (key, pixels.tiles.get(&key));
+                }
+                let px = cached.1.map_or([0; 4], |t| t.0[(y.rem_euclid(TILE) * TILE + x.rem_euclid(TILE)) as usize]);
+                for c in 0..4 {
+                    sum[c] += px[c] as u64;
+                }
+                count += 1;
+            }
+        });
+    }
+    (sum, count, bounds)
+}
+
+/// Запись размытия порциями: плитки первого касания сняты с холста, пишутся с бюджетом кадра.
+/// На паузе оставшиеся плитки возвращаются на холст (визуальных дыр нет), на возобновлении —
+/// снова снимаются. Арифметика та же, что в атомарном `water_blur` (тот же `run`-зазор).
+#[allow(clippy::too_many_arguments, reason = "внутренняя функция горячего цикла: параметры раздельно")]
+fn step_water_blur(
+    write: &mut BlurWrite,
+    prep: &WaterPrep,
+    weight: &Bands<f64>,
+    sel: &crate::selection::Selection,
+    pixels: &mut ColorMap,
+    originals: &mut HashMap<Key, Option<Tile<Px>>>,
+    changed: &mut HashSet<Key>,
+    deadline: Option<Instant>,
+) -> bool {
+    let (x0, y0, x1, y1) = (prep.x0, prep.y0, prep.x1, prep.y1);
+    let threads = crate::threads();
+    let run = |job: &mut (Key, Option<Tile<Px>>)| -> bool {
+        let ((tx, ty), tile) = job;
+        let (tx0, ty0) = (*tx * TILE, *ty * TILE);
+        let mut hit = false;
+        let sel_all = sel.mask.tiles.is_empty();
+        let sel_tile = if sel_all { None } else { sel.mask.tiles.get(&(*tx, *ty)) };
+        for y in y0.max(ty0)..=y1.min(ty0 + TILE - 1) {
+            let weights = weight.row(y);
+            for x in x0.max(tx0)..=x1.min(tx0 + TILE - 1) {
+                let a = weights[(x - weight.x0) as usize];
+                if a < 0.0 {
+                    continue;
+                }
+                let i = ((y - ty0) * TILE + x - tx0) as usize;
+                let s = if sel_all { ONE } else { sel_tile.map_or(0, |t| t.0[i] as u32) };
+                let a = a * s as f64 / ONE as f64;
+                if a <= 0.0 {
+                    continue;
+                }
+                hit = true;
+                let t = tile.get_or_insert_with(|| Tile::filled([0; 4]));
+                t.0[i] = lay(t.0[i], prep.at(x, y), a, false);
+            }
+        }
+        hit
+    };
+    // Порции плиток с бюджетом кадра.
+    let portion = (write.jobs.len().div_ceil(threads.max(1))).max(1);
+    let mut i = 0;
+    while i < write.jobs.len() {
+        if let Some(dl) = deadline {
+            if Instant::now() >= dl {
+                if !write.paused {
+                    // на паузе —остальное  плитки обратно на холст
+                    for job in write.jobs[i..].iter_mut() {
+                        if let Some(t) = job.1.take() {
+                            pixels.tiles.insert(job.0, t);
+                        }
+                    }
+                    write.paused = true;
+                }
+                return false;
+            }
+        }
+        if write.paused {
+            // возобновление — снова снимаем оставшиеся плитки
+            for job in write.jobs[i..].iter_mut() {
+                job.1 = pixels.tiles.remove(&job.0);
+            }
+            write.paused = false;
+        }
+        let end = (i + portion).min(write.jobs.len());
+        let jobs = &mut write.jobs[i..end];
+        let before: Vec<Option<Tile<Px>>> = jobs.iter().map(|(k, t)| if originals.contains_key(k) { None } else { t.clone() }).collect();
+        let area = ((x1 - x0 + 1) * (y1 - y0 + 1)) as usize;
+        let hits: Vec<bool> = if area < 40_000 || threads < 2 || jobs.len() < 2 {
+            jobs.iter_mut().map(run).collect()
+        } else {
+            let chunk = jobs.len().div_ceil(threads);
+            crate::par::scope(|scope| {
+                let hs: Vec<_> = jobs.chunks_mut(chunk).map(|c| scope.spawn(move || c.iter_mut().map(run).collect::<Vec<bool>>())).collect();
+                hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+            })
+        };
+        for (((key, tile), hit), old) in jobs.iter_mut().zip(hits).zip(before) {
+            if hit {
+                originals.entry(*key).or_insert(old);
+                changed.insert(*key);
+            }
+            if let Some(t) = tile.take() {
+                pixels.tiles.insert(*key, t);
+            }
+        }
+        i = end;
+    }
+    true
+}
+
+/// Пример холста под большой пачкой чанками строк: у каждого чанка своя сетка «виден» (пиксель
+/// принадлежит одной строке), суммы целые, в f64 переводятся по чанкам в порядке строк. Чанки
+/// считаются группами по `threads` штук (параллельно), сливаются по порядку строк — арифметика
+/// та же, что в `sample_batch`, расходится только группировка (как от числа потоков; разница не
+/// превышает округления итогового u16). Ложет false, если бюджет вышел — остаток продолжится
+/// следующим вызовом.
+fn step_sample(part: &mut MixPartial, mask: &MaskMap, pixels: &ColorMap, deadline: Option<Instant>) -> bool {
+    let w = (part.x1 - part.x0 + 1).max(1) as usize;
+    let rows = (MIX_SAMPLE_CHUNK / w).max(64) as i32;
+    let threads = crate::threads().max(1);
+    while part.row <= part.y1 {
+        let ya = part.row;
+        let yb = (ya + rows * threads as i32 - 1).min(part.y1);
+        // Чанки группы: пары строк по `rows` штук.
+        let mut chunks: Vec<(i32, i32)> = Vec::new();
+        let mut a = ya;
+        while a <= yb {
+            let b = (a + rows - 1).min(yb);
+            chunks.push((a, b));
+            a = b + 1;
+        }
+        // Неизменяемый заимствованный доступ для параллельных чанков — строго внутри блока,
+        // чтобы после слияния `part` снова был изменяем.
+        let sums: Vec<([u64; 4], u32)> = {
+            let pr: &MixPartial = part;
+            if chunks.len() < 2 || threads < 2 {
+                chunks.iter().map(|&(a, b)| sample_rows(a, b, w, pr, mask, pixels)).collect()
+            } else {
+                crate::par::scope(|scope| {
+                    let handles: Vec<_> = chunks.iter().map(|&(a, b)| scope.spawn(move || sample_rows(a, b, w, pr, mask, pixels))).collect();
+                    handles.into_iter().map(|h| h.join().unwrap_or(([0u64; 4], 0))).collect()
+                })
+            }
+        };
+        let k = 1.0 / ONE as f64;
+        for (sum, count) in sums {
+            for (acc, v) in part.sample.sum.iter_mut().zip(sum) {
+                *acc += v as f64 * k;
+            }
+            part.sample.count += count;
+        }
+        part.row = yb + 1;
+        if deadline.is_some_and(|d| Instant::now() >= d) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Пример холста под чанком строк `ya..=yb`: своя сетка «виден», целые суммы по пикселям,
+/// которых она касается.
+fn sample_rows(ya: i32, yb: i32, w: usize, part: &MixPartial, mask: &MaskMap, pixels: &ColorMap) -> ([u64; 4], u32) {
+    let mut grid = vec![false; (yb - ya + 1) as usize * w];
+    let mut sum = [0u64; 4];
+    let mut count = 0u32;
+    for d in &part.batch {
+        for_rows(d, mask, ya..yb + 1, i32::MIN..i32::MAX, |y, ra, rb, covs| {
+            let row = (y - ya) as usize * w;
+            let mut cached: (Key, Option<&Tile<Px>>) = ((i32::MIN, 0), None);
+            for x in ra..=rb {
+                let cov = covs[(x - ra) as usize];
+                if cov <= 0.0 {
+                    continue;
+                }
+                let gi = row + (x - part.x0) as usize;
+                if grid[gi] {
+                    continue;
+                }
+                grid[gi] = true;
+                let key = key_of(x, y);
+                if cached.0 != key {
+                    cached = (key, pixels.tiles.get(&key));
+                }
+                let px = cached.1.map_or([0; 4], |t| t.0[(y.rem_euclid(TILE) * TILE + x.rem_euclid(TILE)) as usize]);
+                for c in 0..4 {
+                    sum[c] += px[c] as u64;
+                }
+                count += 1;
+            }
+        });
+    }
+    (sum, count)
 }
 
 /// Запас растушёвки: радиус, точки (с предумножением), прошлая точка кисти.
@@ -1660,7 +2296,9 @@ fn lay_batch(
     changed: &mut HashSet<Key>,
     height: Option<&crate::tile::HeightMap>,
 ) {
-    // плитка → отпечатки, чей прямоугольник её задевает
+    // плитка → отпечатки, чей прямоугольник её задевает. За холстом плитки НЕ обрезаем: пример
+    // следующей пачки читает их обратно (отпечаток у края холста «заглядывает» за край) —
+    // обрезка меняла бы цвет у границ холста (MIXHASH).
     let mut per_tile: HashMap<Key, Vec<usize>> = HashMap::new();
     let mut work = 0usize;
     for (n, d) in batch.iter().enumerate() {
@@ -1817,24 +2455,60 @@ fn sample_batch<T: Copy + Send + Sync, const BOUNDS: bool>(
 }
 
 /// Акварель: пиксели под пачкой сдвигаются к размытому слою на долю, набранную отпечатками.
-#[allow(clippy::too_many_arguments, reason = "inner hot-loop function: separate parameters")]
-fn water_blur(
-    pixels: &mut ColorMap,
-    weight: &Bands<f64>,
+/// Результат подготовки: буфер копии уровня (размытый), оси координат и границы первого
+/// касания. Чанковый write-loop читает его между вызовами; атомарный путь — сразу.
+struct WaterPrep {
+    buf: Vec<[f64; 4]>,
+    w: usize,
+    lx0: i32,
+    ly0: i32,
+    xs: Vec<(usize, f64)>,
+    ys: Vec<(usize, f64)>,
+    k: i32,
+    /// Границы первого касания — по плиткам они обходятся в write-loop.
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+}
+
+impl WaterPrep {
+    /// Размытое в точке слоя: на уровне 0 — сама точка копии, выше — двулинейно между центрами.
+    fn at(&self, x: i32, y: i32) -> [f64; 4] {
+        if self.k == 1 {
+            return self.buf[(y - self.ly0) as usize * self.w + (x - self.lx0) as usize];
+        }
+        let (i, fu) = self.xs[(x - self.x0) as usize];
+        let (j, fv) = self.ys[(y - self.y0) as usize];
+        let p = |i: usize, j: usize| self.buf[j * self.w + i];
+        let (a, b, c, d) = (p(i, j), p(i + 1, j), p(i, j + 1), p(i + 1, j + 1));
+        std::array::from_fn(|n| {
+            let top = a[n] + (b[n] - a[n]) * fu;
+            let bot = c[n] + (d[n] - c[n]) * fu;
+            top + (bot - top) * fv
+        })
+    }
+}
+
+// Буфер копии уровня переиспользуется между пачками: выделять и обнулять десятки мегабайт
+// на каждую пачку дороже самого счёта. Общая точка для подготовки и write-loop.
+thread_local!(static WATER_BUF: std::cell::RefCell<Vec<[f64; 4]>> = const { std::cell::RefCell::new(Vec::new()) });
+
+/// Подготовка воды: копия уровня (недостающие плитки — среднее квадратов k×k, параллельно),
+/// заполнение буфера, размытие и оси координат. Атомарна и дёшева (уровень — с запасом k×k).
+fn water_blur_prep(
+    pixels: &ColorMap,
     bounds: (i32, i32, i32, i32),
     size: f32,
-    sel: &crate::selection::Selection,
-    originals: &mut HashMap<Key, Option<Tile<Px>>>,
-    changed: &mut HashSet<Key>,
     cache: &mut HashMap<(u32, Key), Box<[[f64; 4]]>>,
-) {
+) -> Option<WaterPrep> {
     let (level, r1, r2) = crate::mix::water_blur_level(size);
     let k = 1i32 << level;
     let threads = crate::threads();
     // Отрицательный вес означает точку вне всех отпечатков.
     let (x0, y0, x1, y1) = bounds;
     if x0 > x1 {
-        return;
+        return None;
     }
     // Копия в точках уровня (точка копии — квадрат k×k слоя, сетка от начала холста) с запасом
     // на радиус размытия и на двулинейный возврат.
@@ -1880,10 +2554,7 @@ fn water_blur(
         })
     };
     cache.extend(missing.into_iter().map(|key| (level, key)).zip(blocks));
-    // буфер копии переиспользуется между пачками: выделять и обнулять десятки мегабайт на каждую
-    // пачку дороже самого счёта
-    thread_local!(static BUF: std::cell::RefCell<Vec<[f64; 4]>> = const { std::cell::RefCell::new(Vec::new()) });
-    let mut buf = BUF.with(|b| std::mem::take(&mut *b.borrow_mut()));
+    let mut buf = WATER_BUF.with(|b| std::mem::take(&mut *b.borrow_mut()));
     buf.resize(w * h, [0.0; 4]);
     buf.truncate(w * h);
     // строки копии — отрезками по плиткам (плитка из таблицы — раз на отрезок), строки параллельно
@@ -1929,22 +2600,24 @@ fn water_blur(
     };
     let xs = if k == 1 { Vec::new() } else { axis(x0, x1, lx0) };
     let ys = if k == 1 { Vec::new() } else { axis(y0, y1, ly0) };
-    // Размытое в точке слоя: на уровне 0 — сама точка копии, выше — двулинейно между центрами.
-    let at = |x: i32, y: i32| -> [f64; 4] {
-        if k == 1 {
-            return buf[(y - ly0) as usize * w + (x - lx0) as usize];
-        }
-        let (i, fu) = xs[(x - x0) as usize];
-        let (j, fv) = ys[(y - y0) as usize];
-        let p = |i: usize, j: usize| buf[j * w + i];
-        let (a, b, c, d) = (p(i, j), p(i + 1, j), p(i, j + 1), p(i + 1, j + 1));
-        std::array::from_fn(|n| {
-            let top = a[n] + (b[n] - a[n]) * fu;
-            let bot = c[n] + (d[n] - c[n]) * fu;
-            top + (bot - top) * fv
-        })
-    };
+    Some(WaterPrep { buf, w, lx0, ly0, xs, ys, k, x0, y0, x1, y1 })
+}
 
+/// Атомарный путь Акварели: подготовка + полный write-loop одним вызовом (как до дробления).
+#[allow(clippy::too_many_arguments, reason = "внутренняя функция горячего цикла: параметры раздельно")]
+fn water_blur(
+    pixels: &mut ColorMap,
+    weight: &Bands<f64>,
+    bounds: (i32, i32, i32, i32),
+    size: f32,
+    sel: &crate::selection::Selection,
+    originals: &mut HashMap<Key, Option<Tile<Px>>>,
+    changed: &mut HashSet<Key>,
+    cache: &mut HashMap<(u32, Key), Box<[[f64; 4]]>>,
+) {
+    let Some(mut prep) = water_blur_prep(pixels, bounds, size, cache) else { return; };
+    let (x0, y0, x1, y1) = (prep.x0, prep.y0, prep.x1, prep.y1);
+    let threads = crate::threads();
     // Пиксели сдвигаются к размытому на свою долю — по плиткам, плитки параллельно.
     let mut jobs: Vec<(Key, Option<Tile<Px>>)> = Vec::new();
     for ty in y0.div_euclid(TILE)..=y1.div_euclid(TILE) {
@@ -1952,12 +2625,12 @@ fn water_blur(
             jobs.push(((tx, ty), pixels.tiles.remove(&(tx, ty))));
         }
     }
-    let (weight, at) = (&weight, &at);
+    let (weight, prep_ref) = (&weight, &prep);
     let run = |job: &mut (Key, Option<Tile<Px>>)| -> bool {
         let ((tx, ty), tile) = job;
         let (tx0, ty0) = (*tx * TILE, *ty * TILE);
         let mut hit = false;
-        // выделение — плиткой (как `sel.amount`, без поиска на каждую точку)
+        // выделение — плиткой (как `sel.amount`, без поиска на точку)
         let sel_all = sel.mask.tiles.is_empty();
         let sel_tile = if sel_all { None } else { sel.mask.tiles.get(&(*tx, *ty)) };
         for y in y0.max(ty0)..=y1.min(ty0 + TILE - 1) {
@@ -1975,7 +2648,7 @@ fn water_blur(
                 }
                 hit = true;
                 let t = tile.get_or_insert_with(|| Tile::filled([0; 4]));
-                t.0[i] = lay(t.0[i], at(x, y), a, false);
+                t.0[i] = lay(t.0[i], prep_ref.at(x, y), a, false);
             }
         }
         hit
@@ -2000,7 +2673,7 @@ fn water_blur(
             pixels.tiles.insert(key, t);
         }
     }
-    BUF.with(|b| *b.borrow_mut() = buf);
+    WATER_BUF.with(|b| *b.borrow_mut() = std::mem::take(&mut prep.buf));
 }
 
 /// Самая жёсткая ступень от 20 px: форма отпечатка в маску штриха — максимумом.

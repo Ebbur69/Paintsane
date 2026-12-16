@@ -1,6 +1,6 @@
 # GrazySAI — user manual
 
-**English** | [Русский](manual.md)
+**English** | [Русский](manual.md) | [Українська](manual.uk.md) | [Deutsch](manual.de.md) | [Français](manual.fr.md) | [Español](manual.es.md) | [Português](manual.pt.md) | [日本語](manual.ja.md) | [中文](manual.zh.md) | [한국어](manual.ko.md)
 
 GrazySAI is a painting program modelled on PaintTool SAI 2: brushes that mix paint with the canvas, layers, selections, rulers, graphics-tablet pens. It also does more: animation, puppet deformation, 3D layers, and panels that dock like in Clip Studio. It runs on Windows and Linux (FreeBSD builds exist too), opens and saves `.sai2` files, and reads PaintTool SAI 1 `.sai` files.
 
@@ -235,8 +235,9 @@ The size grid can show numbers only and sit above the brush settings: “Window 
 Items in Numerals Only” and “Show Brush Size List on Upper Side”. The bottom of the View menu lists
 the open canvases with their zoom, as in SAI.
 
-**Stabilizer** (quick bar): 0–15 and S-1…S-7 — the higher, the smoother the line and the more
-it lags behind the pen.
+**Stabilizer** (quick bar): 0–100 and S-1…S-7 — the higher, the smoother the line and the more
+it lags behind the pen. (The reference SAI capped plain levels at 15; the range was extended to
+100 after user feedback — same algorithm.)
 
 **Straight line** (quick bar button, as in SAI): every stroke is a straight line from where it
   starts. Shift + press draws a line from the end of the last stroke.

@@ -110,17 +110,23 @@ impl Selection {
 
     /// Обратить выделение в пределах холста.
     pub fn invert(&mut self, width: u32, height: u32) {
+        let (w, h) = (width as i32, height as i32);
         let mut out = MaskMap::new();
-        for y in 0..height as i32 {
-            for x in 0..width as i32 {
-                let v = ONE - self.mask.get(x, y) as u32;
-                if v > 0 {
-                    out.set(x, y, v as u16);
+        for ty in 0..height.div_ceil(TILE as u32) as i32 {
+            for tx in 0..width.div_ceil(TILE as u32) as i32 {
+                let mut t = self.mask.tiles.remove(&(tx, ty)).unwrap_or_else(|| Tile::filled(0));
+                let valid = (w - tx * TILE).min(TILE) as usize;
+                for (j, row) in t.0.as_chunks_mut::<{ TILE as usize }>().0.iter_mut().enumerate() {
+                    let end = if ty * TILE + (j as i32) < h { valid } else { 0 };
+                    for v in &mut row[..end] { *v = (ONE - *v as u32) as u16; }
+                    row[end..].fill(0);
+                }
+                if t.0.iter().any(|&v| v != 0) {
+                    out.tiles.insert((tx, ty), t);
                 }
             }
         }
         self.mask = out;
-        self.prune();
     }
 
     /// Расширить (`grow`) или сузить выделение на 1 px: наибольшее или наименьшее значение
@@ -137,74 +143,71 @@ impl Selection {
         let pad = if grow { n as i32 } else { 0 };
         let (ox, oy) = (x0 - pad, y0 - pad);
         let (bw, bh) = ((x1 - x0 + 2 * pad) as usize, (y1 - y0 + 2 * pad) as usize);
-        let mut buf = vec![0u16; bw * bh];
-        for (i, v) in buf.iter_mut().enumerate() {
-            *v = self.mask.get(ox + (i % bw) as i32, oy + (i / bw) as i32);
-        }
+        let buf = self.mask.read_rect(ox, oy, bw, bh);
         let buf = morph(buf, bw, bh, n, grow, 0);
         let mut out = MaskMap::new();
-        for (i, &v) in buf.iter().enumerate() {
-            if v > 0 {
-                out.set(ox + (i % bw) as i32, oy + (i / bw) as i32, v);
-            }
-        }
+        out.write_rect(ox, oy, bw, bh, &buf);
         self.mask = out;
         self.prune();
     }
 
     /// Границы выделения: (x0, y0, x1, y1), x1 и y1 не включительно.
     pub fn bounds(&self) -> Option<(i32, i32, i32, i32)> {
-        let mut b: Option<(i32, i32, i32, i32)> = None;
-        for (&(tx, ty), t) in &self.mask.tiles {
-            for (i, &v) in t.0.iter().enumerate() {
-                if v == 0 {
-                    continue;
-                }
-                let (x, y) = (tx * TILE + i as i32 % TILE, ty * TILE + i as i32 / TILE);
-                b = Some(match b {
-                    None => (x, y, x + 1, y + 1),
-                    Some((a, c, d, e)) => (a.min(x), c.min(y), d.max(x + 1), e.max(y + 1)),
-                });
-            }
-        }
-        b
+        mask_bounds(&self.mask)
     }
 
     /// Отрезки границы выделения (по порогу половины) в координатах холста — для показа
     /// «бегущих муравьёв». Соседние отрезки одной линии склеены.
     pub fn outline(&self) -> Vec<[(i32, i32); 2]> {
-        let half = (ONE / 2) as u16;
-        let inside = |x: i32, y: i32| self.mask.get(x, y) >= half;
-        let Some((x0, y0, x1, y1)) = self.bounds() else { return Vec::new() };
-        let mut out = Vec::new();
-        // горизонтальные границы: между строками y-1 и y
-        for y in y0..=y1 {
-            let mut run: Option<i32> = None;
-            for x in x0..=x1 {
-                let edge = x < x1 && inside(x, y - 1) != inside(x, y);
-                match (edge, run) {
-                    (true, None) => run = Some(x),
-                    (false, Some(s)) => {
-                        out.push([(s, y), (x, y)]);
-                        run = None;
-                    }
-                    _ => {}
+        // Строка плитки помещается в u64. XOR соседних строк даёт
+        // горизонтальные границы, XOR со сдвигом — вертикальные.
+        const N: usize = TILE as usize;
+        const HALF: u16 = (ONE / 2) as u16;
+        const { assert!(N == u64::BITS as usize) }
+        let bits = |row: &[u16; N]| {
+            row.iter().enumerate().fold(0u64, |m, (i, &v)| m | (u64::from(v >= HALF) << i))
+        };
+        let mut runs = Vec::new();
+        let mut emit = |vertical: bool, line: i32, origin: i32, mut mask: u64| {
+            while mask != 0 {
+                let start = mask.trailing_zeros();
+                let end = start + (mask >> start).trailing_ones();
+                runs.push((vertical, line, origin + start as i32, origin + end as i32));
+                mask &= u64::MAX.checked_shl(end).unwrap_or(0);
+            }
+        };
+        for (&(tx, ty), tile) in &self.mask.tiles {
+            let (x, y) = (tx * TILE, ty * TILE);
+            let mut above = self.mask.tiles.get(&(tx, ty - 1)).map_or(0, |t| bits(&t.0.as_chunks::<N>().0[N - 1]));
+            let left = self.mask.tiles.get(&(tx - 1, ty));
+            let mut columns = [0u64; N + 1];
+            let right_open = !self.mask.tiles.contains_key(&(tx + 1, ty));
+            let solid = tile.0.iter().all(|&v| v >= HALF);
+            for (j, row) in tile.0.as_chunks::<N>().0.iter().enumerate() {
+                let cur = if solid { u64::MAX } else { bits(row) };
+                emit(false, y + j as i32, x, cur ^ above);
+                above = cur;
+                let prev = left.is_some_and(|t| t.0[j * N + N - 1] >= HALF);
+                let mut edges = cur ^ ((cur << 1) | u64::from(prev));
+                while edges != 0 {
+                    columns[edges.trailing_zeros() as usize] |= 1 << j;
+                    edges &= edges - 1;
                 }
+                if right_open && cur >> (N - 1) != 0 { columns[N] |= 1 << j; }
+            }
+            if !self.mask.tiles.contains_key(&(tx, ty + 1)) { emit(false, y + TILE, x, above); }
+            for (i, col) in columns.into_iter().enumerate() {
+                emit(true, x + i as i32, y, col);
             }
         }
-        // вертикальные: между столбцами x-1 и x
-        for x in x0..=x1 {
-            let mut run: Option<i32> = None;
-            for y in y0..=y1 {
-                let edge = y < y1 && inside(x - 1, y) != inside(x, y);
-                match (edge, run) {
-                    (true, None) => run = Some(y),
-                    (false, Some(s)) => {
-                        out.push([(x, s), (x, y)]);
-                        run = None;
-                    }
-                    _ => {}
-                }
+        runs.sort_unstable();
+        let mut out: Vec<[(i32, i32); 2]> = Vec::new();
+        for (vertical, line, start, end) in runs {
+            let pt = |k| if vertical { (line, k) } else { (k, line) };
+            if let Some(last) = out.last_mut().filter(|s| s[1] == pt(start) && (s[0].0 == s[1].0) == vertical) {
+                last[1] = pt(end);
+            } else {
+                out.push([pt(start), pt(end)]);
             }
         }
         out
@@ -254,7 +257,30 @@ pub fn morph(mut buf: Vec<u16>, bw: usize, bh: usize, n: u32, grow: bool, outsid
 
 /// Прямоугольник (координаты холста, края могут быть дробными — частичное покрытие).
 pub fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> MaskMap {
-    polygon(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+    // У прямоугольника только три типа строк. Для краёв используем тот
+    // же алгоритм покрытия, что у лассо, включая дробные координаты.
+    let (l, r, t, b) = (x0.min(x1), x0.max(x1), y0.min(y1), y0.max(y1));
+    if l < -4096.0 || r > 104096.0 || t < -4096.0 || b > 104096.0 || !(l < r && t < b) {
+        return polygon(&[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
+    }
+    let (left, right, top, bottom) = (l.floor() as i32, r.ceil() as i32, t.floor() as i32, b.ceil() as i32);
+    let mut out = MaskMap::new();
+    if i64::from(right - left) * i64::from(bottom - top) > 1 << 29 { return out; }
+    let row = |y: i32| {
+        let a = t.max(y as f64);
+        let z = b.min((y + 1) as f64);
+        let (_, _, _, _, cov) = coverage(&[vec![[l, a], [r, a], [r, z], [l, z]]]);
+        cov.into_iter().map(|v| (v.clamp(0.0, 1.0) * ONE as f32 + 0.5) as u16).collect::<Vec<_>>()
+    };
+    let first = row(top);
+    let last = row(bottom - 1);
+    let middle = (bottom - top > 2).then(|| row(top + 1));
+    for y in top..bottom {
+        let values = if y == top { &first } else if y == bottom - 1 { &last } else { middle.as_ref().unwrap() };
+        out.write_rect(left, y, values.len(), 1, values);
+    }
+    out.tiles.retain(|_, tile| tile.0.iter().any(|&v| v != 0));
+    out
 }
 
 /// Многоугольник (лассо) со сглаженным краем.
@@ -264,11 +290,18 @@ pub fn polygon(points: &[Pt]) -> MaskMap {
         return out;
     }
     let (left, top, w, _h, cov) = coverage(&[points.to_vec()]);
-    for (i, &c) in cov.iter().enumerate() {
-        let v = (c.clamp(0.0, 1.0) * ONE as f32 + 0.5) as u32;
-        if v > 0 {
-            out.set(left + (i % w) as i32, top + (i / w) as i32, v.min(ONE) as u16);
+    if w != 0 {
+        let mut row = vec![0u16; w];
+        for (y, src) in cov.chunks_exact(w).enumerate() {
+            for (v, c) in row.iter_mut().zip(src) {
+                *v = (c.clamp(0.0, 1.0) * ONE as f32 + 0.5) as u16;
+            }
+            if let Some(start) = row.iter().position(|&v| v != 0) {
+                let end = row.iter().rposition(|&v| v != 0).unwrap() + 1;
+                out.write_rect(left + start as i32, top + y as i32, end - start, 1, &row[start..end]);
+            }
         }
+        out.tiles.retain(|_, tile| tile.0.iter().any(|&v| v != 0));
     }
     out
 }
@@ -287,6 +320,66 @@ pub fn polygon_aa(points: &[Pt], aa: bool) -> MaskMap {
     m
 }
 
+/// Когда пустота не подходит по цвету, достаточно посетить плитки
+/// связной области и её границы. Состояния точки: 0 — граница, 1 —
+/// подходит, ONE — уже выбрана. Обходим горизонтальными отрезками.
+fn wand_on_paint(pixels: &ColorMap, w: i32, h: i32, x: i32, y: i32, near: impl Fn([u8; 4]) -> bool) -> MaskMap {
+    let cols = w.div_euclid(TILE) + i32::from(w % TILE != 0);
+    let rows = h.div_euclid(TILE) + i32::from(h % TILE != 0);
+    let mut tiles = vec![None; cols as usize * rows as usize];
+    let mut stack = vec![(x, y)];
+    while let Some((px, py)) = stack.pop() {
+        let (tx, ty) = (px / TILE, py / TILE);
+        let tile = tiles[(ty * cols + tx) as usize].get_or_insert_with(|| {
+            let mut state = Tile::filled(0u16);
+            if let Some(src) = pixels.tiles.get(&(tx, ty)) {
+                for (v, &p) in state.0.iter_mut().zip(src.0.iter()) {
+                    *v = u16::from(near(to_rgba8(p)));
+                }
+            }
+            state
+        });
+        let row = (py % TILE * TILE) as usize;
+        let sx = (px % TILE) as usize;
+        if tile.0[row + sx] != 1 {
+            continue;
+        }
+        let base = tx * TILE;
+        let width = (w - base).min(TILE) as usize;
+        let (mut l, mut r) = (sx, sx);
+        while l > 0 && tile.0[row + l - 1] == 1 { l -= 1; }
+        while r + 1 < width && tile.0[row + r + 1] == 1 { r += 1; }
+        tile.0[row + l..=row + r].fill(ONE as u16);
+        if l == 0 && base > 0 { stack.push((base - 1, py)); }
+        if r + 1 == width && base + TILE < w { stack.push((base + TILE, py)); }
+        for ny in [py - 1, py + 1] {
+            if ny < 0 || ny >= h { continue; }
+            if ny / TILE != ty {
+                stack.extend((l..=r).map(|k| (base + k as i32, ny)));
+                continue;
+            }
+            let offset = (ny % TILE * TILE) as usize;
+            let mut run = false;
+            for k in l..=r {
+                let ok = tile.0[offset + k] == 1;
+                if ok && !run { stack.push((base + k as i32, ny)); }
+                run = ok;
+            }
+        }
+    }
+    let mut out = MaskMap::new();
+    for (i, tile) in tiles.into_iter().enumerate() {
+        let Some(mut tile) = tile else { continue };
+        let mut used = false;
+        for v in tile.0.iter_mut() {
+            if *v == 1 { *v = 0; }
+            used |= *v != 0;
+        }
+        if used { out.tiles.insert((i as i32 % cols, i as i32 / cols), tile); }
+    }
+    out
+}
+
 /// Волшебная палочка: связная (по 4 соседям) область, где цвет отличается от цвета в точке
 /// щелчка не больше чем на `tolerance` (0..=255, по наибольшей разнице каналов RGBA).
 pub fn magic_wand(pixels: &ColorMap, width: u32, height: u32, x: i32, y: i32, tolerance: u8) -> MaskMap {
@@ -298,11 +391,14 @@ pub fn magic_wand(pixels: &ColorMap, width: u32, height: u32, x: i32, y: i32, to
     let rgba = |p: Px| to_rgba8(p);
     let seed = rgba(pixels.get(x, y));
     let near = |c: [u8; 4]| (0..4).all(|i| (c[i] as i32 - seed[i] as i32).abs() <= tolerance as i32);
+    if !near(rgba(CLEAR)) && width <= 100_000 && height <= 100_000 {
+        return wand_on_paint(pixels, w, h, x, y, near);
+    }
     // Плотные буферы и заливка строками — только в рамке плиток слоя с запасом в точку: за рамкой
     // всё пусто и связано между собой, так что эта часть или залита вся (целыми плитками), или нет.
     // Так холст 100000×100000 с небольшим рисунком не требует буфера на весь холст.
     let full = |v: u16| v != 0;
-    let tile_box = pixels.tiles.keys().fold(None, |b: Option<(i32, i32, i32, i32)>, &(kx, ky)| {
+    let tile_box = pixels.tiles.keys().filter(|&&(x, y)| x >= 0 && y >= 0 && x * TILE < w && y * TILE < h).fold(None, |b: Option<(i32, i32, i32, i32)>, &(kx, ky)| {
         let (x0, y0) = (kx * TILE, ky * TILE);
         Some(b.map_or((x0, y0, x0 + TILE, y0 + TILE), |(a, c, d, e)| (a.min(x0), c.min(y0), d.max(x0 + TILE), e.max(y0 + TILE))))
     });
@@ -437,7 +533,7 @@ fn fill_outside(out: &mut MaskMap, w: i32, h: i32, r: (i32, i32, i32, i32)) {
 
 /// Рамка плиток слоя (x0, y0, x1, y1), расширенная на `pad` и обрезанная холстом.
 fn tile_box(pixels: &ColorMap, w: i32, h: i32, pad: i32) -> Option<(i32, i32, i32, i32)> {
-    let b = pixels.tiles.keys().fold(None, |b: Option<(i32, i32, i32, i32)>, &(kx, ky)| {
+    let b = pixels.tiles.keys().filter(|&&(x, y)| x >= 0 && y >= 0 && x * TILE < w && y * TILE < h).fold(None, |b: Option<(i32, i32, i32, i32)>, &(kx, ky)| {
         let (x0, y0) = (kx * TILE, ky * TILE);
         Some(b.map_or((x0, y0, x0 + TILE, y0 + TILE), |(a, c, d, e)| (a.min(x0), c.min(y0), d.max(x0 + TILE), e.max(y0 + TILE))))
     })?;
@@ -502,16 +598,21 @@ pub fn magic_wand_closing(pixels: &ColorMap, width: u32, height: u32, x: i32, y:
     };
     let n = (w * h) as usize;
     let idx = |x: i32, y: i32| (y * w + x) as usize;
-    let mut fillable = vec![false; n];
+    let mut fillable = Vec::with_capacity(n);
+    let mut light = Vec::new();
+    let mut row = vec![CLEAR; w as usize];
     for yy in 0..h {
-        for xx in 0..w {
-            let c = to_rgba8(pixels.get(ox + xx, oy + yy));
-            fillable[idx(xx, yy)] = (0..4).all(|i| (c[i] as i32 - seed[i] as i32).abs() <= tolerance as i32);
+        pixels.read_rect_into(ox, oy + yy, w as usize, 1, &mut row);
+        for &px in &row {
+            let c = to_rgba8(px);
+            fillable.push((0..4).all(|i| c[i].abs_diff(seed[i]) <= tolerance));
+            if omissions { light.push(c[3] <= 204); }
         }
     }
     const N8: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
     // поиск в ширину по 8 соседям от `from` на `steps` шагов по точкам, где `pass`
     let grow = |from: &mut Vec<bool>, steps: u32, pass: &dyn Fn(usize) -> bool| {
+        if steps == 0 { return; }
         let mut front: Vec<(i32, i32)> = (0..n).filter(|&i| from[i]).map(|i| (i as i32 % w, i as i32 / w)).collect();
         for _ in 0..steps {
             let mut next = Vec::new();
@@ -537,15 +638,22 @@ pub fn magic_wand_closing(pixels: &ColorMap, width: u32, height: u32, x: i32, y:
     let start_ok = !thick[idx(x, y)];
     let mut region = vec![false; n];
     let mut stack = vec![(x, y)];
+    let open = |i: usize| fillable[i] && (!start_ok || !thick[i]);
     while let Some((px, py)) = stack.pop() {
         let i = idx(px, py);
-        if region[i] || !fillable[i] || (start_ok && thick[i]) {
-            continue;
-        }
-        region[i] = true;
-        for (nx, ny) in [(px + 1, py), (px - 1, py), (px, py + 1), (px, py - 1)] {
-            if nx >= 0 && ny >= 0 && nx < w && ny < h {
-                stack.push((nx, ny));
+        if region[i] || !open(i) { continue; }
+        let (mut l, mut r) = (px, px);
+        while l > 0 && open(idx(l - 1, py)) && !region[idx(l - 1, py)] { l -= 1; }
+        while r + 1 < w && open(idx(r + 1, py)) && !region[idx(r + 1, py)] { r += 1; }
+        region[idx(l, py)..=idx(r, py)].fill(true);
+        for ny in [py - 1, py + 1] {
+            if ny < 0 || ny >= h { continue; }
+            let mut run = false;
+            for nx in l..=r {
+                let j = idx(nx, ny);
+                let ok = !region[j] && open(j);
+                if ok && !run { stack.push((nx, ny)); }
+                run = ok;
             }
         }
     }
@@ -555,7 +663,6 @@ pub fn magic_wand_closing(pixels: &ColorMap, width: u32, height: u32, x: i32, y:
     }
     // 3½. мелкие пропуски у кончиков: полупрозрачное рядом с залитым, не дальше 2 px
     if omissions {
-        let light: Vec<bool> = (0..n).map(|i| to_rgba8(pixels.get(ox + i as i32 % w, oy + i as i32 / w))[3] <= 204).collect();
         grow(&mut region, 2, &|i| light[i]);
     }
     // 4. запас под линию
@@ -746,13 +853,15 @@ pub fn lasso_fill(lasso: &MaskMap, src: &ColorMap, width: u32, height: u32, seed
 pub fn mask_bounds(m: &MaskMap) -> Option<(i32, i32, i32, i32)> {
     let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
     for (&(tx, ty), t) in &m.tiles {
-        for (i, &v) in t.0.iter().enumerate() {
-            if v != 0 {
-                let (x, y) = (tx * TILE + i as i32 % TILE, ty * TILE + i as i32 / TILE);
-                x0 = x0.min(x);
-                y0 = y0.min(y);
-                x1 = x1.max(x + 1);
-                y1 = y1.max(y + 1);
+        let (x, y) = (tx * TILE, ty * TILE);
+        if x >= x0 && y >= y0 && x + TILE <= x1 && y + TILE <= y1 { continue; }
+        for (j, row) in t.0.as_chunks::<{ TILE as usize }>().0.iter().enumerate() {
+            if let Some(l) = row.iter().position(|&v| v != 0) {
+                let r = row.iter().rposition(|&v| v != 0).unwrap();
+                x0 = x0.min(x + l as i32);
+                y0 = y0.min(y + j as i32);
+                x1 = x1.max(x + r as i32 + 1);
+                y1 = y1.max(y + j as i32 + 1);
             }
         }
     }
@@ -818,24 +927,29 @@ fn shift_whole_pixels(src: &ColorMap, dx: i32, dy: i32) -> ColorMap {
 
 /// Большой слой: каждая выходная плитка собирается независимо из не более четырёх исходных.
 fn shift_whole_pixels_parallel(src: &ColorMap, dx: i32, dy: i32) -> ColorMap {
-    shift_whole_pixels_parallel_reusing(src, dx, dy, ColorMap::new())
+    shift_parallel(src, None, dx, dy, ColorMap::new())
 }
 
 /// Move preview can recycle the previous preview's tile allocations. The source remains the
 /// original layer, so repeated drags cannot accumulate rounding errors.
 pub fn shift_pixels_reusing(src: &ColorMap, sel: &Selection, dx: i32, dy: i32, previous: ColorMap) -> ColorMap {
-    if sel.mask.tiles.is_empty() && src.tiles.len() >= 256 && crate::threads() >= 2 {
-        shift_whole_pixels_parallel_reusing(src, dx, dy, previous)
+    if src.tiles.len() >= 256 && crate::threads() >= 2 {
+        shift_parallel(src, (!sel.mask.tiles.is_empty()).then_some(&sel.mask), dx, dy, previous)
     } else {
         shift_pixels(src, sel, dx, dy)
     }
 }
 
-fn shift_whole_pixels_parallel_reusing(src: &ColorMap, dx: i32, dy: i32, previous: ColorMap) -> ColorMap {
+fn shift_parallel(src: &ColorMap, selection: Option<&MaskMap>, dx: i32, dy: i32, previous: ColorMap) -> ColorMap {
     let (qx, rx) = (dx.div_euclid(TILE), dx.rem_euclid(TILE));
     let (qy, ry) = (dy.div_euclid(TILE), dy.rem_euclid(TILE));
     let mut keys = HashSet::with_capacity(src.tiles.len() * 2);
     for &(x, y) in src.tiles.keys() {
+        if let Some(mask) = selection {
+            // Невыделенная часть остаётся в прежней плитке.
+            keys.insert((x, y));
+            if !mask.tiles.contains_key(&(x, y)) { continue; }
+        }
         keys.insert((x + qx, y + qy));
         if rx != 0 {
             keys.insert((x + qx + 1, y + qy));
@@ -857,9 +971,30 @@ fn shift_whole_pixels_parallel_reusing(src: &ColorMap, dx: i32, dy: i32, previou
     let tiles = crate::par::scope(|scope| {
         let workers: Vec<_> = keys.chunks(part).zip(pools).map(|(chunk, mut pool)| {
             scope.spawn(move || {
+                let mut coverage = [0u16; (TILE * TILE) as usize];
                 chunk.iter().filter_map(|&key| {
                     let mut pixels = pool.pop().map(|tile| tile.0.into_vec()).unwrap_or_else(|| vec![[0; 4]; (TILE * TILE) as usize]);
                     src.read_rect_into(key.0 * TILE - dx, key.1 * TILE - dy, TILE as usize, TILE as usize, &mut pixels);
+                    if let Some(mask) = selection {
+                        mask.read_rect_into(key.0 * TILE - dx, key.1 * TILE - dy, TILE as usize, TILE as usize, &mut coverage);
+                        let base = src.tiles.get(&key);
+                        let cut = mask.tiles.get(&key);
+                        for (i, (pixel, &amount)) in pixels.iter_mut().zip(coverage.iter()).enumerate() {
+                            let keep = ONE - cut.map_or(0, |t| t.0[i] as u32);
+                            let original = base.map_or(CLEAR, |t| t.0[i]);
+                            let under = if keep == 0 || original[3] == 0 { CLEAR }
+                                else if keep == ONE { original }
+                                else { original.map(|v| ((v as u32 * keep + ONE / 2) / ONE) as u16) };
+                            if amount == 0 || pixel[3] == 0 {
+                                *pixel = under;
+                                continue;
+                            }
+                            let moved = pixel.map(|v| ((v as u32 * amount as u32 + ONE / 2) / ONE) as u16);
+                            let inv = ONE - moved[3] as u32;
+                            *pixel = [0, 1, 2, 3].map(|c| (moved[c] as u32 + (under[c] as u32 * inv + ONE / 2) / ONE).min(ONE) as u16);
+                        }
+                        return pixels.iter().any(|p| p[3] != 0).then(|| (key, Tile(crate::tile::TileBuf::Own(pixels.into_boxed_slice()))));
+                    }
                     let mut visible = false;
                     for pixel in &mut pixels {
                         if pixel[3] == 0 {
@@ -889,6 +1024,13 @@ pub fn shift_pixels(src: &ColorMap, sel: &Selection, dx: i32, dy: i32) -> ColorM
     if sel.mask.tiles.is_empty() {
         return shift_whole_pixels(src, dx, dy);
     }
+    if src.tiles.len() >= 32 {
+        return shift_parallel(src, Some(&sel.mask), dx, dy, ColorMap::new());
+    }
+    shift_selected_reference(src, sel, dx, dy)
+}
+
+fn shift_selected_reference(src: &ColorMap, sel: &Selection, dx: i32, dy: i32) -> ColorMap {
     let mut out = ColorMap::new();
     {
         // то, что остаётся на месте
@@ -1167,6 +1309,24 @@ mod tests {
     use crate::pixel::from_rgba8;
 
     #[test]
+    fn selected_parallel_move_preserves_fractional_edges() {
+        let mut src = ColorMap::new();
+        for y in -1..5 {
+            for x in -1..6 {
+                src.tiles.insert((x, y), Tile::filled([124, 3400, 1234, 13000]));
+            }
+        }
+        let mut sel = Selection { mask: rect(-15.75, -4.4, 153.13, 221.9) };
+        sel.mask.set(70, 70, 0);
+        let mut previous = ColorMap::new();
+        for (dx, dy) in [(-65, 23), (0, 0), (128, -128), (5, 7)] {
+            let expected = shift_selected_reference(&src, &sel, dx, dy);
+            previous = shift_parallel(&src, Some(&sel.mask), dx, dy, previous);
+            assert!(previous == expected, "offset {dx}, {dy}");
+        }
+    }
+
+    #[test]
     fn whole_layer_shift_matches_pixel_reference() {
         let mut source = ColorMap::new();
         for (x, y, rgba) in [
@@ -1346,6 +1506,37 @@ mod tests {
         assert_eq!(s.outline().len(), 4);
         s.invert(8, 8);
         assert_eq!((s.amount(3, 3), s.amount(0, 0)), (0, ONE));
+    }
+
+    #[test]
+    fn off_canvas_paint_does_not_expand_wand_buffer() {
+        let mut pixels = ColorMap::new();
+        pixels.set(-200, 5, [ONE as u16; 4]);
+        pixels.set(200, 9, [ONE as u16; 4]);
+        assert!(magic_wand(&pixels, 80, 70, 2, 2, 0) == Selection::all(80, 70));
+        pixels.set(63, 63, [ONE as u16; 4]);
+        pixels.set(64, 63, [ONE as u16; 4]);
+        pixels.set(64, 64, [ONE as u16; 4]);
+        pixels.set(65, 65, [ONE as u16; 4]);
+        let m = magic_wand(&pixels, 80, 70, 63, 63, 0);
+        assert_eq!(m.get(64, 64), ONE as u16);
+        assert_eq!(m.get(65, 65), 0);
+    }
+
+    #[test]
+    fn rectangle_matches_polygon_and_tile_edges_merge() {
+        for [l, t, r, b] in [[-69.1, -8.2, 132.6, 98.0], [88.4, 133.7, 1.0, 2.2], [1.2, 2.1, 1.4, 2.6], [0.0, 1.0, 64.0, 64.0]] {
+            assert!(rect(l, t, r, b) == polygon(&[[l, t], [r, t], [r, b], [l, b]]));
+        }
+        let mut sel = Selection { mask: rect(-65.0, -2.0, 129.0, 133.0) };
+        assert_eq!(sel.outline(), vec![
+            [(-65, -2), (129, -2)], [(-65, 133), (129, 133)],
+            [(-65, -2), (-65, 133)], [(129, -2), (129, 133)],
+        ]);
+        sel.mask.set(64, 63, 0);
+        assert_eq!(sel.outline().len(), 8);
+        sel.invert(129, 100);
+        assert!(sel.mask == rect(64.0, 63.0, 65.0, 64.0));
     }
 
     #[test]

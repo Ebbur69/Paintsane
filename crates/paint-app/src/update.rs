@@ -9,6 +9,10 @@
 //! версия начинает работать после перезапуска. Нет прав на папку программы, нет `curl` —
 //! предлагается страница выпуска.
 //!
+//! Упаковка влияет на способ установки: обычная сборка заменяет сам исполняемый файл, AppImage
+//! заменяет файл `$APPIMAGE`, из которого запущен (и перезапускается уже из него), а flatpak
+//! программой не обновляется — окно отправляет пользователя к пакетному менеджеру.
+//!
 //! Для проверок: `PAINT_FAKE_VERSION=0.8.0` — считать себя этой версией; `PAINT_UPDATE_EXE=путь` —
 //! ставить новый файл туда, а не поверх себя; `PAINT_UPDATE_CHECK=off` — не проверять при запуске.
 
@@ -28,6 +32,8 @@ pub struct Release {
     pub notes: String,
     /// Архив для этой системы и его SHA-256 (если GitHub его сообщил).
     pub asset: Option<(String, Option<String>)>,
+    /// AppImage этого выпуска и его SHA-256 — для самообновления при запуске из AppImage.
+    pub asset_appimage: Option<(String, Option<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -158,14 +164,18 @@ pub fn parse_release(body: &str) -> Option<Release> {
     let version = tag.trim_start_matches('v').to_string();
     let page = json_str(body, "html_url", 0).map(|v| v.0).unwrap_or_else(|| format!("{REPO}/releases"));
     let notes = json_str(body, "body", 0).map(|v| v.0).unwrap_or_default();
-    let name = format!("GrazySAI-{version}-{}", suffix());
-    let asset = body.find(&format!("\"name\":\"{name}\"")).or_else(|| body.find(&format!("\"name\": \"{name}\""))).and_then(|at| {
-        let (url, end) = json_str(body, "browser_download_url", at)?;
-        let digest = json_str(&body[..end], "digest", at)
-            .and_then(|d| d.0.strip_prefix("sha256:").map(str::to_string));
-        Some((url, digest))
-    });
-    Some(Release { version, page, notes, asset })
+    let asset = find_asset(body, &format!("GrazySAI-{version}-{}", suffix()));
+    let asset_appimage = find_asset(body, &format!("GrazySAI-{version}-x86_64.AppImage"));
+    Some(Release { version, page, notes, asset, asset_appimage })
+}
+
+/// Артефакт с именем `name` в ответе API: его URL и SHA-256 (если GitHub его сообщил).
+fn find_asset(body: &str, name: &str) -> Option<(String, Option<String>)> {
+    let at = body.find(&format!("\"name\":\"{name}\"")).or_else(|| body.find(&format!("\"name\": \"{name}\"")))?;
+    let (url, end) = json_str(body, "browser_download_url", at)?;
+    let digest = json_str(&body[..end], "digest", at)
+        .and_then(|d| d.0.strip_prefix("sha256:").map(str::to_string));
+    Some((url, digest))
 }
 
 /// Значение строкового поля `"key": "…"` начиная с `from`; вместе с концом значения.
@@ -211,13 +221,35 @@ fn json_str(body: &str, key: &str, from: usize) -> Option<(String, usize)> {
     }
 }
 
-/// Раздел заметок выпуска на языке интерфейса (заметки пишутся с «## English» и «## Русский»).
+/// Секция заметок выпуска на языке интерфейса. Заметки пишутся с заголовками вида
+/// «## English», «## Русский», «## Deutsch» … (по одному на язык). Берётся секция текущего языка;
+/// если её нет — английская; если и той нет (старые выпуски с блоками через «---») — весь текст.
 pub fn notes_for(notes: &str, lang: &str) -> String {
-    let want = if matches!(lang, "ru" | "uk") { "## Русский" } else { "## English" }; // не перевод
-    let Some(at) = notes.find(want) else { return notes.trim().to_string() };
-    let part = &notes[at + want.len()..];
-    let end = part.find("\n## ").or_else(|| part.find("\n### ")).unwrap_or(part.len());
-    part[..end].trim().to_string()
+    let header = match lang {
+        "ru" => "## Русский", // не перевод
+        "uk" => "## Українська", // не перевод
+        "en" => "## English",
+        "de" => "## Deutsch",
+        "fr" => "## Français",
+        "es" => "## Español",
+        "pt" => "## Português",
+        "ja" => "## 日本語",
+        "zh" => "## 简体中文",
+        "ko" => "## 한국어",
+        _ => "## English",
+    };
+    let section = |want: &str| -> Option<String> {
+        let at = notes.find(want)?;
+        let part = &notes[at + want.len()..];
+        let end = part
+            .find("\n## ")
+            .or_else(|| part.find("\n### "))
+            .unwrap_or(part.len());
+        Some(part[..end].trim().to_string())
+    };
+    section(header)
+        .or_else(|| section("## English"))
+        .unwrap_or_else(|| notes.trim().to_string())
 }
 
 /// Скачать, сверить, распаковать и поставить на место — в фоне.
@@ -234,11 +266,36 @@ pub fn install(state: &Shared, rel: Release, ctx: &eframe::egui::Context) {
     });
 }
 
-/// Пакеты с неизменяемым содержимым обновляются пакетным менеджером или новой загрузкой.
-pub fn can_install_in_place() -> bool {
-    std::env::var_os("APPIMAGE").is_none()
-        && std::env::var_os("FLATPAK_ID").is_none()
-        && !std::path::Path::new("/.flatpak-info").exists()
+/// Способ обновления программы в текущей упаковке.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpdateMode {
+    /// Обычная сборка: новый исполняемый файл встаёт на место старого.
+    Binary,
+    /// Запуск из AppImage: новый AppImage встаёт на место работающего файла.
+    AppImage,
+    /// Пакет (flatpak и т.п.): содержимое неизменяемо, обновляется пакетным менеджером.
+    Package,
+}
+
+/// Текущая упаковка: запуск из AppImage, из flatpak или обычная сборка.
+pub fn update_mode() -> UpdateMode {
+    if std::env::var_os("APPIMAGE").is_some() {
+        UpdateMode::AppImage
+    } else if std::env::var_os("FLATPAK_ID").is_some() || std::path::Path::new("/.flatpak-info").exists() {
+        UpdateMode::Package
+    } else {
+        UpdateMode::Binary
+    }
+}
+
+/// Артефакт, который программа поставит сама в текущей упаковке, либо `None`:
+/// пакет (flatpak) обновляется пакетным менеджером, а не самой программой.
+pub fn installable_asset(rel: &Release) -> Option<&(String, Option<String>)> {
+    match update_mode() {
+        UpdateMode::Binary => rel.asset.as_ref(),
+        UpdateMode::AppImage => rel.asset_appimage.as_ref(),
+        UpdateMode::Package => None,
+    }
 }
 
 fn target_exe() -> Result<PathBuf, String> {
@@ -254,7 +311,16 @@ fn target_exe() -> Result<PathBuf, String> {
     Ok(exe.canonicalize().unwrap_or(exe))
 }
 
+/// Скачать, сверить и поставить на место — в зависимости от упаковки (см. `install`).
 fn download_and_replace(rel: &Release) -> Result<(), String> {
+    match update_mode() {
+        UpdateMode::AppImage => download_and_replace_appimage(rel),
+        UpdateMode::Package => Err("packages are updated by the package manager".into()),
+        UpdateMode::Binary => download_and_replace_binary(rel),
+    }
+}
+
+fn download_and_replace_binary(rel: &Release) -> Result<(), String> {
     let (url, digest) = rel.asset.clone().ok_or("no archive for this system")?;
     let exe = target_exe()?;
     let dir = exe.parent().ok_or("no program folder")?.to_path_buf();
@@ -304,6 +370,55 @@ fn download_and_replace(rel: &Release) -> Result<(), String> {
     r
 }
 
+/// AppImage-самообновление: скачать новый AppImage выпуска, сверить SHA-256 и встать
+/// на место работающего файла `$APPIMAGE`. Папка AppImage должна быть записываемой.
+fn download_and_replace_appimage(rel: &Release) -> Result<(), String> {
+    let (url, digest) = rel.asset_appimage.clone().ok_or("no AppImage in this release")?;
+    // адрес — только из выпусков нашего репозитория, и только с суммой SHA-256 от GitHub
+    if !url.starts_with(&format!("{REPO}/releases/download/")) {
+        return Err(format!("unexpected download address: {url}"));
+    }
+    let want = digest.ok_or("GitHub gave no SHA-256 for the AppImage")?;
+    let appimage = std::env::var_os("APPIMAGE").ok_or("APPIMAGE path is unknown")?;
+    let appimage = PathBuf::from(appimage);
+    let dir = appimage.parent().ok_or("no AppImage folder")?.to_path_buf();
+    // рабочая папка рядом: заодно проверка, что в папку можно писать
+    let work = dir.join(".grazysai-update");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let r = (|| {
+        let archive = work.join("update.AppImage");
+        let mut c = tool("curl");
+        c.args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "--max-time", "600", "-o"]).arg(&archive).arg(&url);
+        run(c)?;
+        let data = std::fs::read(&archive).map_err(|e| e.to_string())?;
+        let got = sha256_hex(&data);
+        if !got.eq_ignore_ascii_case(&want) {
+            return Err(format!("SHA-256 mismatch: {got}"));
+        }
+        replace_appimage(&archive, &appimage)?;
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&work);
+    r
+}
+
+/// Новый AppImage на место работающего: сначала во временный файл рядом, потом
+/// переименованием поверх. Работающий AppImage примонтирован, но переименование
+/// имени безопасно — при следующем запуске runtime откроет уже новый файл.
+fn replace_appimage(new_file: &Path, appimage: &Path) -> Result<(), String> {
+    let name = appimage.file_name().and_then(|s| s.to_str()).unwrap_or("GrazySAI.AppImage");
+    let staged = appimage.with_file_name(format!("{name}.new"));
+    std::fs::copy(new_file, &staged).map_err(|e| format!("{}: {e}", staged.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755));
+    }
+    std::fs::rename(&staged, appimage).map_err(|e| format!("{}: {e}", appimage.display()))?;
+    Ok(())
+}
+
 /// Новый файл на место работающего; при ошибке старый остаётся.
 fn replace(new_exe: &Path, exe: &Path) -> Result<(), String> {
     let staged = exe.with_file_name(format!("{}.new", exe_name()));
@@ -343,6 +458,10 @@ pub fn cleanup() {
 
 /// Запустить новую версию с теми же аргументами (окно этой закрывает вызывающий).
 pub fn restart() -> bool {
+    // AppImage: запускать сам AppImage-файл (уже новый), а не примонтированный бинарник
+    if let Some(p) = std::env::var_os("APPIMAGE") {
+        return Command::new(p).args(std::env::args_os().skip(1)).spawn().is_ok();
+    }
     let Ok(exe) = target_exe() else { return false };
     Command::new(exe).args(std::env::args_os().skip(1)).spawn().is_ok()
 }
@@ -418,18 +537,56 @@ mod tests {
     #[test]
     fn parses_github_answer() {
         let n = format!("GrazySAI-0.9.0-{}", suffix());
+        let ai = "GrazySAI-0.9.0-x86_64.AppImage";
         let body = format!(
             r#"{{"html_url":"https://github.com/grazyping/GrazySAI/releases/tag/v0.9.0","tag_name":"v0.9.0",
             "assets":[{{"name":"other.zip","digest":null,"browser_download_url":"https://x/other.zip"}},
-            {{"name":"{n}","digest":"sha256:abc","browser_download_url":"https://x/{n}"}}],
-            "body":"**GrazySAI 0.9.0**\r\n\r\n## English\r\n- \u0022New\u0022 \u2014 thing\r\n\r\n## Русский\r\n- Новое\r\n\r\n### Download"}}"#
+            {{"name":"{n}","digest":"sha256:abc","browser_download_url":"https://x/{n}"}},
+            {{"name":"{ai}","digest":"sha256:def","browser_download_url":"https://x/{ai}"}}],
+            "body":"**GrazySAI 0.9.0**\r\n\r\n## English\r\n- \u0022New\u0022 — thing\r\n\r\n## Русский\r\n- Новое\r\n\r\n### Download"}}"#
         );
         let r = parse_release(&body).unwrap();
         assert_eq!(r.version, "0.9.0");
         assert_eq!(r.page, "https://github.com/grazyping/GrazySAI/releases/tag/v0.9.0");
         assert_eq!(r.asset, Some((format!("https://x/{n}"), Some("abc".into()))));
+        assert_eq!(r.asset_appimage, Some((format!("https://x/{ai}"), Some("def".into()))));
         assert_eq!(notes_for(&r.notes, "en"), "- \"New\" — thing");
         assert_eq!(notes_for(&r.notes, "ru"), "- Новое");
+    }
+
+    /// `notes_for` берёт секцию языка интерфейса; нет её секции — английскую; нет ни одной
+    /// (старые выпуски с блоками через «---») — весь текст целиком.
+    #[test]
+    fn notes_for_picks_language_and_falls_back() {
+        let notes = "**GrazySAI 1.5.0**\n\n\
+            ## Русский\n- Первое\n\n\
+            ## English\n- First\n\n\
+            ## Deutsch\n- Erstes\n\n\
+            ## 日本語\n- 初\n";
+        assert_eq!(notes_for(notes, "ru"), "- Первое");
+        assert_eq!(notes_for(notes, "en"), "- First");
+        assert_eq!(notes_for(notes, "de"), "- Erstes");
+        assert_eq!(notes_for(notes, "ja"), "- 初");
+        // секции «## 한국어» нет → отдаём английскую
+        assert_eq!(notes_for(notes, "ko"), "- First");
+        // старый формат без «## »-заголовков → весь текст как есть
+        let old = "**GrazySAI 1.4.11**\n- по-русски\n\n---\n\n**GrazySAI 1.4.11**\n- in English\n";
+        assert_eq!(notes_for(old, "de"), old.trim());
+    }
+
+    /// AppImage-замена: новый файл встаёт на место работающего, временный `.new` исчезает.
+    #[test]
+    fn appimage_replace_swaps_file() {
+        let dir = std::env::temp_dir().join(format!("grazysai-appimage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let appimage = dir.join("GrazySAI-x86_64.AppImage");
+        std::fs::write(&appimage, b"old").unwrap();
+        let new = dir.join("update.AppImage");
+        std::fs::write(&new, b"new-version").unwrap();
+        replace_appimage(&new, &appimage).unwrap();
+        assert_eq!(std::fs::read(&appimage).unwrap(), b"new-version", "AppImage подменён");
+        assert!(!dir.join("GrazySAI-x86_64.AppImage.new").exists(), "временный файл убран переименованием");
+        std::fs::remove_dir_all(dir).ok();
     }
 
     /// Настоящее обновление с GitHub во временный файл (сеть): адрес, SHA-256, распаковка, подмена.

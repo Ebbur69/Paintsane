@@ -47,6 +47,40 @@ pub fn run(report: Option<PathBuf>) -> bool {
             Ok(format!("{dark} тёмных точек"))
         })),
         ("форматы: запись и чтение", Box::new(formats)),
+        ("спрайт-лист: атлас и JSON", Box::new(|d| {
+            let (fw, fh) = (32u32, 24u32);
+            let frames: Vec<Vec<u8>> = (0..3u8)
+                .map(|i| {
+                    let mut v = vec![0u8; (fw * fh * 4) as usize];
+                    for px in v.as_chunks_mut::<4>().0 {
+                        *px = [i.saturating_mul(80), 100, 200, 255];
+                    }
+                    v
+                })
+                .collect();
+            let png = d.join("атлас.png");
+            let json = d.join("атлас.json");
+            let (aw, ah, n) =
+                paint_formats::anim_export::sprite_sheet(&png, &json, fw, fh, 2, 1, 10, 0, frames.into_iter())?;
+            if n != 3 || (aw, ah) != (65, 49) {
+                return Err(format!("спрайт-лист: {n} кадров, атлас {aw}×{ah} (ждали 3, 65×49)").into());
+            }
+            let (lw, lh, px) = paint_core::io::load_image(&png)?;
+            if (lw, lh) != (aw, ah) {
+                return Err(format!("спрайт-лист: PNG {lw}×{lh}, ждали {aw}×{ah}").into());
+            }
+            let at = |x: u32, y: u32| -> u8 { px[((y * aw + x) * 4) as usize] };
+            if (at(0, 0), at(33, 0), at(0, 25)) != (0, 80, 160) {
+                return Err(format!("спрайт-лист: кадры не на местах: {} {} {}", at(0, 0), at(33, 0), at(0, 25)).into());
+            }
+            let text = std::fs::read_to_string(&json)?;
+            for needle in ["\"frames\"", "\"frame_count\": 3", "\"duration_ms\": 100", "\"x\": 33"] {
+                if !text.contains(needle) {
+                    return Err(format!("спрайт-лист: в JSON нет {needle}").into());
+                }
+            }
+            Ok(format!("{aw}×{ah} px, {n} кадров"))
+        })),
         ("сведение холста 4K, 8 слоёв (скорость)", Box::new(|_| {
             // около 130 МБ памяти: проверка идёт и на слабых машинах
             let mut doc = Document::new(3840, 2160);
