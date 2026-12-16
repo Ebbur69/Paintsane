@@ -752,6 +752,13 @@ impl PaintApp {
             ctx.request_repaint_after(Duration::from_millis(60));
             return;
         }
+        // the screen first: while many tiles still wait to be drawn, painting more would only
+        // pile up more of them, and the canvas shows the old picture in squares
+        if self.queue.len() > 384 {
+            self.autopaint = Some(run);
+            ctx.request_repaint();
+            return;
+        }
         let speed = Duration::from_millis(self.autopaint_ui.speed.max(1) as u64);
         // painting takes a share of the time, not a fixed slice of each frame: where drawing the
         // screen is slow (a browser, a big canvas) each frame paints longer, so it is not slow too
