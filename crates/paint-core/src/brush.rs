@@ -74,6 +74,10 @@ pub struct RealParams {
     /// Watercolour's flow (0..1): pigment spreading in the wet stroke, feathering into the
     /// paper and running into watercolour that is still wet.
     pub flow: f32,
+    /// A painting knife (`push > 0`): how much of the chosen colour is on the blade when the
+    /// stroke starts (0..1). A bare knife (0) only moves the paint it meets: it smears it along
+    /// and does nothing on an empty canvas, as a real knife does.
+    pub fill: f32,
 }
 
 impl RealParams {

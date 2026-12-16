@@ -2017,6 +2017,8 @@ struct PaintApp {
     update: update::Shared,
     show_update: bool,
     check_updates: bool,
+    /// The Real brushes tab has been put in once (a user who removes it does not get it back).
+    real_offered: bool,
     /// Тёмная тема интерфейса.
     dark_theme: bool,
     /// Окно истории открыто.
@@ -2348,6 +2350,7 @@ impl PaintApp {
             update: std::sync::Arc::new(std::sync::Mutex::new(update::State::Idle)),
             show_update: false,
             check_updates: true,
+            real_offered: false,
             dark_theme: false,
             show_history: false,
             pixel_grid: false,
@@ -2591,6 +2594,26 @@ app.open_canvas_dialog(d == "resolution")
             }
         }
         s.read_bool("check_updates", &mut self.check_updates);
+        // painting knives saved before they could be bare were the loaded kind: take their new
+        // settings (bare, smearing) from the preset of the same name
+        let presets = paint_brush::real_brushes();
+        for (i, b) in self.brushes.iter_mut().enumerate() {
+            let old_knife = b.brush.params.real.is_some_and(|r| r.push > 0.0) && s.f32(&format!("brush.{i}.real_fill")).is_none();
+            let Some(name) = b.brush.custom.clone().filter(|_| old_knife) else { continue };
+            if let Some((_, p)) = presets.iter().find(|(n, _)| tr(n) == name) {
+                b.brush.params.real = p.params.real;
+                b.brush.grain.tex = p.grain.tex.clone();
+                b.brush.grain.tex_strength = p.grain.tex_strength;
+            }
+        }
+        // the Real brushes tab is out from the start, also for those who had the program before it
+        s.read_bool("real_group_offered", &mut self.real_offered);
+        if !self.real_offered {
+            if !self.brushes.iter().any(|b| b.brush.params.real.is_some()) {
+                self.add_real_group(false);
+            }
+            self.real_offered = true;
+        }
         if let Some(h) = s.str("harmony").and_then(|v| v.parse::<u8>().ok()) {
             self.harmony = h.min(5);
         }
@@ -3105,6 +3128,7 @@ app.open_canvas_dialog(d == "resolution")
         s.set("gradient_reverse", self.grad_opts.reverse);
         s.set("gradient_s_curve", self.grad_opts.s_curve);
         s.set("check_updates", self.check_updates as u8);
+        s.set("real_group_offered", self.real_offered as u8);
         s.set("dark_theme", self.dark_theme as u8);
         s.set("auto_record", self.auto_record as u8);
         s.set("timelapse", self.tl_on as u8);
@@ -3425,18 +3449,7 @@ app.open_canvas_dialog(d == "resolution")
             }
             Some((g, 2)) => self.group_rename = Some((g, self.tool_groups[g].clone())),
             Some((_, 20)) => self.add_retro_group(),
-            Some((_, 24)) => {
-                // natural media of our own (paint_brush::real_brushes), in a group of their own
-                self.tool_groups.push(tr("Настоящие кисти").to_string());
-                let group = self.tool_groups.len() - 1;
-                for (name, mut brush) in paint_brush::real_brushes() {
-                    brush.custom = Some(tr(name).to_string());
-                    self.brushes.push(BrushTool { brush, key: None, reserved: None, before_restore: None, group, lib_id: None });
-                }
-                self.tool_group = group;
-                self.tool = Tool::Brush;
-                self.brush = self.brushes.iter().position(|b| b.group == group).unwrap_or(self.brush);
-            }
+            Some((_, 24)) => self.add_real_group(true),
             Some((g, 22)) => {
                 // a flat nib at a fixed angle: thin when moving along it, wide across it
                 for (name, angle, ratio, size, follow) in [("Лента", 45.0, 0.08, 40.0, false), ("Лента широкая", 30.0, 0.05, 90.0, false), ("Лента по мазку", 90.0, 0.12, 40.0, true)] {
@@ -5621,6 +5634,22 @@ app.open_canvas_dialog(d == "resolution")
     /// and as a brush texture (dark = paint).
     /// A tool group of old-school tools: the MS Paint spray can, Oekaki (PaintBBS / Shi-Painter)
     /// screentone pens, ordered dither and hard pixel pens.
+/// Natural media of our own (paint_brush::real_brushes) in a tab of their own; `open` switches
+    /// to it with its first brush.
+    fn add_real_group(&mut self, open: bool) {
+        self.tool_groups.push(tr("Настоящие кисти").to_string());
+        let group = self.tool_groups.len() - 1;
+        for (name, mut brush) in paint_brush::real_brushes() {
+            brush.custom = Some(tr(name).to_string());
+            self.brushes.push(BrushTool { brush, key: None, reserved: None, before_restore: None, group, lib_id: None });
+        }
+        if open {
+            self.tool_group = group;
+            self.tool = Tool::Brush;
+            self.brush = self.brushes.iter().position(|b| b.group == group).unwrap_or(self.brush);
+        }
+    }
+
     fn add_retro_group(&mut self) {
         // tone textures: ink where the pattern is black (tiles repeat over the canvas)
         let tone = |name: &str, n: usize, on: &dyn Fn(usize, usize) -> bool| -> Option<String> {

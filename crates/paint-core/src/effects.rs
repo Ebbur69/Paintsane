@@ -304,36 +304,63 @@ pub fn lay_relief(
         };
         height.set(x, y, (new * 255.0).round() as u8);
     }
-    // where the brush lifts, the dragged paint is left in a soft heap, most of it (some stays
-    // in the bristles): no paint disappears from the canvas by brushing it
-    if dragged > 0.0 && !erase {
+    // where the brush lifts, the dragged paint is left along the stroke's last stretch, thicker
+    // toward the end (a brush unloads as it slows and lifts, it does not drop a ball). What
+    // would stand higher than a thick stroke stays in the bristles: heaping it all in one
+    // brush-wide spot gave round lumps at every stroke's end.
+    if dragged > 0.0 && !erase && trail.len() > 1 {
         let end = trail[trail.len() - 1];
         let r = (params.diameter_at(end.pressure) * 0.5).max(1.0);
-        let at = |px: i32, py: i32| {
-            let (ox, oy) = (px as f32 + 0.5 - end.x, py as f32 + 0.5 - end.y);
-            let d2 = (ox * ox + oy * oy) / (r * r);
-            if d2 < 1.0 { (1.0 - d2).powi(2) } else { 0.0 }
-        };
-        let (x0, x1, y0, y1) = ((end.x - r).floor() as i32, (end.x + r).ceil() as i32, (end.y - r).floor() as i32, (end.y + r).ceil() as i32);
-        let mut total = 0.0;
-        for py in y0..=y1 {
-            for px in x0..=x1 {
-                total += at(px, py);
+        // the tail: points along the trail from the end back over a few brush widths
+        let reach = 6.0 * r;
+        let mut tail: Vec<(f32, f32, f32)> = Vec::new(); // x, y, how near the end (0..1)
+        let mut back = 0.0f32;
+        for w in trail.windows(2).rev() {
+            let (a, b) = (w[0], w[1]);
+            let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+            let n = (len / (r * 0.5).max(0.5)).ceil().max(1.0) as usize;
+            for k in 0..n {
+                let t = k as f32 / n as f32;
+                let d = back + len * t;
+                if d > reach {
+                    break;
+                }
+                tail.push((b.x + (a.x - b.x) * t, b.y + (a.y - b.y) * t, 1.0 - d / reach));
+            }
+            back += len;
+            if back > reach {
+                break;
             }
         }
-        if total > 0.0 {
-            let amount = dragged * 0.8 / total;
-            for py in y0.max(0)..=y1 {
-                for px in x0.max(0)..=x1 {
-                    let v = at(px, py) * amount;
-                    if v <= 0.0 {
-                        continue;
+        let mut add: HashMap<(i32, i32), f32> = HashMap::new();
+        for &(cx, cy, near) in &tail {
+            let rr = r * 0.8;
+            for py in (cy - rr).floor() as i32..=(cy + rr).ceil() as i32 {
+                for px in (cx - rr).floor() as i32..=(cx + rr).ceil() as i32 {
+                    let (ox, oy) = (px as f32 + 0.5 - cx, py as f32 + 0.5 - cy);
+                    let d2 = (ox * ox + oy * oy) / (rr * rr);
+                    if d2 < 1.0 {
+                        let v = (1.0 - d2).powi(2) * near;
+                        let e = add.entry((px, py)).or_insert(0.0);
+                        *e = e.max(v);
                     }
-                    let key = (px.div_euclid(TILE), py.div_euclid(TILE));
-                    backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
-                    let h = height.get(px, py) as f32 / 255.0;
-                    height.set(px, py, ((h + v).min(1.0) * 255.0).round() as u8);
                 }
+            }
+        }
+        let total: f32 = add.values().sum();
+        if total > 0.0 {
+            let amount = dragged * 0.5 / total;
+            // no higher than a thick stroke's ridge
+            let cap = thick * 0.25;
+            for ((px, py), w) in add {
+                let v = (w * amount).min(cap * w);
+                if v <= 0.0 || px < 0 || py < 0 {
+                    continue;
+                }
+                let key = (px.div_euclid(TILE), py.div_euclid(TILE));
+                backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
+                let h = height.get(px, py) as f32 / 255.0;
+                height.set(px, py, ((h + v).min(1.0) * 255.0).round() as u8);
             }
         }
     }

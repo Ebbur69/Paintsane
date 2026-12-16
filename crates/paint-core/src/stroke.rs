@@ -567,6 +567,10 @@ struct Pending {
     /// Real brushes: how much the dab skims over the valleys of the canvas and paint (0: it
     /// reaches everywhere): a light, dry brush only touches the peaks.
     skim: f32,
+    /// How much of the dab is laid (1: all): a painting knife lays only its share of what is on
+    /// the blade, an opaque colour over less of the canvas (not a thinner colour, which would
+    /// thin out the paint it lays it on).
+    amount: f32,
     /// Real brushes: which hair laid the dab (0: none, else the hair's index + 1).
     hair: u16,
 }
@@ -663,7 +667,8 @@ impl Stroke {
             last: None,
             bin_prev: None,
             hairs: None,
-            load_now: 1.0,
+            // a bare painting knife starts empty: it carries only the paint it picks up
+            load_now: params.real.filter(|r| r.push > 0.0).map_or(1.0, |r| r.fill.clamp(0.0, 1.0)),
             hair_tint: [1.0; 3],
             hair_paint: Vec::new(),
             hair_now: 0,
@@ -1055,7 +1060,7 @@ impl Stroke {
             self.dab_count += 1;
             let grain = if with_grain { self.dab_grain(q, diameter, shape.outer() + 1.0) } else { None };
             if self.is_mixing() {
-                self.pending.push(Pending { x: q.x, y: q.y, pressure: q.pressure, shape: shape.clone(), grain, color, tint: self.hair_tint, stamp: self.next_stamp.take(), skim: self.skim_now, hair: self.hair_now });
+                self.pending.push(Pending { x: q.x, y: q.y, pressure: q.pressure, shape: shape.clone(), grain, color, tint: self.hair_tint, stamp: self.next_stamp.take(), skim: self.skim_now, hair: self.hair_now, amount: 1.0 });
             } else {
                 self.queued.push(Placed::new(q, shape.clone(), density, grain));
             }
@@ -1095,8 +1100,15 @@ impl Stroke {
             // `paint_real`)
             let step = (self.at - self.last_at).max(0.0);
             self.last_at = self.at;
-            self.load_now *= (-step * (0.4 + 0.6 * p.pressure) / (r.load * self.params.size.max(1.0))).exp();
-            density *= 0.35 + 0.65 * self.load_now;
+            if r.push <= 0.0 {
+                self.load_now *= (-step * (0.4 + 0.6 * p.pressure) / (r.load * self.params.size.max(1.0))).exp();
+            }
+            if r.push > 0.0 {
+                // a knife lays only what it carries: `paint_real` scales each dab by what is on
+                // the blade when it gets there
+            } else {
+                density *= 0.35 + 0.65 * self.load_now;
+            }
             self.next_stamp = Some([p.x, p.y, diameter * 0.5, p.pressure]);
             // a light touch with little paint left skims the tops of the weave and the paint
             self.skim_now = (1.0 - p.pressure).powf(1.5) * (1.0 - self.load_now) * 0.9;
@@ -1287,6 +1299,9 @@ impl Stroke {
         let pick = self.params.mix.map_or(0.5, |m| 0.4 + 0.6 * m.blending as f64).clamp(0.0, 1.0);
         let open = real.open_seconds();
         let own = rgb.map(|c| c as f64 / 255.0);
+        // a painting knife moves any paint on the layer: dry or laid by other brushes it is
+        // stiffer, but the blade still scrapes it along
+        let knife = real.push > 0.0;
         let mut batch = std::mem::take(&mut self.pending);
         {
             // the canvas as it was before this stroke (Chu et al. 2010: a snapshot, so the brush
@@ -1311,10 +1326,13 @@ impl Stroke {
                     let (x, y) = ((cx + ox).floor() as i32, (cy + oy).floor() as i32);
                     let (bx, by) = (x.div_euclid(WET_BLOCK), y.div_euclid(WET_BLOCK));
                     let stamp = wet.tiles.get(&key_of(bx, by)).map_or(0, |t| t.0[index_of(bx, by)]);
-                    if stamp == 0 {
+                    if stamp == 0 && !knife {
                         continue;
                     }
-                    let w = (1.0 - clock.wrapping_sub(stamp) as f32 / open).max(0.0) as f64;
+                    let mut w = if stamp == 0 { 0.0 } else { (1.0 - clock.wrapping_sub(stamp) as f32 / open).max(0.0) as f64 };
+                    if knife {
+                        w = w.max(0.5);
+                    }
                     let Some(px) = px_at(x, y) else { continue };
                     let a = px[3] as f64 / ONE as f64;
                     if a <= 0.01 || w <= 0.0 {
@@ -1329,40 +1347,76 @@ impl Stroke {
             };
             let alpha = 1.0 - 0.75 * real.thin.clamp(0.0, 1.0) as f64;
             let mut stamp_under: Option<([f64; 3], f64)> = None;
+            // the knife's blade was empty before what it gathered at this stamp
+            let mut blade_empty = self.load_now < 0.05;
+            // a knife with nothing on its blade and no paint under it lays nothing at all
+            let mut empty: Vec<bool> = Vec::with_capacity(batch.len());
             for d in batch.iter_mut() {
                 if let Some([cx, cy, r, _]) = d.stamp {
                     // how far the brush moved since the last stamp, in its widths: what it picks
                     // up is per distance dragged, not per dab
+                    let dist = self.last_stamp.map_or(0.0, |(x, y)| (cx - x).hypot(cy - y));
                     self.moved_now = self.last_stamp.map_or(0.1, |(x, y)| ((cx - x).hypot(cy - y) / (2.0 * r).max(1.0)).min(1.0)) as f64;
+                    if knife {
+                        // the blade spends what it carries as it goes (here, in order with what it
+                        // picks up, not when the dabs were made)
+                        self.load_now *= (-dist / (real.load * self.params.size.max(1.0))).exp();
+                    }
                     self.last_stamp = Some((cx, cy));
                     stamp_under = sample(cx, cy, r * 0.6, 8);
+                    blade_empty = self.load_now < 0.05;
                     if let Some((_, wet_here)) = stamp_under {
                         // dragging through wet paint loads the brush a little
-                        self.load_now = (self.load_now + (wet_here * pick * 0.1 * self.moved_now) as f32).min(1.0);
+                        // (a knife's blade gathers the paint it meets: it is what it spreads)
+                        let gather = if knife { 0.9 } else { 0.1 };
+                        self.load_now = (self.load_now + (wet_here * pick * gather * self.moved_now) as f32).min(1.0);
                     }
                 }
                 // each hair has its own paint (slot 0: a brush without hairs), so what it picks
                 // up shows as streaks
-                let slot = d.hair as usize;
+                // (a knife has one blade, one paint)
+                let slot = if knife { 0 } else { d.hair as usize };
                 if self.hair_paint.len() <= slot {
                     self.hair_paint.resize(slot + 1, own);
                 }
-                let under = if d.hair > 0 { sample(d.x, d.y, (d.shape.outer() * 0.5).max(1.0), 4) } else { stamp_under };
+                let under = if d.hair > 0 && !knife { sample(d.x, d.y, (d.shape.outer() * 0.5).max(1.0), 4) } else { stamp_under };
                 let mut lay_rgb = self.hair_paint[slot];
+                empty.push(knife && self.load_now < 0.005);
                 if let Some((under, wet_here)) = under {
                     // what it lays is its paint mixed with the wet paint it drags...
                     // (a scraper, all push, lays mostly what it drags)
                     lay_rgb = crate::pigment::mix(lay_rgb, under, wet_here * pick * (0.6 + 0.4 * real.push as f64));
                     // ...and what it picks up stays in it
-                    let k = wet_here * pick * 0.08 * self.moved_now;
-                    if k > 1e-4 {
+                    // (a knife takes on the colour it gathers almost at once)
+                    let k = wet_here * pick * if knife { 0.9 } else { 0.08 } * self.moved_now;
+                    if knife && blade_empty {
+                        // an empty blade takes the colour it meets as it is
+                        self.hair_paint[slot] = under;
+                        lay_rgb = under;
+                    } else if k > 1e-4 {
                         let h = &mut self.hair_paint[slot];
                         *h = crate::pigment::mix(*h, under, k / (k + self.load_now.max(0.1) as f64));
                     }
                 }
                 let t = d.tint;
+                // a knife's dabs overlap many times: per dab only its share, so what it covers
+                // follows what is left on the blade (per distance, not per dab)
+                let share = if knife {
+                    let overlaps = (1.0 / (self.params.spacing.max(0.01) * 2.0)).max(1.0) as f64;
+                    1.0 - (1.0 - (self.load_now as f64).clamp(0.0, 1.0)).powf(1.0 / overlaps)
+                } else {
+                    1.0
+                };
+                d.amount = share as f32;
                 d.color = Some([0, 1, 2].map(|c| (lay_rgb[c] * t[c] as f64).clamp(0.0, 1.0) * alpha).into_iter().chain([alpha]).collect::<Vec<_>>().try_into().unwrap_or([0.0, 0.0, 0.0, 1.0]));
                 d.tint = [1.0; 3];
+            }
+            if empty.iter().any(|&e| e) {
+                let mut n = 0;
+                batch.retain(|_| {
+                    n += 1;
+                    !empty[n - 1]
+                });
             }
         }
         let mut changed = HashSet::new();
@@ -2350,7 +2404,7 @@ fn lay_batch(
                     if s == 0 {
                         continue;
                     }
-                    let mut cov = cov * s as f32 / ONE as f32;
+                    let mut cov = cov * s as f32 / ONE as f32 * d.amount;
                     if d.skim > 0.0 {
                         // the valleys (no paint, thin paint) are reached only when pressed
                         let h = hgt.map_or(0.0, |t| (t.0[i] as f32 / 255.0 / 0.6).min(1.0));

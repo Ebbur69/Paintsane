@@ -26,7 +26,9 @@ fn real_brushes_paint() {
             doc.live_finish(LiveStroke::new(vec![0], st, rgb));
         }
         let painted = (40..860).filter(|&x| doc.layers[0].pixels.get(x, y0 as i32) != white).count();
-        assert!(painted > 100, "{name} laid no paint");
+        // a bare painting knife lays no paint of its own: it only moves what is there
+        let bare = b.params.real.is_some_and(|r| r.push > 0.0 && r.fill == 0.0);
+        assert!(bare || painted > 100, "{name} laid no paint");
     }
     if let Ok(p) = std::env::var("REAL_PNG") {
         paint_core::io::save_png(std::path::Path::new(&p), w, h, &doc.flatten()).unwrap();
@@ -170,7 +172,7 @@ fn real_relief_wet_and_dry() {
         go(&mut doc, false, 0.3);
         let h = &doc.layers[0].height;
         let path_mean = |y0: i32, y1: i32| (y0..y1).map(|y| h.get(150, y) as f32).sum::<f32>() / (y1 - y0) as f32;
-        (thick, h.get(150, 150), path_mean(60, 100), path_mean(205, 222))
+        (thick, h.get(150, 150), path_mean(60, 100), path_mean(165, 222))
     };
     let (thick, wet_cross, wet_mid, wet_end) = run(false);
     let (_, dry_cross, dry_mid, dry_end) = run(true);
@@ -178,6 +180,95 @@ fn real_relief_wet_and_dry() {
     assert!(wet_cross <= thick + 4, "wet paint piled up instead of levelling: {wet_cross} vs {thick}");
     assert!(wet_cross + 10 < dry_cross, "wet and dry paint take the stroke alike: {wet_cross} vs {dry_cross}");
     assert!(dry_cross > thick, "paint over dry paint does not lie on top: {dry_cross} vs {thick}");
-    assert!(wet_end > dry_end + 2.0, "the levelled paint was not dragged to the end: {wet_end} vs {dry_end}");
+    assert!(wet_end > dry_end + 1.0, "the levelled paint was not dragged toward the end: {wet_end} vs {dry_end}");
     let _ = (wet_mid, dry_mid);
+}
+
+/// A bare painting knife moves paint and lays none of its own (as ArtRage's: nothing to smear,
+/// nothing happens); dragged out of a patch of paint it smears that paint along, thinning out.
+/// A loaded knife lays its colour.
+#[test]
+fn painting_knife_moves_paint() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let list = paint_brush::real_brushes();
+    let get = |n: &str| list.iter().find(|(name, _)| *name == n).unwrap().1.clone();
+    let (knife, loaded, flat) = (get("Мастихин"), get("Мастихин: масляный"), get("Масло: плоская"));
+    let drag = |doc: &mut Document, b: &paint_brush::Brush, rgb: [u8; 3], x0: f32, x1: f32| {
+        let mut st = b.stroke(None);
+        st.shape_colors = Some((rgb, [255, 255, 255]));
+        for i in 0..=60 {
+            st.add_point(InputPoint { x: x0 + (x1 - x0) * i as f32 / 60.0, y: 100.0, pressure: 0.8 });
+        }
+        doc.live_finish(LiveStroke::new(vec![0], st, rgb));
+    };
+    let alpha = |doc: &Document, x: i32| doc.layers[0].pixels.get(x, 100)[3];
+    // on an empty canvas the bare knife does nothing, the loaded one lays paint
+    let mut doc = Document::new(400, 200);
+    drag(&mut doc, &knife, [200, 30, 30], 40.0, 360.0);
+    assert!((40..360).all(|x| alpha(&doc, x) == 0), "a bare knife laid paint on an empty canvas");
+    drag(&mut doc, &loaded, [200, 30, 30], 40.0, 360.0);
+    assert!((60..340).filter(|&x| alpha(&doc, x) > 0).count() > 200, "a loaded knife laid no paint");
+    // a blue patch on the left, the bare knife (red chosen) dragged from it to the right
+    let mut doc = Document::new(400, 200);
+    for y in [80.0f32, 90.0, 100.0, 110.0, 120.0] {
+        let mut st = flat.stroke(None);
+        st.shape_colors = Some(([30, 60, 200], [255, 255, 255]));
+        for i in 0..=20 {
+            st.add_point(InputPoint { x: 30.0 + i as f32 * 5.0, y, pressure: 1.0 });
+        }
+        doc.live_finish(LiveStroke::new(vec![0], st, [30, 60, 200]));
+    }
+    assert_eq!(alpha(&doc, 200), 0);
+    drag(&mut doc, &knife, [200, 30, 30], 60.0, 360.0);
+    let px = doc.layers[0].pixels.get(150, 100);
+    assert!(px[3] > 0, "the knife smeared nothing past the patch");
+    assert!(px[2] > px[0], "the knife laid its own red instead of the blue it dragged: {px:?}");
+    // it thins out: less paint far from the patch than near it
+    let near: u32 = (135..160).map(|x| alpha(&doc, x) as u32).sum();
+    let far: u32 = (300..325).map(|x| alpha(&doc, x) as u32).sum();
+    assert!(far < near, "the smear did not thin out ({near} near, {far} far)");
+    if let Ok(p) = std::env::var("KNIFE_PNG") {
+        paint_core::io::save_png(std::path::Path::new(&p), 400, 200, &doc.flatten()).unwrap();
+    }
+}
+
+/// Many short strokes over wet paint (as "Paint from reference" lays them): the paint each
+/// one levels is spread along its end, not dropped in a ball, so no field of round lumps.
+#[test]
+fn short_strokes_leave_no_lumps() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let flat = paint_brush::real_brushes().into_iter().find(|(n, _)| *n == "Масло: плоская").unwrap().1;
+    let mut doc = Document::new(300, 300);
+    let mut seed = 12345u32;
+    let mut rnd = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        (seed >> 8) as f32 / (1u32 << 24) as f32
+    };
+    for _ in 0..150 {
+        let (x, y, a) = (40.0 + rnd() * 220.0, 40.0 + rnd() * 220.0, rnd() * 6.3);
+        let mut st = flat.stroke(None);
+        st.shape_colors = Some(([90, 140, 60], [255, 255, 255]));
+        for i in 0..=8 {
+            let t = i as f32 * 5.0;
+            st.add_point(InputPoint { x: x + a.cos() * t, y: y + a.sin() * t, pressure: 0.8 });
+        }
+        doc.live_finish(LiveStroke::new(vec![0], st, [90, 140, 60]));
+    }
+    let h = &doc.layers[0].height;
+    let (mut peak, mut sum, mut n) = (0u8, 0u64, 0u64);
+    for y in 40..260 {
+        for x in 40..260 {
+            let v = h.get(x, y);
+            peak = peak.max(v);
+            sum += v as u64;
+            n += 1;
+        }
+    }
+    let mean = sum as f32 / n as f32;
+    eprintln!("relief: mean {mean:.1}, peak {peak}");
+    if let Ok(p) = std::env::var("RELIEF_PNG") {
+        let px: Vec<u8> = (0..300).flat_map(|y| (0..300).map(move |x| (x, y))).flat_map(|(x, y)| { let v = h.get(x, y); [v, v, v, 255] }).collect();
+        paint_core::io::save_png(std::path::Path::new(&p), 300, 300, &px).unwrap();
+    }
+    assert!((peak as f32) < mean * 3.0 + 40.0, "round lumps: peak {peak} over a mean of {mean:.1}");
 }

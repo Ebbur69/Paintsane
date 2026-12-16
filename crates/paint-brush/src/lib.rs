@@ -184,24 +184,26 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
         ("Растушёвщик", hairy("~round", 50.0, 0.7, 0.9, 0.02, None, "", 0.0)),
         ("Гуашь", hairy("~flat", 40.0, 0.6, 0.08, 0.15, real(16.0, 0.2, 0.3).map(|r| RealParams { open: 20.0, edge: 0.15, ..r }), "~paper", 0.35)),
     ];
-    // painting knives: a flat blade that lays thick paint, pushes it into ridges at its sides
-    // and heaps it where it lifts off; they differ in paint, push and how much canvas shows
-    // (name, blade, thickness, push, blending, paint load, dry, thinners, canvas, grain)
-    for (name, tip, thick, push, blend, load, dry, thin, tex, grain) in [
-        ("Мастихин", "~knife", 0.9, 0.8, 0.3, 9.0, 0.2, 0.0, "", 0.0),
-        ("Мастихин: гладкий", "~blade", 0.4, 0.6, 0.6, 6.0, 0.1, 0.0, "~canvas", 0.3),
-        ("Мастихин: масляный", "~blade", 1.0, 0.95, 0.35, 12.0, 0.1, 0.0, "", 0.0),
-        ("Мастихин: сухой", "~knife", 0.5, 0.5, 0.2, 2.5, 0.8, 0.0, "~canvas", 0.65),
-        ("Мастихин: зернистый", "~knife", 0.7, 0.6, 0.3, 8.0, 0.3, 0.0, "~canvas", 0.85),
-        ("Мастихин: пятно", "~blade", 0.2, 0.3, 0.4, 4.0, 0.4, 0.6, "~paper", 1.0),
-        ("Скребок", "~blade", 0.04, 1.0, 0.95, 1.5, 0.0, 0.5, "", 0.0),
+    // painting knives: a flat blade that mostly moves the paint already on the canvas (ArtRage:
+    // the knife lays no paint, it smears where there is much and smudges where there is little,
+    // and thinned out it catches only the tops of the canvas weave); a loaded knife also lays
+    // the chosen colour, thick. They differ in paint, push and how much canvas shows.
+    // (name, blade, thickness, push, blending, paint load, dry, thinners, canvas, grain, colour on the blade)
+    for (name, tip, thick, push, blend, load, dry, thin, tex, grain, fill) in [
+        ("Мастихин", "~knife", 0.9, 0.8, 0.3, 3.0, 0.2, 0.0, "~canvas", 0.4, 0.0),
+        ("Мастихин: гладкий", "~blade", 0.4, 0.6, 0.6, 4.0, 0.1, 0.0, "~canvas", 0.3, 0.0),
+        ("Мастихин: масляный", "~blade", 1.0, 0.95, 0.35, 12.0, 0.1, 0.0, "", 0.0, 1.0),
+        ("Мастихин: сухой", "~knife", 0.5, 0.5, 0.2, 2.5, 0.8, 0.0, "~canvas", 0.65, 0.0),
+        ("Мастихин: зернистый", "~knife", 0.7, 0.6, 0.3, 3.0, 0.3, 0.0, "~canvas", 0.85, 0.0),
+        ("Мастихин: пятно", "~blade", 0.2, 0.3, 0.4, 4.0, 0.4, 0.6, "~paper", 1.0, 1.0),
+        ("Скребок", "~blade", 0.04, 1.0, 0.95, 1.5, 0.0, 0.5, "", 0.0, 0.0),
     ] {
         let mut b = ToolKind::Brush.new_brush();
         b.params.size = 48.0;
         b.params.min_size = 0.6;
         b.params.density_by_pressure = false;
         b.params.thickness = thick;
-        b.params.real = Some(RealParams { load, tint: 0.0, dry, open: 900.0, thin, push, ..Default::default() });
+        b.params.real = Some(RealParams { load, tint: 0.0, dry, open: 900.0, thin, push, fill, ..Default::default() });
         b.params.mix = Some(MixParams::new(blend, 0.0, 0.85));
         b.params.spacing = 0.05;
         b.grain.tip = Some(tip.to_string());
@@ -525,6 +527,9 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
         s.read_f32(&k("real_open"), &mut r.open);
         s.read_f32(&k("real_thin"), &mut r.thin);
         s.read_f32(&k("real_push"), &mut r.push);
+        // settings from before knives could be bare: the knife was loaded
+        r.fill = if r.push > 0.0 { 1.0 } else { 0.0 };
+        s.read_f32(&k("real_fill"), &mut r.fill);
         s.read_f32(&k("real_wear"), &mut r.wear);
         s.read_f32(&k("real_edge"), &mut r.edge);
         s.read_f32(&k("real_granulation"), &mut r.granulation);
@@ -630,6 +635,7 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
         s.set(&k("real_open"), r.open);
         s.set(&k("real_thin"), r.thin);
         s.set(&k("real_push"), r.push);
+        s.set(&k("real_fill"), r.fill);
         s.set(&k("real_wear"), r.wear);
         s.set(&k("real_edge"), r.edge);
         s.set(&k("real_granulation"), r.granulation);
