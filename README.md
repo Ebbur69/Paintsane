@@ -103,6 +103,12 @@ A tool group of brushes that behave like real paint (right-click a tool group ta
 - Colour themes, including your own. There is a theme code you can share, and *Hot Dog Stand*
   for fans of Windows 3.1.
 
+**From GrazySAI 1.4.11 and 1.5.0**
+
+- Crash recovery for each canvas, and safer saving through a temporary file.
+- Faster selection, fill, lasso, gradient and transform; huge strokes no longer freeze the program.
+- Sprite sheet export for animations.
+
 ## Why it is light on memory
 
 Paintsane is built to run on old computers and on an iPad:
