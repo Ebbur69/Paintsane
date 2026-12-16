@@ -19,6 +19,12 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Whether it changes anything: an Impasto of depth 0 is set aside (Paint from reference
+    /// lights its relief only when it stops) and is drawn as a layer without an effect.
+    pub fn active(&self) -> bool {
+        !matches!(self, Effect::Impasto { depth: 0, .. })
+    }
+
     /// Блок описания слоя в `.sai2`: метка и содержимое.
     pub fn to_block(&self) -> ([u8; 4], Vec<u8>) {
         match self {
@@ -750,19 +756,39 @@ fn impasto(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), dept
     // paint's own thickness where brushes laid one (pen pressure), else guessed from the
     // paint's cover and lightness
     let laid = !layer.height.tiles.is_empty();
-    let mut hgt = vec![0.0f32; (n * n) as usize];
+    // the paint and its thickness around the tile read once, by tile rows (a map lookup for
+    // each pixel of each layer was most of what drawing the screen cost); outside the canvas
+    // the nearest edge pixel stands in
+    let (rx0, ry0) = (clamp(x0, size.0), clamp(y0, size.1));
+    let (rx1, ry1) = (clamp(x0 + n - 1, size.0), clamp(y0 + n - 1, size.1));
+    let (rw, rh) = ((rx1 - rx0 + 1).max(1) as usize, (ry1 - ry0 + 1).max(1) as usize);
+    thread_local! {
+        // the buffers, kept per thread: drawing the screen calls this for every tile and layer
+        static SCRATCH: std::cell::RefCell<(Vec<crate::pixel::Px>, Vec<u8>, Vec<f32>, Vec<f32>, Vec<f32>)> = Default::default();
+    }
+    SCRATCH.with(|cell| {
+    let (pix, hts, hgt, rows, soft) = &mut *cell.borrow_mut();
+    pix.resize(rw * rh, [0; 4]);
+    layer.pixels.read_rect_into(rx0, ry0, rw, rh, pix);
+    if laid {
+        hts.resize(rw * rh, 0);
+        layer.height.read_rect_into(rx0, ry0, rw, rh, hts);
+    }
+    hgt.clear();
+    hgt.resize((n * n) as usize, 0.0);
     let mut any = false;
     for y in 0..n {
+        let ry = (clamp(y0 + y, size.1) - ry0).clamp(0, rh as i32 - 1) as usize;
         for x in 0..n {
-            let (cx, cy) = (clamp(x0 + x, size.0), clamp(y0 + y, size.1));
-            let p = layer.pixels.get(cx, cy);
+            let rx = (clamp(x0 + x, size.0) - rx0).clamp(0, rw as i32 - 1) as usize;
+            let p = pix[ry * rw + rx];
             let a = p[3] as f32 / 255.0;
             if a > 0.0 {
                 any = true;
                 let l = (p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11) / 32768.0 / a.max(1e-3);
                 hgt[(y * n + x) as usize] = if laid {
                     // the laid thickness, with a touch of the paint's own grain on it
-                    layer.height.get(cx, cy) as f32 / 255.0 * 0.55 + a * l * 0.05
+                    hts[ry * rw + rx] as f32 / 255.0 * 0.55 + a * l * 0.05
                 } else {
                     a * (0.45 + 0.55 * l)
                 };
@@ -772,17 +798,22 @@ fn impasto(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), dept
     if !any {
         return;
     }
-    // a 3×3 mean: the slope of single pixels would only be noise
-    let mut soft = vec![0.0f32; (n * n) as usize];
+    // a 3×3 mean (in two passes, rows then columns): the slope of single pixels would only be
+    // noise
+    rows.clear();
+    rows.resize((n * n) as usize, 0.0);
+    for y in 0..n {
+        for x in 1..n - 1 {
+            let i = (y * n + x) as usize;
+            rows[i] = hgt[i - 1] + hgt[i] + hgt[i + 1];
+        }
+    }
+    soft.clear();
+    soft.resize((n * n) as usize, 0.0);
     for y in 1..n - 1 {
         for x in 1..n - 1 {
-            let mut s = 0.0;
-            for dy in -1..=1 {
-                for dx in -1..=1 {
-                    s += hgt[((y + dy) * n + x + dx) as usize];
-                }
-            }
-            soft[(y * n + x) as usize] = s / 9.0;
+            let i = (y * n + x) as usize;
+            soft[i] = (rows[i - n as usize] + rows[i] + rows[i + n as usize]) / 9.0;
         }
     }
     let k = depth.min(100) as f32 / 100.0 * 14.0;
@@ -813,6 +844,7 @@ fn impasto(layer: &Layer, key: Key, buf: &mut [[f32; 4]], size: (i32, i32), dept
             }
         }
     }
+    });
 }
 
 #[cfg(test)]

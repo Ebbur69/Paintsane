@@ -318,3 +318,56 @@ fn relief_time() {
     }
     eprintln!("relief: {:?} a stroke", t.elapsed() / 5);
 }
+
+/// How long the screen takes to compose a canvas of many impasto layers (Paint from reference
+/// paints each step on a layer of its own, each lit as relief).
+#[test]
+fn impasto_layers_render_time() {
+    use paint_core::Document;
+    let mut doc = Document::new(1024, 768);
+    for l in 0..8 {
+        if l > 0 {
+            doc.add_layer("step");
+        }
+        let layer = doc.layers.last_mut().unwrap();
+        for y in 0..768 {
+            for x in 0..1024 {
+                if (x / 7 + y / 11 + l) % 3 != 0 {
+                    layer.pixels.set(x, y, [9000, 12000, 15000, 32768]);
+                    layer.height.set(x, y, ((x * 7 + y * 3 + l * 50) % 255) as u8);
+                }
+            }
+        }
+        layer.effect = Some(paint_core::effects::Effect::Impasto { depth: 50, light: 135 });
+    }
+    let mut out = vec![0u8; 64 * 64 * 4];
+    let t = std::time::Instant::now();
+    let mut n = 0;
+    for ky in 0..12 {
+        for kx in 0..16 {
+            doc.render_tile_into((kx, ky), &mut out);
+            n += 1;
+        }
+    }
+    eprintln!("impasto: {:?} a tile ({n} tiles, 8 layers)", t.elapsed() / n);
+    for l in doc.layers.iter_mut() {
+        l.effect = Some(paint_core::effects::Effect::Impasto { depth: 0, light: 135 });
+    }
+    let t = std::time::Instant::now();
+    for ky in 0..12 {
+        for kx in 0..16 {
+            doc.render_tile_into((kx, ky), &mut out);
+        }
+    }
+    eprintln!("set aside (depth 0): {:?} a tile", t.elapsed() / n);
+    for l in doc.layers.iter_mut() {
+        l.effect = None;
+    }
+    let t = std::time::Instant::now();
+    for ky in 0..12 {
+        for kx in 0..16 {
+            doc.render_tile_into((kx, ky), &mut out);
+        }
+    }
+    eprintln!("plain: {:?} a tile", t.elapsed() / n);
+}

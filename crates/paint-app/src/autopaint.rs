@@ -570,8 +570,14 @@ impl PaintApp {
                 start = true;
             }
             if pause {
-                if let Some(run) = self.autopaint.as_mut() {
+                if let Some(mut run) = self.autopaint.take() {
                     run.paused = !run.paused;
+                    if run.paused {
+                        self.show_relief(&run);
+                    } else {
+                        self.hide_relief(&run);
+                    }
+                    self.autopaint = Some(run);
                 }
             }
         });
@@ -695,13 +701,16 @@ impl PaintApp {
             self.selected = path;
         }
         // thick paint in relief on the paint layers
+        // (lit only once the painting stops: lighting the relief of every layer each time a tile
+        // is drawn made the screen fall far behind while it painted. Depth 0 keeps the effect
+        // in place but costs nothing, and keeps a stroke's relief from switching it on.)
         if self.autopaint_ui.impasto && matches!(painter_style, Style::Oil | Style::Impressionism) {
-            for (k, uid) in &sheets {
-                if matches!(k, Sheet::Under | Sheet::Paint | Sheet::Accents) {
-                    let mut p = Vec::new();
-                    if find_uid(&self.doc.layers, *uid, &mut p) {
-                        if let Some(l) = self.doc.layer_mut(&p) {
-                            l.effect = Some(paint_core::effects::Effect::Impasto { depth: 45, light: 135 });
+            for (_, uid) in &sheets {
+                let mut p = Vec::new();
+                if find_uid(&self.doc.layers, *uid, &mut p) {
+                    if let Some(l) = self.doc.layer_mut(&p) {
+                        if l.effect.is_none() {
+                            l.effect = Some(paint_core::effects::Effect::Impasto { depth: 0, light: 135 });
                         }
                     }
                 }
@@ -725,7 +734,49 @@ impl PaintApp {
 
     fn autopaint_stop(&mut self) {
         if let Some(run) = self.autopaint.take() {
+            self.show_relief(&run);
             self.status = trf("Нарисовано мазков: {0}", &[&run.strokes_done]);
+        }
+    }
+
+    /// The painting stopped (done, stopped or paused): the relief of its layers is lit, the
+    /// paint layers' with the painter's depth, the others' a little less.
+    fn show_relief(&mut self, run: &Run) {
+        let mut keys = Vec::new();
+        for (k, uid) in &run.sheets {
+            let mut p = Vec::new();
+            if !find_uid(&self.doc.layers, *uid, &mut p) {
+                continue;
+            }
+            if let Some(l) = self.doc.layer_mut(&p) {
+                if let Some(paint_core::effects::Effect::Impasto { depth: 0, light }) = l.effect {
+                    let depth = if matches!(k, Sheet::Under | Sheet::Paint | Sheet::Accents) { 45 } else { 30 };
+                    l.effect = Some(paint_core::effects::Effect::Impasto { depth, light });
+                    keys.extend(l.pixels.tiles.keys().copied());
+                }
+            }
+        }
+        if !keys.is_empty() {
+            self.invalidate(keys);
+            self.dirty = true;
+        }
+    }
+
+    /// Paused: the relief shows; going on: it is set aside again while painting.
+    fn hide_relief(&mut self, run: &Run) {
+        if !run.impasto {
+            return;
+        }
+        for (_, uid) in &run.sheets {
+            let mut p = Vec::new();
+            if !find_uid(&self.doc.layers, *uid, &mut p) {
+                continue;
+            }
+            if let Some(l) = self.doc.layer_mut(&p) {
+                if let Some(paint_core::effects::Effect::Impasto { light, .. }) = l.effect {
+                    l.effect = Some(paint_core::effects::Effect::Impasto { depth: 0, light });
+                }
+            }
         }
     }
 
@@ -779,6 +830,7 @@ impl PaintApp {
                         run.stroke = 0;
                     }
                     None => {
+                        self.show_relief(&run);
                         self.status = trf("Картина готова: {0} мазков", &[&run.strokes_done]);
                         self.thumbs.clear();
                         self.dirty = true;

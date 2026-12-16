@@ -2081,7 +2081,7 @@ impl Document {
                 if !l.visible || l.opacity <= 0.0 {
                     continue;
                 }
-                if l.mask.is_some() || l.effect.is_some() || l.paper.is_some() || l.styles.is_some() || l.adjust.is_some() || l.anim.is_some() {
+                if l.mask.is_some() || l.effect.as_ref().is_some_and(|e| e.active()) || l.paper.is_some() || l.styles.is_some() || l.adjust.is_some() || l.anim.is_some() {
                     return None;
                 }
                 if let Some(ch) = &l.children {
@@ -2124,7 +2124,7 @@ impl Document {
             let layer = &self.layers[0];
             if layer.visible && layer.opacity == 1.0 && layer.mode == crate::blend::BlendMode::Normal
                 && !layer.clipping && layer.children.is_none() && layer.mask.is_none()
-                && layer.paper.is_none() && layer.effect.is_none() && layer.styles.is_none()
+                && layer.paper.is_none() && !layer.effect.as_ref().is_some_and(|e| e.active()) && layer.styles.is_none()
                 && layer.adjust.is_none() && layer.anim.is_none() && layer.puppet.is_none()
                 && layer.vector.is_none() && layer.scene3d.is_none()
             {
@@ -2530,7 +2530,7 @@ fn render_group(layers: &[Layer], key: Key, backdrop: &mut [[f32; 4]], cx: &Rcx)
         }
         // обычный слой без маски, эффекта, бумаги, стиля и прикреплённых — прямо из плитки,
         // без промежуточного буфера (самый частый случай: на 4K с десятками слоёв — основное время)
-        if clips.is_empty() && base.children.is_none() && base.mask.is_none() && base.effect.is_none() && base.paper.is_none() && base.styles.is_none() {
+        if clips.is_empty() && base.children.is_none() && base.mask.is_none() && !base.effect.as_ref().is_some_and(|e| e.active()) && base.paper.is_none() && base.styles.is_none() {
             let Some(tile) = base.pixels.tiles.get(&key) else { continue };
             let op = base.opacity;
             // Единый диспетч (OPT-02): Normal и Multiply/Screen — векторные ядра
