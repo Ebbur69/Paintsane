@@ -752,23 +752,20 @@ impl PaintApp {
             ctx.request_repaint_after(Duration::from_millis(60));
             return;
         }
-        // the screen first: while many tiles still wait to be drawn, painting more would only
-        // pile up more of them, and the canvas shows the old picture in squares
-        if self.queue.len() > 384 {
-            self.autopaint = Some(run);
-            ctx.request_repaint();
-            return;
-        }
         let speed = Duration::from_millis(self.autopaint_ui.speed.max(1) as u64);
         // painting takes a share of the time, not a fixed slice of each frame: where drawing the
         // screen is slow (a browser, a big canvas) each frame paints longer, so it is not slow too
         let gap = run.last.map(|l| l.elapsed()).unwrap_or_default().min(Duration::from_millis(200));
-        let budget = match self.autopaint_ui.speed {
+        // while many tiles wait to be drawn, no more than the set speed: a longer frame would
+        // only paint more, pile up more tiles and make the next frame longer still (the canvas
+        // then shows the old picture in squares). It keeps painting, just not faster.
+        let behind = self.queue.len() > 1024;
+        let budget = if behind { speed } else { match self.autopaint_ui.speed {
             0..=5 => speed,
             6..=20 => speed.max(gap),
             21..=100 => speed.max(gap * 3),
             _ => speed.max(gap * 6),
-        };
+        } };
         let started = Instant::now();
         // with a selection, only inside it: the strokes outside are not painted at all
         let selected = !self.doc.selection.is_empty();

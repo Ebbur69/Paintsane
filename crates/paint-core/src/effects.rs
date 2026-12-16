@@ -218,7 +218,15 @@ pub fn lay_relief(
     // (the nearest dab, in radii), the pressure there and the offset across the stroke (for
     // the bristles' grooves); a dab's rim counts only at the stroke's outer edge, so a stroke
     // is one ridge-edged band, not a crust of dab rims
-    let mut own: HashMap<(i32, i32), (f32, f32, f32, f32)> = HashMap::new();
+    // (a dense grid over the stroke's bounds, not a map: a pixel's entry is found by index)
+    let rmax = trail.iter().map(|q| params.diameter_at(q.pressure) * 0.5).fold(0.5f32, f32::max) + 2.0;
+    let gx0 = (trail.iter().map(|q| q.x).fold(f32::MAX, f32::min) - rmax).floor() as i32;
+    let gy0 = (trail.iter().map(|q| q.y).fold(f32::MAX, f32::min) - rmax).floor() as i32;
+    let gx1 = (trail.iter().map(|q| q.x).fold(f32::MIN, f32::max) + rmax).ceil() as i32;
+    let gy1 = (trail.iter().map(|q| q.y).fold(f32::MIN, f32::max) + rmax).ceil() as i32;
+    let gw = (gx1 - gx0 + 1).max(1) as usize;
+    let gh = (gy1 - gy0 + 1).max(1) as usize;
+    let mut own: Vec<(f32, f32, f32, f32)> = vec![(f32::MAX, 0.0, 0.0, 0.0); gw * gh];
     let mut dab = |x: f32, y: f32, pressure: f32, dir: (f32, f32)| {
         let r = (params.diameter_at(pressure) * 0.5).max(0.5);
         let p = if params.size_by_pressure { 0.35 + 0.65 * pressure } else { pressure };
@@ -230,7 +238,11 @@ pub fn lay_relief(
                 if d >= 1.0 {
                     continue;
                 }
-                let e = own.entry((px, py)).or_insert((f32::MAX, 0.0, 0.0, 0.0));
+                let (ix, iy) = (px - gx0, py - gy0);
+                if ix < 0 || iy < 0 || ix as usize >= gw || iy as usize >= gh {
+                    continue;
+                }
+                let e = &mut own[iy as usize * gw + ix as usize];
                 if d < e.0 {
                     *e = (d, p, (dir.0 * oy - dir.1 * ox) / r, r);
                 }
@@ -246,6 +258,7 @@ pub fn lay_relief(
     // a real brush's paint runs out: so does its thickness
     let fade = params.real.filter(|r| r.load > 0.0).map(|r| r.load * params.size.max(1.0));
     let mut went = 0.0f32;
+    let mut since_dab = 0.0f32;
     let first = if trail.len() > 1 { heading(trail[0], trail[1]) } else { (1.0, 0.0) };
     dab(trail[0].x, trail[0].y, trail[0].pressure, first);
     for w in trail.windows(2) {
@@ -253,13 +266,26 @@ pub fn lay_relief(
         let dir = heading(a, b);
         let r = (params.diameter_at(a.pressure.max(b.pressure)) * 0.5).max(0.5);
         let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
-        let n = (len / (r * 0.3).max(0.5)).ceil().max(1.0) as usize;
-        for k in 1..=n {
-            let t = k as f32 / n as f32;
+        // a dab every 0.3 radii along the way, however close the trail's points are (a pen
+        // gives many: a dab at each was most of the time spent here)
+        let step = (r * 0.3).max(0.5);
+        let mut at = step - since_dab;
+        let mut last = None;
+        while at <= len {
+            let t = (at / len.max(1e-6)).clamp(0.0, 1.0);
             let left = fade.map_or(1.0, |f| (-(went + len * t) / f).exp());
             dab(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, (a.pressure + (b.pressure - a.pressure) * t) * left, dir);
+            last = Some(at);
+            at += step;
         }
+        since_dab = match last { Some(l) => len - l, None => since_dab + len };
         went += len;
+    }
+    // the stroke's very end
+    if trail.len() > 1 {
+        let (a, b) = (trail[trail.len() - 2], trail[trail.len() - 1]);
+        let left = fade.map_or(1.0, |f| (-went / f).exp());
+        dab(b.x, b.y, b.pressure * left, heading(a, b));
     }
     let wetness = |x: i32, y: i32| -> f32 {
         let Some((map, clock, open)) = wet else { return 1.0 };
@@ -272,13 +298,22 @@ pub fn lay_relief(
     };
     // paint the brush took off wet paint and has not yet put down
     let mut dragged = 0.0f32;
-    for ((x, y), (d, p, off, r)) in own {
+    // the heights under the stroke read once, worked on here and written back by tiles (not a
+    // tile lookup for each pixel's read and write: most of the time this took)
+    let mut hv = height.read_rect(gx0, gy0, gw, gh);
+    let (kx0, ky0) = (gx0.div_euclid(TILE), gy0.div_euclid(TILE));
+    let (kw, kh) = ((gx1.div_euclid(TILE) - kx0 + 1) as usize, (gy1.div_euclid(TILE) - ky0 + 1) as usize);
+    let mut touched = vec![false; kw * kh];
+    for (i, &(d, p, off, r)) in own.iter().enumerate() {
+        if d == f32::MAX {
+            continue;
+        }
+        let (x, y) = (gx0 + (i % gw) as i32, gy0 + (i / gw) as i32);
         if x < 0 || y < 0 {
             continue;
         }
-        let key = (x.div_euclid(TILE), y.div_euclid(TILE));
-        backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
-        let h = height.get(x, y) as f32 / 255.0;
+        touched[(y.div_euclid(TILE) - ky0) as usize * kw + (x.div_euclid(TILE) - kx0) as usize] = true;
+        let h = hv[i] as f32 / 255.0;
         // how much the stroke takes hold here: fully inside, easing to nothing at its edge
         let t = ((1.0 - d) / 0.45).clamp(0.0, 1.0);
         let cover = t * t * (3.0 - 2.0 * t);
@@ -302,7 +337,19 @@ pub fn lay_relief(
             dragged += (w * cover * (h - body).max(0.0) - gauss * excess * 0.4).max(0.0);
             (base + ridge).clamp(0.0, 1.0)
         };
-        height.set(x, y, (new * 255.0).round() as u8);
+        hv[i] = (new * 255.0).round() as u8;
+    }
+    for (ti, _) in touched.iter().enumerate().filter(|(_, t)| **t) {
+        let key = (kx0 + (ti % kw) as i32, ky0 + (ti / kw) as i32);
+        backup.entry(key).or_insert_with(|| height.tiles.get(&key).cloned());
+        let tile = height.tile_mut(key);
+        let (tx, ty) = (key.0 * TILE, key.1 * TILE);
+        let (xs, xe) = (gx0.max(tx), (gx0 + gw as i32).min(tx + TILE));
+        for y in gy0.max(ty)..(gy0 + gh as i32).min(ty + TILE) {
+            let row = ((y - ty) * TILE) as usize;
+            let o = (y - gy0) as usize * gw + (xs - gx0) as usize;
+            tile.0[row + (xs - tx) as usize..row + (xe - tx) as usize].copy_from_slice(&hv[o..o + (xe - xs) as usize]);
+        }
     }
     // where the brush lifts, the dragged paint is left along the stroke's last stretch, thicker
     // toward the end (a brush unloads as it slows and lifts, it does not drop a ball). What

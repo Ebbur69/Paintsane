@@ -1385,10 +1385,14 @@ impl Stroke {
                 if let Some((under, wet_here)) = under {
                     // what it lays is its paint mixed with the wet paint it drags...
                     // (a scraper, all push, lays mostly what it drags)
-                    lay_rgb = crate::pigment::mix(lay_rgb, under, wet_here * pick * (0.6 + 0.4 * real.push as f64));
+                    // (wet into wet the colours really meet: pigment mixing weighs a small share
+                    // by its square, so the share must be large enough to show, more for a
+                    // blending brush and when pressed into the paint)
+                    let press = 0.7 + 0.3 * d.pressure.clamp(0.0, 1.0) as f64;
+                    lay_rgb = crate::pigment::mix(lay_rgb, under, wet_here * (0.45 + 0.35 * pick) * press * (0.85 + 0.15 * real.push as f64));
                     // ...and what it picks up stays in it
                     // (a knife takes on the colour it gathers almost at once)
-                    let k = wet_here * pick * if knife { 0.9 } else { 0.08 } * self.moved_now;
+                    let k = wet_here * pick * if knife { 0.9 } else { 0.25 } * self.moved_now;
                     if knife && blade_empty {
                         // an empty blade takes the colour it meets as it is
                         self.hair_paint[slot] = under;

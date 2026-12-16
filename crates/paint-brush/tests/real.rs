@@ -272,3 +272,49 @@ fn short_strokes_leave_no_lumps() {
     }
     assert!((peak as f32) < mean * 3.0 + 40.0, "round lumps: peak {peak} over a mean of {mean:.1}");
 }
+
+/// Wet into wet: a red stroke across a wet blue one picks blue up and carries it on, as oil
+/// paint does (the colours mix where they meet and after); and how long the strokes take.
+#[test]
+fn wet_colours_mix() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let list = paint_brush::real_brushes();
+    for name in ["Масло: плоская", "Масло: круглая"] {
+        let b = list.iter().find(|(n, _)| *n == name).unwrap().1.clone();
+        let mut doc = Document::new(400, 300);
+        let go = |doc: &mut Document, rgb: [u8; 3], across: bool| {
+            let mut st = b.stroke(None);
+            st.shape_colors = Some((rgb, [255, 255, 255]));
+            for i in 0..=60 {
+                let t = 20.0 + i as f32 * 6.0;
+                let (x, y) = if across { (t, 150.0) } else { (150.0, t * 0.7) };
+                st.add_point(InputPoint { x, y, pressure: 1.0 });
+            }
+            let t0 = std::time::Instant::now();
+            doc.live_finish(LiveStroke::new(vec![0], st, rgb));
+            t0.elapsed()
+        };
+        let t1 = go(&mut doc, [30, 60, 220], false);
+        let t2 = go(&mut doc, [220, 30, 30], true);
+        let px = |x: i32| { let p = doc.layers[0].pixels.get(x, 150); [p[0] >> 8, p[1] >> 8, p[2] >> 8, p[3] >> 8] };
+        eprintln!("{name}: before {:?} cross {:?} after {:?} far {:?}; strokes {:?} {:?}", px(120), px(150), px(185), px(300), t1, t2);
+        if let Ok(p) = std::env::var("MIX_PNG") {
+            let l = &doc.layers[0].pixels;
+            let img: Vec<u8> = (0..300).flat_map(|y| (0..400).map(move |x| (x, y))).flat_map(|(x, y)| { let q = l.get(x, y); let a = q[3] as u32; [q, q, q, q].len(); let w = |c: u16| ((c as u32 * 255 + (32768 - a) * 255) / 32768).min(255) as u8; [w(q[0]), w(q[1]), w(q[2]), 255] }).collect();
+            paint_core::io::save_png(std::path::Path::new(&format!("{p}-{}.png", if name.contains("пл") { "flat" } else { "round" })), 400, 300, &img).unwrap();
+        }
+    }
+}
+
+/// How long the relief of a long stroke takes to lay (it is laid when the pen lifts).
+#[test]
+fn relief_time() {
+    let b = paint_brush::real_brushes().into_iter().find(|(n, _)| *n == "Масло: плоская").unwrap().1;
+    let trail: Vec<paint_core::InputPoint> = (0..400).map(|i| paint_core::InputPoint { x: 100.0 + i as f32 * 2.0, y: 300.0 + (i as f32 * 0.05).sin() * 100.0, pressure: 1.0 }).collect();
+    let mut h = paint_core::tile::HeightMap::default();
+    let t = std::time::Instant::now();
+    for _ in 0..5 {
+        paint_core::effects::lay_relief(&mut h, &trail, &b.params, None);
+    }
+    eprintln!("relief: {:?} a stroke", t.elapsed() / 5);
+}
