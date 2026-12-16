@@ -19,6 +19,7 @@ Paintsane 是 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MIT 许
 
 - 可在浏览器和 iPad 上运行（支持 Apple Pencil 压感和倾斜），可离线使用。
 - 一键生成延时摄影（PC 上为 GIF/MP4，浏览器中为 GIF）。
+- **真实笔刷**（新工具组）：鬃毛油画笔、画刀、水粉、水彩、色粉笔、炭笔和蜡笔。颜料沿笔画逐渐用尽，湿颜料会混合，厚涂随笔压隆起成浮雕，水彩会晕开并在干燥时形成深色边缘。
 - 灰度视图、像素完美的像素笔、从选区创建笔刷、沿弧线排列的文字、一次填充整个形状。
 - 最近使用的颜色和笔刷栏。
 - 可打开 .procreate 文件；可导入 MyPaint、Procreate、Photoshop、Krita 和 GIMP 笔刷。

@@ -20,6 +20,8 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 - **Windows:** download `Paintsane-windows.zip` from
   [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), unpack it and run
   `Paintsane.exe`. Nothing needs to be installed.
+- **Android:** download `Paintsane-android.apk` from the same
+  [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) page and install it.
 
 [![Paintsane in the browser: a painting with the brush, colour wheel, layers and tools](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
 
@@ -48,6 +50,25 @@ The highlights are below. **Everything that is new is listed in [CHANGES.md](CHA
 - Procreate and Photoshop **patterns** as paper textures for layers and brushes.
 - Text that **bends along an arc**.
 - Gradient Map filter and Clouds / Billows / Ridges noise.
+
+**Real brushes**
+
+A tool group of brushes that behave like real paint (right-click a tool group tab →
+*Real brushes*). The other brushes are not changed.
+- **Oil** with bristles (round, flat, filbert, rake, fan, dry brush), a blender and **gouache**.
+  The brush holds a load of paint that runs out along the stroke, and each bristle leaves its
+  own track.
+- **Painting knives** (smooth, oily, dry, grainy, stain) and a **scraper**. The knife pushes
+  paint to the sides and the end of the stroke.
+- **Impasto from pen pressure:** press harder and the paint gets thicker and stands in relief.
+  A knife levels wet paint into ridges and a heap where it lifts; on dry paint new paint stacks
+  on top.
+- **Wet and dry paint:** paint stays wet for a set time, and a new stroke picks up and mixes wet
+  paint. *Dry the layer* dries it all at once.
+- **Watercolour** (round, granulating): water carries the pigment and bleeds into wet paint
+  nearby, dark edges form where it dries last, and pigment settles in the paper's grain.
+- **Pastel, charcoal and wax crayon** that catch on the paper's grain and smudge.
+- Sliders for paint load, drying time, thinners, paint push, dark edge, granulation and flow.
 
 **Colour and effects**
 - **Colour harmonies** on the colour wheel (complementary, triadic and more).
@@ -94,6 +115,8 @@ Paintsane is built to run on old computers and on an iPad:
 - **The PC timelapse** writes to a file on a separate thread instead of keeping frames in
   memory.
 - **Languages are packed** inside the program. Only the one you use is unpacked.
+- **Real brushes stay small:** the impasto relief is stored in 8 bits per pixel, wetness
+  once per 4×4 pixels, and areas that are all the same are shared instead of copied.
 
 ## Building it yourself
 

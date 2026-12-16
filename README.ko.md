@@ -19,6 +19,7 @@ Paintsane은 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10(MIT 라이
 
 - 브라우저와 iPad에서 실행(Apple Pencil 필압·기울기 지원). 오프라인에서도 사용 가능.
 - 한 번 탭으로 타임랩스(PC는 GIF/MP4, 브라우저는 GIF).
+- **리얼 브러시**(새 도구 그룹): 털이 있는 유화 붓, 페인팅 나이프, 과슈, 수채화, 파스텔, 목탄, 크레용. 물감은 획을 따라 줄어들고, 젖은 물감은 섞이며, 두꺼운 물감은 필압에 따라 입체로 솟고, 수채화는 번지며 가장자리가 진하게 마릅니다.
 - 흑백 보기, 픽셀 퍼펙트 도트 펜, 선택 영역으로 브러시 만들기, 호를 따라 휘는 글자, 도형 전체 채우기.
 - 최근 사용한 색과 브러시 줄.
 - .procreate 파일 열기. MyPaint, Procreate, Photoshop, Krita, GIMP 브러시 가져오기.

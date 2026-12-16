@@ -49,6 +49,18 @@ Det står i [GrazySAI:s README](README.grazysai.md).
 - **Text som böjs** längs en cirkel (Textverktyget → Bend).
 - **Liquify:** knuffa, snurra, nyp och blås upp delar av bilden som våt färg.
 
+## Riktiga penslar
+
+En ny verktygsgrupp, *Riktiga penslar* (högerklicka på en verktygsgrupps flik för att lägga till den). Bara de här penslarna har färgfysiken nedan. Allt annat målar som förut.
+
+- **Olja** med borst: rund, platt, filbert, kratta, solfjäder och torr pensel, plus en blandpensel och **gouache**. Penseln rymmer en mängd färg som tar slut längs draget, varje borststrå lämnar sitt eget spår, och förtunnad färg blir mer genomskinlig och plattare.
+- **Palettknivar:** slät, oljig, torr, kornig och fläck, plus en **skrapa**. Kniven skjuter färgen åt sidorna och till slutet av draget i stället för att bara släta ut den.
+- **Impasto från pennans tryck:** ju hårdare du trycker, desto tjockare färg. Reliefen syns genom lagereffekten Impasto, som ett drag slår på (och ångra slår av igen). Över våt färg jämnar penseln ut den, och färgen den flyttar hamnar i kanterna och i en hög där penseln lyfts. Över torr färg läggs ny färg ovanpå.
+- **Våt färg:** varje lager minns var färgen är våt. Ett drag tar upp våt färg och blandar den; torr färg täcks bara över. *Torktid, s* ställer in tiden och *Torka lagret* torkar allt på en gång.
+- **Akvarell:** rund och granulerande. Vattnet för pigmentet genom draget och in i våt färg bredvid (*Vattenflöde*), kanten som torkar sist blir mörkare (*Mörk kant*), och pigmentet lägger sig i pappersstrukturens gropar (*Granulering*). Torr färg behåller en skarp kant.
+- **Pastell, kol och vaxkrita:** fastnar i pappersstrukturen, nöts ner och kan gnuggas ut.
+- Penslarna och papperstexturerna görs i koden. Inget är kopierat från andra program.
+
 ## Filter och effekter
 
 - **Gradient Map** (gradientkarta)
@@ -120,6 +132,7 @@ Det står i [GrazySAI:s README](README.grazysai.md).
   på skärmen, begränsar ångra till 128 MB och stänger av timelapsen.
 - Timelapsen i webbläsaren sparar små packade bilder och växer aldrig utan gräns.
 - Språken ligger packade i programmet. Bara det du använder packas upp.
+- **Riktiga penslar drar lite minne:** impasto-reliefen lagras med 8 bitar per pixel, vätan en gång per 4×4 pixlar, och rutor som har samma värde överallt delas. Ångra för ett drag sparar bara rutorna som ändrades.
 
 ## Hjälp och feedback
 

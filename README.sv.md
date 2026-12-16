@@ -19,6 +19,7 @@ Paintsane är en **ändrad version av [GrazySAI](https://github.com/grazyping/Gr
 
 - Körs i webbläsaren och på iPad, med tryck och lutning från Apple Pencil. Fungerar utan internet.
 - Timelapse med ett tryck (GIF/MP4 på PC, GIF i webbläsaren).
+- **Riktiga penslar** (ny verktygsgrupp): olja med borst, palettknivar, gouache, akvarell, pastell, kol och vaxkrita. Färgen tar slut längs draget, våt färg blandas, tjock färg reser sig i relief efter pennans tryck, och akvarell flyter ut och torkar med mörka kanter.
 - Gråskalevy, pixelpenna med pixel perfect, penslar från en markering, text längs en båge och fyllning av en hel form.
 - En rad med dina senaste färger och penslar.
 - Öppnar .procreate-filer. Importerar penslar från MyPaint, Procreate, Photoshop, Krita och GIMP.

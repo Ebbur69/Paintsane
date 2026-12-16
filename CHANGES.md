@@ -49,6 +49,28 @@ brushes, layers, selections, rulers, 3D reference, plugins and so on) is still t
 - **Text that bends** along a circle (Text tool → Bend).
 - **Liquify:** push, twirl, pinch and bloat parts of the picture like wet paint.
 
+## Real brushes
+
+A new tool group, *Real brushes* (right-click a tool group tab to add it). Only these brushes
+have the paint physics below. Everything else paints as before.
+
+- **Oil** with bristles: round, flat, filbert, rake, fan and dry brush, plus a blender and
+  **gouache**. The brush holds a load of paint that runs out along the stroke, each bristle
+  leaves its own track, and thinned paint is more transparent and flatter.
+- **Painting knives:** smooth, oily, dry, grainy and stain, plus a **scraper**. The knife pushes
+  paint to the sides and the end of the stroke instead of only smoothing it.
+- **Impasto from pen pressure:** the harder you press, the thicker the paint. The relief shows
+  through the Impasto layer effect, which a stroke switches on (and undo switches off again).
+  Over wet paint the brush levels it, and the paint it moves goes to the ridges and to a heap
+  where the brush lifts. Over dry paint new paint stacks on top.
+- **Wet paint:** each layer remembers where paint is wet. A stroke picks up wet paint and mixes
+  it; dry paint is only covered. *Drying, s* sets the time and *Dry the layer* dries it all.
+- **Watercolour:** round and granulating. Water carries the pigment through the stroke and into
+  wet paint nearby (*Flow*), the edge that dries last turns darker (*Dark edge*), and pigment
+  settles in the paper's valleys (*Granulation*). Dry paint keeps a sharp edge.
+- **Pastel, charcoal and wax crayon:** they catch on the paper's grain, wear down and smudge.
+- The brushes and paper textures are made in code. No assets are copied from other programs.
+
 ## Filters and effects
 
 - **Gradient Map**
@@ -122,6 +144,9 @@ brushes, layers, selections, rulers, 3D reference, plugins and so on) is still t
   screen, caps undo at 128 MB and turns the timelapse off.
 - The browser timelapse stores small packed frames and never grows without end.
 - Languages are packed inside the program. Only the one you use is unpacked.
+- **Real brushes use little memory:** the impasto relief is 8 bits per pixel, wetness is kept
+  once per 4×4 pixels, and tiles that are all one value are shared. Undo for a stroke stores only
+  the tiles it changed.
 
 ## Help and feedback
 

@@ -19,6 +19,7 @@ Paintsane est une **version modifiée de [GrazySAI](https://github.com/grazyping
 
 - Fonctionne dans le navigateur et sur iPad, avec la pression et l’inclinaison de l’Apple Pencil. Fonctionne hors ligne.
 - Timelapse en un geste (GIF/MP4 sur PC, GIF dans le navigateur).
+- **Vrais pinceaux** (nouveau groupe d'outils) : huile à poils, couteaux à peindre, gouache, aquarelle, pastel, fusain et craie grasse. La peinture s'épuise le long du trait, la peinture fraîche se mélange, la peinture épaisse forme un relief selon la pression du stylet, et l'aquarelle diffuse et sèche avec des bords sombres.
 - Vue en niveaux de gris, crayon pixel « pixel perfect », pinceau créé à partir d’une sélection, texte en arc, remplissage d’une forme entière.
 - Une rangée avec vos couleurs et pinceaux récents.
 - Ouvre les fichiers .procreate. Importe les pinceaux de MyPaint, Procreate, Photoshop, Krita et GIMP.
