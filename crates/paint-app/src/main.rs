@@ -15699,6 +15699,10 @@ impl PaintApp {
                 ui.label(egui::RichText::new(t).color(Color32::from_rgb(160, 70, 20)));
                 ui.separator();
             };
+            // low screens (an iPad in landscape, a small laptop): the settings scroll and the
+            // OK / Cancel row below stays in view (as GrazySAI 1.4.11 does)
+            let max_h = (ctx.screen_rect().height() - 150.0).max(220.0);
+            egui::ScrollArea::vertical().max_height(max_h).show(ui, |ui| {
             head(ui, tr("Общие"));
             ui.checkbox(&mut o.dbl_props, tr("Двойной щелчок по слою открывает свойства"));
             ui.checkbox(&mut o.swap_zoom, tr("Колесо мыши масштабирует наоборот"));
@@ -15804,6 +15808,7 @@ impl PaintApp {
                     }
                 });
             }).response.on_hover_text(tr("Кто сведает слои при показе холста: процессор, видеокарта или авто по замеру. На слабом процессоре видеокарта разгружает ядра и убирает джиттер. Сохранение всегда считает процессор."));
+            });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ok = ui.button("OK").clicked();
