@@ -207,19 +207,51 @@ pub fn lay_relief(
     params: &crate::brush::BrushParams,
     wet: Option<(&crate::tile::MaskMap, u16, f32)>,
 ) -> Vec<(Key, Option<crate::tile::Tile<u8>>)> {
-    use std::collections::HashMap;
+    let mut backup = std::collections::HashMap::new();
     let erase = params.erase;
+    let push = if erase { 0.0 } else { params.real.map_or(0.0, |r| r.push.clamp(0.0, 1.0)) };
+    if push > 0.0 && !trail.is_empty() {
+        push_paint(height, trail, params, relief_thickness(params), push, &mut backup);
+    }
+    let dragged = relief_part(height, trail, 0..trail.len(), usize::MAX, params, wet, &mut crate::tile::HeightMap::default(), &mut backup);
+    relief_heap(height, trail, params, dragged, &mut backup);
+    backup.into_iter().collect()
+}
+
+/// How thick the brush lays its paint (0: no relief); an eraser scrapes all of it.
+pub fn relief_thickness(params: &crate::brush::BrushParams) -> f32 {
     // thinned paint lies flatter
     let thin = params.real.map_or(0.0, |r| r.thin.clamp(0.0, 1.0));
-    let thick = if erase { 1.0 } else { params.thickness.clamp(0.0, 1.0) * (1.0 - 0.8 * thin) };
-    if trail.is_empty() || thick <= 0.0 {
-        return Vec::new();
+    if params.erase { 1.0 } else { params.thickness.clamp(0.0, 1.0) * (1.0 - 0.8 * thin) }
+}
+
+/// Part of `lay_relief`, so that the relief can be laid while the stroke is drawn: the dabs
+/// along `trail[window]` decide each pixel's place in the stroke; a pixel is laid once (`done`
+/// marks those laid), and not while its nearest dab is at point `ahead` or later of the trail
+/// (the brush may yet come nearer there). Returns the paint levelled off and not yet put down
+/// (`relief_heap` leaves it at the end).
+pub fn relief_part(
+    height: &mut crate::tile::HeightMap,
+    trail: &[crate::stroke::InputPoint],
+    window: std::ops::Range<usize>,
+    ahead: usize,
+    params: &crate::brush::BrushParams,
+    wet: Option<(&crate::tile::MaskMap, u16, f32)>,
+    done: &mut crate::tile::HeightMap,
+    backup: &mut std::collections::HashMap<Key, Option<crate::tile::Tile<u8>>>,
+) -> f32 {
+    let erase = params.erase;
+    let thick = relief_thickness(params);
+    let window = window.start.min(trail.len())..window.end.min(trail.len());
+    if window.is_empty() || thick <= 0.0 {
+        return 0.0;
     }
-    let push = if erase { 0.0 } else { params.real.map_or(0.0, |r| r.push.clamp(0.0, 1.0)) };
-    let mut backup: HashMap<Key, Option<crate::tile::Tile<u8>>> = HashMap::new();
-    if push > 0.0 {
-        push_paint(height, trail, params, thick, push, &mut backup);
-    }
+    // the distance along the stroke to the window (a real brush's paint runs out with it)
+    let before: f32 = trail[..=window.start].windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum();
+    let trail = &trail[window.clone()];
+    let base = window.start;
+    // the whole stroke at once: no pixel can be laid twice, nothing to keep track of
+    let track = !(ahead == usize::MAX && done.tiles.is_empty());
     // the stroke's own shape first: at each pixel its distance from the stroke's middle line
     // (the nearest dab, in radii), the pressure there and the offset across the stroke (for
     // the bristles' grooves); a dab's rim counts only at the stroke's outer edge, so a stroke
@@ -232,8 +264,8 @@ pub fn lay_relief(
     let gy1 = (trail.iter().map(|q| q.y).fold(f32::MIN, f32::max) + rmax).ceil() as i32;
     let gw = (gx1 - gx0 + 1).max(1) as usize;
     let gh = (gy1 - gy0 + 1).max(1) as usize;
-    let mut own: Vec<(f32, f32, f32, f32)> = vec![(f32::MAX, 0.0, 0.0, 0.0); gw * gh];
-    let mut dab = |x: f32, y: f32, pressure: f32, dir: (f32, f32)| {
+    let mut own: Vec<(f32, f32, f32, f32, u32)> = vec![(f32::MAX, 0.0, 0.0, 0.0, 0); gw * gh];
+    let mut dab = |x: f32, y: f32, pressure: f32, dir: (f32, f32), at: usize| {
         let r = (params.diameter_at(pressure) * 0.5).max(0.5);
         let p = if params.size_by_pressure { 0.35 + 0.65 * pressure } else { pressure };
         let (x0, x1, y0, y1) = ((x - r).floor() as i32, (x + r).ceil() as i32, (y - r).floor() as i32, (y + r).ceil() as i32);
@@ -250,7 +282,7 @@ pub fn lay_relief(
                 }
                 let e = &mut own[iy as usize * gw + ix as usize];
                 if d < e.0 {
-                    *e = (d, p, (dir.0 * oy - dir.1 * ox) / r, r);
+                    *e = (d, p, (dir.0 * oy - dir.1 * ox) / r, r, at as u32);
                 }
             }
         }
@@ -263,11 +295,12 @@ pub fn lay_relief(
     };
     // a real brush's paint runs out: so does its thickness
     let fade = params.real.filter(|r| r.load > 0.0).map(|r| r.load * params.size.max(1.0));
-    let mut went = 0.0f32;
+    let mut went = before;
     let mut since_dab = 0.0f32;
     let first = if trail.len() > 1 { heading(trail[0], trail[1]) } else { (1.0, 0.0) };
-    dab(trail[0].x, trail[0].y, trail[0].pressure, first);
-    for w in trail.windows(2) {
+    let left0 = fade.map_or(1.0, |f| (-went / f).exp());
+    dab(trail[0].x, trail[0].y, trail[0].pressure * left0, first, base);
+    for (wi, w) in trail.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let dir = heading(a, b);
         let r = (params.diameter_at(a.pressure.max(b.pressure)) * 0.5).max(0.5);
@@ -280,18 +313,18 @@ pub fn lay_relief(
         while at <= len {
             let t = (at / len.max(1e-6)).clamp(0.0, 1.0);
             let left = fade.map_or(1.0, |f| (-(went + len * t) / f).exp());
-            dab(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, (a.pressure + (b.pressure - a.pressure) * t) * left, dir);
+            dab(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, (a.pressure + (b.pressure - a.pressure) * t) * left, dir, base + wi + 1);
             last = Some(at);
             at += step;
         }
         since_dab = match last { Some(l) => len - l, None => since_dab + len };
         went += len;
     }
-    // the stroke's very end
+    // the stroke's very end (of the window)
     if trail.len() > 1 {
         let (a, b) = (trail[trail.len() - 2], trail[trail.len() - 1]);
         let left = fade.map_or(1.0, |f| (-went / f).exp());
-        dab(b.x, b.y, b.pressure * left, heading(a, b));
+        dab(b.x, b.y, b.pressure * left, heading(a, b), base + trail.len() - 1);
     }
     let wetness = |x: i32, y: i32| -> f32 {
         let Some((map, clock, open)) = wet else { return 1.0 };
@@ -310,13 +343,19 @@ pub fn lay_relief(
     let (kx0, ky0) = (gx0.div_euclid(TILE), gy0.div_euclid(TILE));
     let (kw, kh) = ((gx1.div_euclid(TILE) - kx0 + 1) as usize, (gy1.div_euclid(TILE) - ky0 + 1) as usize);
     let mut touched = vec![false; kw * kh];
-    for (i, &(d, p, off, r)) in own.iter().enumerate() {
-        if d == f32::MAX {
+    for (i, &(d, p, off, r, at)) in own.iter().enumerate() {
+        if d == f32::MAX || at as usize >= ahead {
             continue;
         }
         let (x, y) = (gx0 + (i % gw) as i32, gy0 + (i / gw) as i32);
         if x < 0 || y < 0 {
             continue;
+        }
+        if track {
+            if done.get(x, y) != 0 {
+                continue;
+            }
+            done.set(x, y, 1);
         }
         touched[(y.div_euclid(TILE) - ky0) as usize * kw + (x.div_euclid(TILE) - kx0) as usize] = true;
         let h = hv[i] as f32 / 255.0;
@@ -357,6 +396,21 @@ pub fn lay_relief(
             tile.0[row + (xs - tx) as usize..row + (xe - tx) as usize].copy_from_slice(&hv[o..o + (xe - xs) as usize]);
         }
     }
+    dragged
+}
+
+/// Where the brush lifts: the paint it levelled off and dragged along (`dragged`, from
+/// `relief_part`) is left along the stroke's last stretch.
+pub fn relief_heap(
+    height: &mut crate::tile::HeightMap,
+    trail: &[crate::stroke::InputPoint],
+    params: &crate::brush::BrushParams,
+    dragged: f32,
+    backup: &mut std::collections::HashMap<Key, Option<crate::tile::Tile<u8>>>,
+) {
+    use std::collections::HashMap;
+    let erase = params.erase;
+    let thick = relief_thickness(params);
     // where the brush lifts, the dragged paint is left along the stroke's last stretch, thicker
     // toward the end (a brush unloads as it slows and lifts, it does not drop a ball). What
     // would stand higher than a thick stroke stays in the bristles: heaping it all in one
@@ -417,7 +471,6 @@ pub fn lay_relief(
             }
         }
     }
-    backup.into_iter().collect()
 }
 
 /// Watercolour as it dries (Curtis et al. 1997, the look; Lei & Chang 2004, done per pixel):

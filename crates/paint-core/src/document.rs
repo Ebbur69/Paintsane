@@ -117,11 +117,20 @@ pub struct LiveStroke {
     /// (0: no clock, each stroke counts as two seconds).
     pub seconds: f64,
     originals: HashMap<Key, Option<Tile<Px>>>,
+    /// The relief laid while the stroke is drawn: up to which point of the trail, the height
+    /// tiles before it (for undo), the paint levelled off so far, and the layer's effect before
+    /// it switched Impasto on.
+    relief_at: usize,
+    relief_backup: HashMap<Key, Option<Tile<u8>>>,
+    relief_dragged: f32,
+    relief_effect: Option<Option<crate::effects::Effect>>,
+    /// The pixels whose relief is laid (1), so that none is laid twice.
+    relief_done: crate::tile::HeightMap,
 }
 
 impl LiveStroke {
     pub fn new(path: Vec<usize>, stroke: Stroke, rgb: [u8; 3]) -> Self {
-        Self { path, stroke, rgb, seconds: 0.0, originals: HashMap::new() }
+        Self { path, stroke, rgb, seconds: 0.0, originals: HashMap::new(), relief_at: 0, relief_backup: HashMap::new(), relief_dragged: 0.0, relief_effect: None, relief_done: crate::tile::HeightMap::default() }
     }
 }
 
@@ -340,7 +349,81 @@ impl Document {
 
     /// Показывает на слое новые отпечатки незавершённого штриха. Возвращает изменившиеся плитки.
     pub fn live_update(&mut self, live: &mut LiveStroke) -> Vec<Key> {
-        self.live_paint(live, false)
+        let mut keys = self.live_paint(live, false);
+        keys.extend(self.live_relief(live, false));
+        keys
+    }
+
+    /// The paint's thickness laid as the stroke goes (it used to appear only when the pen
+    /// lifted, all at once): each time, the part of the trail that the brush has left behind by
+    /// two of its widths, so what comes next no longer changes it; `finish`: the rest, and the
+    /// levelled paint left where the brush lifts. Not for a painting knife, whose paint is
+    /// pushed along the whole stroke at once, nor an eraser (laid when the pen lifts). Returns
+    /// the tiles to draw again.
+    fn live_relief(&mut self, live: &mut LiveStroke, finish: bool) -> Vec<Key> {
+        let p = &live.stroke.params;
+        let knife = p.real.is_some_and(|r| r.push > 0.0);
+        if p.erase || knife || crate::effects::relief_thickness(p) <= 0.0 {
+            return Vec::new();
+        }
+        let trail = &live.stroke.trail;
+        let n = trail.len();
+        if n == 0 || (!finish && n < 2) {
+            return Vec::new();
+        }
+        let reach = p.diameter_at(1.0).max(2.0) * 1.0 + 4.0;
+        // back along the trail from point `i` until `len` of it lies behind: that point
+        let back = |i: usize, len: f32| -> usize {
+            let mut k = i;
+            let mut went = 0.0;
+            while k > 0 && went < len {
+                went += (trail[k].x - trail[k - 1].x).hypot(trail[k].y - trail[k - 1].y);
+                k -= 1;
+            }
+            k
+        };
+        let hi = if finish { n } else { back(n - 1, reach) };
+        let at = live.relief_at;
+        if hi <= at {
+            return Vec::new();
+        }
+        // not every frame for a step of a pixel or two: at least a quarter of the brush
+        let step: f32 = trail[at.max(1) - 1..hi].windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y)).sum();
+        if !finish && step < p.diameter_at(1.0) * 0.25 {
+            return Vec::new();
+        }
+        let window = back(at, reach)..if finish { n } else { (hi + 1).max(n.min(hi + 64)).min(n) };
+        let Some(layer) = self.layer_mut(&live.path) else { return Vec::new() };
+        let clock = wet_now(layer, live.seconds);
+        let wet = p.real.filter(|r| r.load > 0.0).map(|r| (&layer.wet, clock, r.open_seconds()));
+        let before: std::collections::HashSet<Key> = live.relief_backup.keys().copied().collect();
+        let mut fresh: HashMap<Key, Option<Tile<u8>>> = HashMap::new();
+        let ahead = if finish { usize::MAX } else { hi };
+        live.relief_dragged += crate::effects::relief_part(&mut layer.height, trail, window, ahead, p, wet, &mut live.relief_done, &mut fresh);
+        if finish {
+            crate::effects::relief_heap(&mut layer.height, trail, p, live.relief_dragged, &mut fresh);
+        }
+        live.relief_at = hi;
+        // the relief shows through the Impasto effect: switch it on the first time
+        if p.thickness > 0.0 && layer.effect.is_none() && live.relief_effect.is_none() {
+            live.relief_effect = Some(None);
+            layer.effect = Some(crate::effects::Effect::Impasto { depth: 50, light: 135 });
+        }
+        let mut keys = Vec::new();
+        for (k, t) in fresh {
+            if !before.contains(&k) {
+                live.relief_backup.insert(k, t);
+            }
+            // the light reaches two pixels past a changed tile
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    keys.push((k.0 + dx, k.1 + dy));
+                }
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        keys
     }
 
     fn live_paint(&mut self, live: &mut LiveStroke, finish: bool) -> Vec<Key> {
@@ -415,7 +498,22 @@ impl Document {
     /// Убрать штрих, который ещё рисуется: плитки слоя — как до него, в историю ничего.
     pub fn live_cancel(&mut self, live: LiveStroke) -> Vec<Key> {
         let Some(layer) = self.layer_mut(&live.path) else { return Vec::new() };
-        let keys: Vec<Key> = live.originals.keys().copied().collect();
+        let mut keys: Vec<Key> = live.originals.keys().copied().collect();
+        // the relief laid so far goes too
+        for (key, original) in live.relief_backup {
+            keys.push(key);
+            match original {
+                Some(t) => {
+                    layer.height.tiles.insert(key, t);
+                }
+                None => {
+                    layer.height.tiles.remove(&key);
+                }
+            }
+        }
+        if let Some(e) = live.relief_effect {
+            layer.effect = e;
+        }
         for (key, original) in live.originals {
             match original {
                 Some(t) => {
@@ -435,8 +533,16 @@ impl Document {
         // impasto: the paint's thickness along the stroke (an eraser scrapes it off)
         let mut height = Vec::new();
         let mut effect_before = None;
+        let live_keys = self.live_relief(&mut live, true);
+        if live.relief_at > 0 {
+            keys.extend(live_keys);
+            keys.sort_unstable();
+            keys.dedup();
+            height = std::mem::take(&mut live.relief_backup).into_iter().collect();
+            effect_before = live.relief_effect.take();
+        }
         let p = &live.stroke.params;
-        if !live.stroke.trail.is_empty() && (p.thickness > 0.0 || p.erase) {
+        if live.relief_at == 0 && !live.stroke.trail.is_empty() && (p.thickness > 0.0 || p.erase) {
             if let Some(layer) = self.layer_mut(&live.path) {
                 if p.thickness > 0.0 || !layer.height.tiles.is_empty() {
                     let clock = wet_now(layer, live.seconds);

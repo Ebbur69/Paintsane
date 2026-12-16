@@ -371,3 +371,55 @@ fn impasto_layers_render_time() {
     }
     eprintln!("plain: {:?} a tile", t.elapsed() / n);
 }
+
+/// The relief shows while the stroke is drawn, and ends as when it is laid when the pen lifts.
+#[test]
+fn relief_while_drawing() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let b = paint_brush::real_brushes().into_iter().find(|(n, _)| *n == "Масло: плоская").unwrap().1;
+    let pts: Vec<InputPoint> = (0..120).map(|i| InputPoint { x: 40.0 + i as f32 * 3.0, y: 150.0 + (i as f32 * 0.06).sin() * 60.0, pressure: 0.6 + 0.4 * (i as f32 * 0.05).sin().abs() }).collect();
+    let mut whole = Document::new(420, 300);
+    let mut st = b.stroke(None);
+    st.shape_colors = Some(([200, 80, 40], [255, 255, 255]));
+    for q in &pts {
+        st.add_point(*q);
+    }
+    whole.live_finish(LiveStroke::new(vec![0], st, [200, 80, 40]));
+    let mut live_doc = Document::new(420, 300);
+    let mut st = b.stroke(None);
+    st.shape_colors = Some(([200, 80, 40], [255, 255, 255]));
+    let mut live = LiveStroke::new(vec![0], st, [200, 80, 40]);
+    let mut seen_mid = false;
+    for (i, q) in pts.iter().enumerate() {
+        live.stroke.add_point(*q);
+        live_doc.live_update(&mut live);
+        if i == 80 {
+            seen_mid = live_doc.layers[0].height.get(100, (150.0 + (20.0f32 * 0.06).sin() * 60.0) as i32) > 0;
+        }
+    }
+    live_doc.live_finish(live);
+    assert!(seen_mid, "no relief while the stroke was drawn");
+    let (a, b) = (&whole.layers[0].height, &live_doc.layers[0].height);
+    let (mut diff, mut n) = (0.0f64, 0usize);
+    for y in 0..300 {
+        for x in 0..420 {
+            let (u, v) = (a.get(x, y), b.get(x, y));
+            if u > 0 || v > 0 {
+                diff += (u as f64 - v as f64).abs();
+                n += 1;
+            }
+        }
+    }
+    let mean = diff / n.max(1) as f64;
+    eprintln!("relief while drawing: mean difference {mean:.2} over {n} px");
+    if let Ok(p) = std::env::var("LIVE_PNG") {
+        for (name, m) in [("whole", a), ("live", b)] {
+            let px: Vec<u8> = (0..300).flat_map(|y| (0..420).map(move |x| (x, y))).flat_map(|(x, y)| { let v = m.get(x, y); [v, v, v, 255] }).collect();
+            paint_core::io::save_png(std::path::Path::new(&format!("{p}-{name}.png")), 420, 300, &px).unwrap();
+        }
+    }
+    assert!(mean < 6.0, "the relief laid while drawing differs: {mean:.2}");
+    // undo takes all of it away
+    live_doc.undo();
+    assert!(live_doc.layers[0].height.tiles.values().all(|t| t.0.iter().all(|&v| v == 0)), "undo left relief");
+}

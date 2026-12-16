@@ -1031,8 +1031,9 @@ impl Stroke {
                 let a = r.tint * 0.2 * (crate::real::hash(i as u32 + 1000, seed) * 2.0 - 1.0);
                 let b = r.tint * 0.08 * (crate::real::hash(i as u32 + 2000, seed) * 2.0 - 1.0);
                 self.hair_tint = [1.0 + a + b, 1.0 + a, 1.0 + a - b];
-                self.hair_now = (i + 1).min(u16::MAX as usize) as u16;
             }
+            // which hair of the stamp (a mixing brush takes up paint once for all of them)
+            self.hair_now = (i + 1).min(u16::MAX as usize) as u16;
             let (ox, oy) = (u * radius, v * radius);
             let hp = InputPoint { x: p.x + ox * cs - oy * sn, y: p.y + ox * sn + oy * cs, ..p };
             let shape = Shape::Sai(hard(self), o);
@@ -1547,7 +1548,22 @@ impl Stroke {
             if self.pending.is_empty() || (!finish && self.pending.len() < want) {
                 break;
             }
-            let n = mixer.next_batch(softness).min(self.pending.len());
+            let mut n = mixer.next_batch(softness).min(self.pending.len());
+            if self.pending[0].hair > 0 {
+                // a bristle brush: the hairs of one press of the brush are one batch, so it takes
+                // up the paint under it once per press, not once for every few hairs (each batch
+                // reads the paint under all of it: per few hairs that was most of the stroke's
+                // time, many times over)
+                let mut k = 1;
+                while k < self.pending.len() && k < 512 && self.pending[k].hair > self.pending[k - 1].hair {
+                    k += 1;
+                }
+                // a press not yet complete waits for its last hairs
+                if !finish && k == self.pending.len() {
+                    break;
+                }
+                n = k;
+            }
             let batch: Vec<Pending> = self.pending.drain(..n).collect();
             let mask = &self.hard_mask;
             let (bx0, by0, bw, bh) = batch_bounds(&batch);
