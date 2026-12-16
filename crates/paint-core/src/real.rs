@@ -12,7 +12,7 @@ use crate::stroke::Stamp;
 
 /// The real brushes' own names (for the pickers).
 pub const BRISTLES: [&str; 6] = ["~round", "~flat", "~filbert", "~rake", "~fan", "~dry"];
-pub const TEXTURES: [&str; 3] = ["~canvas", "~linen", "~paper"];
+pub const TEXTURES: [&str; 5] = ["~canvas", "~linen", "~paper", "~rough", "~smooth"];
 pub const STAMPS: [&str; 2] = ["~knife", "~blade"];
 
 /// A small repeatable random number generator (each brush the same every time).
@@ -111,10 +111,20 @@ pub fn texture(name: &str) -> Option<PaperTexture> {
                 })
                 .collect()
         }
-        // cold-pressed paper: soft bumps at two sizes
-        "~paper" => {
+        // cold-pressed paper: soft bumps at two sizes; rough paper: bigger, deeper ones;
+        // smooth (hot-pressed) paper or a primed panel: hardly any
+        "~paper" | "~rough" | "~smooth" => {
             let mut v = vec![0.0f32; n * n];
-            for (scale, amp) in [(16usize, 0.6f32), (6, 0.3), (2, 0.15)] {
+            let octaves: &[(usize, f32)] = match name {
+                "~rough" => &[(32, 0.75), (8, 0.35), (2, 0.1)],
+                "~smooth" => &[(16, 0.12), (4, 0.06)],
+                _ => &[(16, 0.6), (6, 0.3), (2, 0.15)],
+            };
+            let base = if name == "~smooth" { 0.82 } else { 0.0 };
+            for x in v.iter_mut() {
+                *x = base;
+            }
+            for &(scale, amp) in octaves {
                 let g = n / scale;
                 let grid: Vec<f32> = (0..g * g).map(|_| r.f()).collect();
                 for y in 0..n {

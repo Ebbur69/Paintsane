@@ -529,6 +529,7 @@ impl Document {
 
     /// Перо поднято: записывает штрих в историю.
     pub fn live_finish(&mut self, mut live: LiveStroke) -> Vec<Key> {
+        live.stroke.taper_end();
         let mut keys = self.live_paint(&mut live, true);
         // impasto: the paint's thickness along the stroke (an eraser scrapes it off)
         let mut height = Vec::new();
@@ -2217,6 +2218,63 @@ impl Document {
     }
 
     /// Сведённая плитка для показа: RGBA по 8 бит, 64×64.
+    /// Where the layer's paint is still wet, one value per block of `WET_BLOCK` pixels
+    /// (0 dry … 255 just laid; the paint stays wet `open` seconds): width, height and the values.
+    /// `seconds`: the time now, as given to the strokes.
+    pub fn wet_map(&self, path: &[usize], seconds: f64, open: f32) -> Option<(usize, usize, Vec<u8>)> {
+        let layer = self.layer(path)?;
+        if layer.wet.tiles.is_empty() {
+            return None;
+        }
+        let b = crate::stroke::WET_BLOCK;
+        let (w, h) = (((self.width as i32 + b - 1) / b) as usize, ((self.height as i32 + b - 1) / b) as usize);
+        let clock = wet_now(layer, seconds);
+        let mut out = vec![0u8; w * h];
+        for (key, tile) in &layer.wet.tiles {
+            for (i, &stamp) in tile.0.iter().enumerate() {
+                if stamp == 0 {
+                    continue;
+                }
+                let (bx, by) = (key.0 * TILE + i as i32 % TILE, key.1 * TILE + i as i32 / TILE);
+                if bx < 0 || by < 0 || bx as usize >= w || by as usize >= h {
+                    continue;
+                }
+                let wet = (1.0 - clock.wrapping_sub(stamp) as f32 / open.max(1.0)).clamp(0.0, 1.0);
+                out[by as usize * w + bx as usize] = (wet * 255.0) as u8;
+            }
+        }
+        Some((w, h, out))
+    }
+
+    /// The tile as the paint is, without the relief's light and shade (the Impasto effect):
+    /// the colour an eyedropper should take from thick paint, not its highlight or shadow.
+    pub fn render_paint_tile(&mut self, key: Key) -> Vec<u8> {
+        fn take(layers: &mut [Layer], out: &mut Vec<Option<crate::effects::Effect>>) {
+            for l in layers {
+                let relief = matches!(l.effect, Some(crate::effects::Effect::Impasto { .. }));
+                out.push(if relief { l.effect.take() } else { None });
+                if let Some(c) = l.children.as_mut() {
+                    take(c, out);
+                }
+            }
+        }
+        fn give(layers: &mut [Layer], back: &mut std::vec::IntoIter<Option<crate::effects::Effect>>) {
+            for l in layers {
+                if let Some(Some(e)) = back.next() {
+                    l.effect = Some(e);
+                }
+                if let Some(c) = l.children.as_mut() {
+                    give(c, back);
+                }
+            }
+        }
+        let mut kept = Vec::new();
+        take(&mut self.layers, &mut kept);
+        let out = self.render_tile(key);
+        give(&mut self.layers, &mut kept.into_iter());
+        out
+    }
+
     pub fn render_tile(&self, key: Key) -> Vec<u8> {
         let mut out = vec![0u8; TILE_LEN * 4];
         self.render_tile_into(key, &mut out);

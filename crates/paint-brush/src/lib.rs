@@ -148,7 +148,7 @@ pub enum ToolKind {
 pub fn real_brushes() -> Vec<(&'static str, Brush)> {
     use paint_core::brush::RealParams;
     // oil stays open for many strokes, gouache dries almost at once
-    let real = |load: f32, tint: f32, dry: f32| Some(RealParams { load, tint, dry, open: 900.0, ..Default::default() });
+    let real = |load: f32, tint: f32, dry: f32| Some(RealParams { load, tint, dry, open: 900.0, taper: 1.0, ..Default::default() });
     let hairy = |name: &str, size: f32, hair: f32, blending: f32, thickness: f32, r: Option<RealParams>, tex: &str, tex_strength: f32| {
         let mut b = ToolKind::Brush.new_brush();
         b.params.size = size;
@@ -536,6 +536,9 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
         s.read_f32(&k("real_flow"), &mut r.flow);
         s.read_f32(&k("real_tint"), &mut r.tint);
         s.read_f32(&k("real_dry"), &mut r.dry);
+        // settings from before the soft ends: brushes have them, knives do not
+        r.taper = if r.push > 0.0 { 0.0 } else { 1.0 };
+        s.read_f32(&k("real_taper"), &mut r.taper);
         p.real = Some(r);
     }
     s.read_f32(&k("hardness"), &mut p.hardness);
@@ -640,6 +643,7 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
         s.set(&k("real_edge"), r.edge);
         s.set(&k("real_granulation"), r.granulation);
         s.set(&k("real_flow"), r.flow);
+        s.set(&k("real_taper"), r.taper);
     }
     s.set(&k("hardness"), p.hardness);
     s.set(&k("spacing"), p.spacing);

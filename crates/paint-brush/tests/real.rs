@@ -467,3 +467,48 @@ fn knife_relief_has_ridges() {
         paint_core::io::save_png(std::path::Path::new(&p), 400, 300, &px).unwrap();
     }
 }
+
+/// A real brush's soft ends: the stroke narrows to a point where it starts and flicks out past
+/// where the pen lifted.
+#[test]
+fn soft_ends_taper() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    let list = paint_brush::real_brushes();
+    let b = list.iter().find(|(n, _)| *n == "Масло: круглая").unwrap().1.clone();
+    let mut doc = Document::new(400, 120);
+    let mut st = b.stroke(None);
+    for i in 0..=60 {
+        st.add_point(InputPoint { x: 50.0 + 5.0 * i as f32, y: 60.0, pressure: 0.8 });
+    }
+    doc.live_finish(LiveStroke::new(vec![0], st, [40, 60, 160]));
+    let px = doc.flatten();
+    let width = |x: usize| (0..120).filter(|&y| px[(y * 400 + x) * 4 + 3] > 40 && px[(y * 400 + x) * 4] < 200).count();
+    let (start, mid) = (width(52), width(200));
+    eprintln!("width start {start} mid {mid} at lift {} past {} {} {}", width(350), width(360), width(375), width(390));
+    assert!(mid > 0 && start * 10 < mid * 7, "start {start} not narrower than middle {mid}");
+    // it goes on past the lift, thinning
+    assert!(width(360) > 0 && width(390) < mid / 3, "no flick past the lift");
+    if let Ok(p) = std::env::var("TAPER_PNG") {
+        paint_core::io::save_png(std::path::Path::new(&p), 400, 120, &px).unwrap();
+    }
+}
+
+/// One's own real brush survives a brush file: its paint, soft ends and canvas come back.
+#[test]
+fn real_brush_file_round_trip() {
+    let list = paint_brush::real_brushes();
+    let mut b = list.iter().find(|(n, _)| *n == "Масло: плоская").unwrap().1.clone();
+    if let Some(r) = b.params.real.as_mut() {
+        r.taper = 2.3;
+        r.load = 17.0;
+        r.thin = 0.4;
+    }
+    let files = paint_brush::to_files(&b, "Min pensel", "");
+    let back = paint_brush::from_files(&files, "Brush");
+    assert_eq!(back.len(), 1);
+    let (r0, r1) = (b.params.real.unwrap(), back[0].params.real.unwrap());
+    assert_eq!(r0, r1);
+    assert_eq!(back[0].grain.bristle, b.grain.bristle);
+    assert!(matches!(&back[0].grain.tex, paint_brush::TexChoice::File(n) if n == "~canvas"));
+    assert_eq!(back[0].custom.as_deref(), Some("Min pensel"));
+}

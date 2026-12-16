@@ -52,6 +52,9 @@ pub(crate) struct Dialog {
     preview: Option<Preview>,
     /// Oil and impressionism: each step with a real brush of its own (wet into wet).
     real: bool,
+    /// A painting left unfinished when the program closed (`None` once read and dealt with).
+    resume: Option<Resume>,
+    resume_read: bool,
 }
 
 /// The preview: the painter at a small size, painting in the background while the window is
@@ -201,7 +204,7 @@ fn default_opts() -> Options {
 
 impl Default for Dialog {
     fn default() -> Self {
-        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, style_pic: None, style_strength: 0.85, picking_style: false, impasto: true, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None, preview: None, real: false }
+        Self { open: false, source: Source::Canvas, known_refs: 0, trace_seen: false, style_pic: None, style_strength: 0.85, picking_style: false, impasto: true, opts: default_opts(), speed: 14, brushes: [None; STEPS], layered: true, picking_focus: false, focus_pick: None, preview: None, real: false, resume: None, resume_read: false }
     }
 }
 
@@ -224,6 +227,85 @@ pub(crate) struct Run {
     strokes_done: usize,
     /// Thick paint in relief (the Impasto choice).
     impasto: bool,
+    /// Taken up again after a restart: passes to plan and pass over (they were painted), then
+    /// strokes of the next one.
+    skip: usize,
+    skip_strokes: usize,
+    /// The resume file last written.
+    saved: Option<Instant>,
+    /// How it was set, for the resume file.
+    opts: Options,
+    layered: bool,
+    real: bool,
+}
+
+/// A painting from a reference that was under way when the program closed: offered to go on
+/// with when its layers are there again (the recovery copy restored).
+pub(crate) struct Resume {
+    opts: Options,
+    layered: bool,
+    impasto: bool,
+    real: bool,
+    size: (u32, u32),
+    passes: usize,
+    stroke: usize,
+    strokes_done: usize,
+}
+
+const STYLES: [Style; 9] = [Style::Oil, Style::Watercolor, Style::Pencil, Style::Pixel, Style::Anime, Style::Impressionism, Style::Pointillism, Style::Oekaki, Style::Manga];
+const COLORS: [ColorMode; 3] = [ColorMode::Full, ColorMode::Gray, ColorMode::Sepia];
+const GROUNDS: [Ground; 5] = [Ground::Auto, Ground::None, Ground::White, Ground::Toned, Ground::Dark];
+const HARMONIES: [Harmony; 4] = [Harmony::Original, Harmony::Warm, Harmony::Cool, Harmony::Vivid];
+const PALETTES: [Palette; 5] = [Palette::Free, Palette::Zorn, Palette::Primaries, Palette::Earth, Palette::Impressionist];
+
+fn resume_dir() -> Option<std::path::PathBuf> {
+    settings::dir().map(|d| d.join("autopaint"))
+}
+
+/// The painter's settings as text (for the resume file).
+fn opts_to_kv(o: &Options, kv: &mut paint_brush::Kv) {
+    let idx = |i: Option<usize>| i.unwrap_or(0);
+    kv.set("style", idx(STYLES.iter().position(|s| *s == o.style)));
+    kv.set("colors", idx(COLORS.iter().position(|s| *s == o.colors)));
+    kv.set("ground", idx(GROUNDS.iter().position(|s| *s == o.ground)));
+    kv.set("harmony", idx(HARMONIES.iter().position(|s| *s == o.harmony)));
+    kv.set("paints", idx(PALETTES.iter().position(|s| *s == o.palette_paints)));
+    kv.set("seed", o.seed);
+    for (k, v) in [("detail", o.detail), ("brush_scale", o.brush_scale), ("stroke_length", o.stroke_length), ("color_jitter", o.color_jitter), ("saturation", o.saturation), ("contrast", o.contrast), ("line_width", o.line_width), ("focus", o.focus), ("simplify", o.simplify), ("blend", o.blend), ("freedom", o.freedom)] {
+        kv.set(k, v);
+    }
+    kv.set("palette", o.palette);
+    for (k, v) in [("edges", o.edges), ("soften", o.soften), ("search", o.search), ("by_region", o.by_region), ("sketch", o.sketch), ("values", o.values), ("planes", o.planes)] {
+        kv.set(k, v);
+    }
+    if let Some((x, y)) = o.focus_point {
+        kv.set("focus_x", x);
+        kv.set("focus_y", y);
+    }
+}
+
+fn opts_from_kv(kv: &paint_brush::Kv) -> Options {
+    let mut o = Options::default();
+    let i = |k: &str| kv.f32(k).map(|v| v as usize);
+    o.style = i("style").and_then(|i| STYLES.get(i).copied()).unwrap_or(o.style);
+    o.colors = i("colors").and_then(|i| COLORS.get(i).copied()).unwrap_or(o.colors);
+    o.ground = i("ground").and_then(|i| GROUNDS.get(i).copied()).unwrap_or(o.ground);
+    o.harmony = i("harmony").and_then(|i| HARMONIES.get(i).copied()).unwrap_or(o.harmony);
+    o.palette_paints = i("paints").and_then(|i| PALETTES.get(i).copied()).unwrap_or(o.palette_paints);
+    o.seed = kv.str("seed").and_then(|v| v.parse().ok()).unwrap_or(o.seed);
+    for (k, v) in [("detail", &mut o.detail), ("brush_scale", &mut o.brush_scale), ("stroke_length", &mut o.stroke_length), ("color_jitter", &mut o.color_jitter), ("saturation", &mut o.saturation), ("contrast", &mut o.contrast), ("line_width", &mut o.line_width), ("focus", &mut o.focus), ("simplify", &mut o.simplify), ("blend", &mut o.blend), ("freedom", &mut o.freedom)] {
+        if let Some(x) = kv.f32(k) {
+            *v = x;
+        }
+    }
+    o.palette = i("palette").unwrap_or(o.palette);
+    for (k, v) in [("edges", &mut o.edges), ("soften", &mut o.soften), ("search", &mut o.search), ("by_region", &mut o.by_region), ("sketch", &mut o.sketch), ("values", &mut o.values), ("planes", &mut o.planes)] {
+        if let Some(x) = kv.bool(k) {
+            *v = x;
+        }
+    }
+    o.focus_point = kv.f32("focus_x").zip(kv.f32("focus_y"));
+    o
 }
 
 fn style_name(s: Style) -> &'static str {
@@ -449,6 +531,11 @@ fn step_name(s: Step) -> &'static str {
 impl PaintApp {
     /// The window, and the painting's next strokes (a few milliseconds' worth a frame).
     pub(crate) fn autopaint_frame(&mut self, ctx: &egui::Context) {
+        if !self.autopaint_ui.resume_read {
+            self.autopaint_ui.resume_read = true;
+            self.autopaint_load_resume();
+        }
+        self.resume_offer(ctx);
         self.autopaint_strokes(ctx);
         if !self.autopaint_ui.open {
             // closed: its preview is not needed (it is memory)
@@ -900,7 +987,166 @@ impl PaintApp {
         self.after_structure(Vec::new());
         self.thumbs.clear();
         let brushes = self.step_brushes();
-        self.autopaint = Some(Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: 0, brushes, impasto: self.autopaint_ui.impasto });
+        let d = &self.autopaint_ui;
+        let run = Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: 0, brushes, impasto: d.impasto, skip: 0, skip_strokes: 0, saved: None, opts, layered: d.layered, real: d.real };
+        // the picture to paint kept, so that the painting can go on after a restart
+        if let Some(dir) = resume_dir() {
+            let _ = paint_core::fs::create_dir_all(&dir);
+            match paint_core::io::encode_png(rw as u32, rh as u32, &rgba) {
+                Ok(png) => {
+                    let _ = paint_core::fs::write(dir.join("reference.png"), png);
+                }
+                Err(_) => {
+                    let _ = paint_core::fs::remove_file(dir.join("reference.png"));
+                }
+            }
+        }
+        self.autopaint_ui.resume = None;
+        self.autopaint_save(&run);
+        self.autopaint = Some(Run { saved: Some(Instant::now()), ..run });
+    }
+
+    /// Where the painting is, for going on after a restart.
+    fn autopaint_save(&self, run: &Run) {
+        let Some(dir) = resume_dir() else { return };
+        let mut kv = paint_brush::Kv::default();
+        opts_to_kv(&run.opts, &mut kv);
+        kv.set("layered", run.layered);
+        kv.set("impasto", run.impasto);
+        kv.set("real", run.real);
+        kv.set("width", self.doc.width);
+        kv.set("height", self.doc.height);
+        // passes fully painted, and strokes of the one under way
+        let passes = run.painter.done().saturating_sub(run.pass.is_some() as usize) + run.skip;
+        kv.set("passes", passes);
+        kv.set("stroke", if run.skip > 0 { run.skip_strokes } else { run.stroke });
+        kv.set("strokes_done", run.strokes_done);
+        let _ = paint_core::fs::write(dir.join("resume.txt"), kv.to_text());
+    }
+
+    /// The painting ended (finished or stopped): nothing to go on with.
+    fn autopaint_forget() {
+        if let Some(dir) = resume_dir() {
+            let _ = paint_core::fs::remove_file(dir.join("resume.txt"));
+            let _ = paint_core::fs::remove_file(dir.join("reference.png"));
+        }
+    }
+
+    /// A painting left unfinished when the program closed, read once at the start.
+    pub(crate) fn autopaint_load_resume(&mut self) {
+        let Some(dir) = resume_dir() else { return };
+        let Ok(text) = paint_core::fs::read_to_string(dir.join("resume.txt")) else { return };
+        let kv = paint_brush::Kv::from_text(&text);
+        let n = |k: &str| kv.f32(k).map_or(0, |v| v as usize);
+        self.autopaint_ui.resume = Some(Resume {
+            opts: opts_from_kv(&kv),
+            layered: kv.bool("layered").unwrap_or(true),
+            impasto: kv.bool("impasto").unwrap_or(true),
+            real: kv.bool("real").unwrap_or(false),
+            size: (n("width") as u32, n("height") as u32),
+            passes: n("passes"),
+            stroke: n("stroke"),
+            strokes_done: n("strokes_done"),
+        });
+    }
+
+    /// The layers of the unfinished painting in the document as it is now (by their names):
+    /// each step's layer, and the layer for one's own strokes.
+    fn resume_layers(&self, r: &Resume, kinds: &[Sheet]) -> Option<(Vec<(Sheet, u64)>, Option<u64>)> {
+        if (self.doc.width, self.doc.height) != r.size {
+            return None;
+        }
+        fn find<'a>(layers: &'a [paint_core::Layer], f: &dyn Fn(&paint_core::Layer) -> bool) -> Option<&'a paint_core::Layer> {
+            layers.iter().find_map(|l| if f(l) { Some(l) } else { l.children.as_deref().and_then(|c| find(c, f)) })
+        }
+        let name = tr("Картина");
+        if r.layered {
+            let folder = find(&self.doc.layers, &|l: &paint_core::Layer| {
+                l.name == name && l.children.as_ref().is_some_and(|c| c.len() == kinds.len() && c.iter().zip(kinds).all(|(l, k)| l.name == sheet_name(*k)))
+            })?;
+            let sheets = folder.children.as_ref()?.iter().zip(kinds).map(|(l, k)| (*k, l.uid)).collect();
+            let mine = find(&self.doc.layers, &|l: &paint_core::Layer| l.name == tr("Мои мазки") && l.children.is_none()).map(|l| l.uid);
+            Some((sheets, mine))
+        } else {
+            let l = find(&self.doc.layers, &|l: &paint_core::Layer| l.name == name && l.children.is_none())?;
+            Some((vec![(Sheet::Paint, l.uid)], None))
+        }
+    }
+
+    /// Goes on with the unfinished painting: the painter set as it was, the passes already
+    /// painted planned and passed over (one a frame), then on.
+    fn autopaint_resume(&mut self) {
+        let Some(r) = self.autopaint_ui.resume.take() else { return };
+        let Some(dir) = resume_dir() else { return };
+        let Some((rgba, rw, rh)) = paint_core::fs::read(dir.join("reference.png")).ok().and_then(|png| paint_core::io::decode_png(&png).ok()).map(|(w, h, v)| (v, w as usize, h as usize)) else {
+            self.status = tr("Не удалось продолжить: образца больше нет").to_string();
+            Self::autopaint_forget();
+            return;
+        };
+        let (w, h) = (self.doc.width as usize, self.doc.height as usize);
+        let painter = Painter::new(&rgba, rw, rh, w, h, r.opts);
+        let mut kinds: Vec<Sheet> = Vec::new();
+        for s in painter.steps() {
+            let k = if r.layered { sheet_of(s) } else { Sheet::Paint };
+            if !kinds.contains(&k) {
+                kinds.push(k);
+            }
+        }
+        let Some((sheets, mine)) = self.resume_layers(&r, &kinds) else {
+            self.status = tr("Не удалось продолжить: слоёв картины нет").to_string();
+            return;
+        };
+        // the settings as they were, also in the window
+        let d = &mut self.autopaint_ui;
+        d.opts = Options { seed: r.opts.seed.wrapping_add(1), ..r.opts };
+        d.focus_pick = r.opts.focus_point;
+        d.layered = r.layered;
+        d.impasto = r.impasto;
+        d.real = r.real;
+        let brushes = self.step_brushes();
+        let run = Run { painter, style: r.opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: r.strokes_done, brushes, impasto: r.impasto, skip: r.passes, skip_strokes: r.stroke, saved: Some(Instant::now()), opts: r.opts, layered: r.layered, real: r.real };
+        self.hide_relief(&run);
+        self.autopaint = Some(run);
+        self.status = tr("Картина продолжается").to_string();
+    }
+
+    /// The offer to go on with an unfinished painting, once its layers are in the document.
+    fn resume_offer(&mut self, ctx: &egui::Context) {
+        if self.autopaint.is_some() {
+            return;
+        }
+        let Some(r) = self.autopaint_ui.resume.as_ref() else { return };
+        // its layers are there (the steps' layers are matched when it goes on)
+        if (self.doc.width, self.doc.height) != r.size {
+            return;
+        }
+        let name = tr("Картина");
+        fn any(layers: &[paint_core::Layer], f: &dyn Fn(&paint_core::Layer) -> bool) -> bool {
+            layers.iter().any(|l| f(l) || l.children.as_deref().is_some_and(|c| any(c, f)))
+        }
+        let layered = r.layered;
+        if !any(&self.doc.layers, &|l: &paint_core::Layer| l.name == name && l.children.is_some() == layered) {
+            return;
+        }
+        let (mut go, mut drop) = (false, false);
+        egui::Window::new(tr("Незаконченная картина"))
+            .id(egui::Id::new("autopaint_resume"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 80.0))
+            .show(ctx, |ui| {
+                ui.label(trf("«Нарисовать по образцу» не закончила картину: {0} мазков. Продолжить с того же места?", &[&r.strokes_done]));
+                ui.horizontal(|ui| {
+                    go = ui.button(tr("Продолжить")).clicked();
+                    drop = ui.button(tr("Не продолжать")).clicked();
+                });
+            });
+        if go {
+            self.autopaint_resume();
+        } else if drop {
+            self.autopaint_ui.resume = None;
+            Self::autopaint_forget();
+        }
     }
 
     /// A tap on the canvas while choosing the centre of interest.
@@ -914,6 +1160,7 @@ impl PaintApp {
     }
 
     fn autopaint_stop(&mut self) {
+        Self::autopaint_forget();
         if let Some(run) = self.autopaint.take() {
             self.show_relief(&run);
             self.status = trf("Нарисовано мазков: {0}", &[&run.strokes_done]);
@@ -1006,11 +1253,19 @@ impl PaintApp {
                 // the next pass, planned against the picture as it is now
                 let canvas = self.doc.flatten();
                 match run.painter.next_pass(&canvas) {
+                    // taken up after a restart: a pass already painted, passed over
+                    Some(_) if run.skip > 0 => {
+                        run.skip -= 1;
+                        run.pass = None;
+                        break;
+                    }
                     Some(p) => {
+                        run.stroke = run.skip_strokes.min(p.strokes.len());
+                        run.skip_strokes = 0;
                         run.pass = Some(p);
-                        run.stroke = 0;
                     }
                     None => {
+                        Self::autopaint_forget();
                         self.show_relief(&run);
                         self.status = trf("Картина готова: {0} мазков", &[&run.strokes_done]);
                         self.thumbs.clear();
@@ -1048,8 +1303,28 @@ impl PaintApp {
         }
         self.dirty = true;
         self.thumbs_later();
+        // where it is, now and then, for going on after a restart
+        if run.saved.is_none_or(|t| t.elapsed() > Duration::from_secs(10)) {
+            self.autopaint_save(&run);
+            run.saved = Some(Instant::now());
+        }
         run.last = Some(Instant::now());
         self.autopaint = Some(run);
         ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The resume file brings back every setting of the painting.
+    #[test]
+    fn options_round_trip() {
+        let o = Options { style: Style::Impressionism, detail: 0.71, seed: 123_456_789_012, colors: ColorMode::Sepia, ground: Ground::Dark, harmony: Harmony::Cool, palette_paints: Palette::Zorn, focus_point: Some((12.5, 300.0)), edges: !Options::default().edges, palette: 7, ..Options::default() };
+        let mut kv = paint_brush::Kv::default();
+        opts_to_kv(&o, &mut kv);
+        let back = opts_from_kv(&paint_brush::Kv::from_text(&kv.to_text()));
+        assert_eq!(format!("{o:?}"), format!("{back:?}"));
     }
 }

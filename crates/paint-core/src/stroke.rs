@@ -632,6 +632,9 @@ pub struct Stroke {
     /// Путь от начала штриха до текущего отпечатка, px; скорость — путь за событие ввода.
     travel: f32,
     at: f32,
+    /// Real brushes' soft end (`RealParams::taper`): where along the stroke the flick out
+    /// starts, and how long it is.
+    tail: Option<(f32, f32)>,
     /// Real brushes: the paint left on the brush (1 full … 0 dry), and the hair being laid's
     /// own paint.
     load_now: f32,
@@ -639,6 +642,9 @@ pub struct Stroke {
     /// Real brushes: the paint in each hair (sRGB 0..1; slot 0 for a brush without hairs): it
     /// starts as the colour and gets dirty with the wet paint it picks up.
     hair_paint: Vec<[f64; 3]>,
+    /// Real brushes not washed between strokes: each hair's paint from the stroke before, half
+    /// of it still there when the brush takes up the new colour.
+    carried: Vec<[f64; 3]>,
     hair_now: u16,
     moved_now: f64,
     next_stamp: Option<[f32; 4]>,
@@ -671,6 +677,7 @@ impl Stroke {
             load_now: params.real.filter(|r| r.push > 0.0).map_or(1.0, |r| r.fill.clamp(0.0, 1.0)),
             hair_tint: [1.0; 3],
             hair_paint: Vec::new(),
+            carried: Vec::new(),
             hair_now: 0,
             moved_now: 0.1,
             next_stamp: None,
@@ -699,6 +706,7 @@ impl Stroke {
             pen: [0.0; 3],
             travel: 0.0,
             at: 0.0,
+            tail: None,
             speed: 0.0,
             mirror: Mirror::default(),
             seed: 0,
@@ -861,7 +869,10 @@ impl Stroke {
 
     pub fn add_point(&mut self, p: InputPoint) {
         if self.params.thickness > 0.0 || self.params.erase {
-            self.trail.push(p);
+            // the paint's thickness tapers with the stroke
+            let d = self.last.map_or(0.0, |l| (p.x - l.x).hypot(p.y - l.y));
+            let k = self.taper_at(self.travel + d);
+            self.trail.push(InputPoint { pressure: p.pressure * k, ..p });
         }
         let Some(prev) = self.last else {
             self.dab(p);
@@ -1073,6 +1084,52 @@ impl Stroke {
         }
     }
 
+    /// A real brush's hairs' paint as the stroke leaves them (dirty with what they picked up).
+    pub fn dirt(&self) -> &[[f64; 3]] {
+        &self.hair_paint
+    }
+
+    /// The paint left in the hairs from the stroke before (a brush not washed): it mixes into
+    /// the new colour.
+    pub fn set_dirt(&mut self, dirt: Vec<[f64; 3]>) {
+        self.carried = dirt;
+    }
+
+    /// The soft start and end at `at` along the stroke (1: none).
+    fn taper_at(&self, at: f32) -> f32 {
+        let Some(r) = self.params.real.filter(|r| r.taper > 0.0 && r.push <= 0.0) else { return 1.0 };
+        let smooth = |t: f32| {
+            let t = t.clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let len = r.taper * 1.5 * self.params.size.max(1.0);
+        // a tap still leaves a mark
+        let start = 0.3 + 0.7 * smooth(at / len);
+        let end = self.tail.map_or(1.0, |(from, n)| 1.0 - 0.9 * smooth((at - from) / n.max(1.0)));
+        start * end
+    }
+
+    /// A real brush with a soft end flicks out: the stroke goes on a little past where the pen
+    /// lifted, the way it was going, thinning to a point. Called once, before the last dabs.
+    pub fn taper_end(&mut self) {
+        let Some(r) = self.params.real.filter(|r| r.taper > 0.0 && r.push <= 0.0) else { return };
+        let (Some(last), Some(heading)) = (self.last, self.heading) else { return };
+        if self.tail.is_some() {
+            return;
+        }
+        let len = (r.taper * 1.3 * self.params.diameter_at(last.pressure)).min(self.travel * 0.4);
+        if len < 2.0 {
+            return;
+        }
+        self.tail = Some((self.travel, len));
+        let (dx, dy) = (heading.cos(), heading.sin());
+        let n = (len / 2.0).ceil() as usize;
+        for i in 1..=n {
+            let t = i as f32 / n as f32;
+            self.add_point(InputPoint { x: last.x + dx * len * t, y: last.y + dy * len * t, pressure: last.pressure });
+        }
+    }
+
     fn dab(&mut self, p: InputPoint) {
         let fx = if self.dynamics.is_empty() && self.dyn_hook.is_none() {
             crate::dynamics::DynEffect::default()
@@ -1100,6 +1157,12 @@ impl Stroke {
             diameter *= 1.0 + r.wear * 0.6 * (self.at / (self.params.size.max(1.0) * 25.0)).min(1.0);
         }
         let mut density = (self.params.density_at(p.pressure) * fx.density).min(1.0);
+        // soft start and end: narrower and lighter
+        let k = self.taper_at(self.at);
+        if k < 1.0 {
+            diameter *= 0.15 + 0.85 * k;
+            density *= 0.3 + 0.7 * k;
+        }
         // a real brush's paint runs out along the stroke
         if let Some(r) = self.params.real.filter(|r| r.load > 0.0) {
             // the brush spends its paint: faster when pressed (picking wet paint up refills it,
@@ -1382,8 +1445,10 @@ impl Stroke {
                 // up shows as streaks
                 // (a knife has one blade, one paint)
                 let slot = if knife { 0 } else { d.hair as usize };
-                if self.hair_paint.len() <= slot {
-                    self.hair_paint.resize(slot + 1, own);
+                while self.hair_paint.len() <= slot {
+                    let i = self.hair_paint.len();
+                    let c = self.carried.get(i).map_or(own, |&dirt| crate::pigment::mix(own, dirt, 0.5));
+                    self.hair_paint.push(c);
                 }
                 let under = if d.hair > 0 && !knife { sample(d.x, d.y, (d.shape.outer() * 0.5).max(1.0), 4) } else { stamp_under };
                 let mut lay_rgb = self.hair_paint[slot];

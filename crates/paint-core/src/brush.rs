@@ -78,6 +78,9 @@ pub struct RealParams {
     /// stroke starts (0..1). A bare knife (0) only moves the paint it meets: it smears it along
     /// and does nothing on an empty canvas, as a real knife does.
     pub fill: f32,
+    /// Soft start and end, in brush widths (0: none): the stroke swells in from a point and
+    /// flicks out to one, as a brush laid down and lifted off in one motion.
+    pub taper: f32,
 }
 
 impl RealParams {

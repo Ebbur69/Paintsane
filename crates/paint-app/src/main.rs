@@ -919,6 +919,11 @@ struct Options {
     mouse_speed: bool,
     /// Light mode (`paint_core::lite`).
     lite: bool,
+    /// Real brushes are washed after each stroke (else the paint they picked up stays in them).
+    auto_wash: bool,
+    /// The surface the real brushes paint on: 0 each brush's own, else 1 + its index in
+    /// `paint_core::real::TEXTURES`.
+    surface: u8,
     /// Средняя и правая кнопки над холстом — у пера это обычно две его кнопки:
     /// 0 — ничего (правая: палитра, если она включена), 1 — рука, 2 — пипетка, 3 — палитра у
     /// курсора, 4 — отменить.
@@ -941,7 +946,7 @@ struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, mouse_speed: true, lite: false, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, composite_backend: gpu_composite::Backend::Auto, btn_middle: 1, btn_right: 0 }
+        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, mouse_speed: true, lite: false, auto_wash: true, surface: 0, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, composite_backend: gpu_composite::Backend::Auto, btn_middle: 1, btn_right: 0 }
     }
 }
 
@@ -1799,6 +1804,13 @@ struct PaintApp {
     last_pressure: f32,
     /// The mouse's pressure from its speed, eased from frame to frame.
     mouse_press: f32,
+    /// The real brush's dirty paint after the last stroke: the brush (its index) and each
+    /// hair's paint.
+    dirt: (usize, Vec<[f64; 3]>),
+    /// Real brushes: where the paint is still wet is shown over the canvas (a blue veil), and
+    /// that veil as last drawn.
+    show_wet: bool,
+    wet_tex: Option<(egui::TextureHandle, Instant)>,
     /// Raw pen pressure before sensitivity and curve (for the calibration window).
     last_raw: f32,
     /// Pen calibration window shown; samples of raw pressure while calibrating.
@@ -2215,6 +2227,9 @@ impl PaintApp {
             finger_lock: false,
             last_pressure: 1.0,
             mouse_press: 1.0,
+            dirt: (usize::MAX, Vec::new()),
+            show_wet: false,
+            wet_tex: None,
             last_raw: 0.0,
             show_pen_cal: false,
             pen_cal: None,
@@ -2765,6 +2780,12 @@ app.open_canvas_dialog(d == "resolution")
         if let Some(v) = s.bool("opt.mouse_speed") {
             o.mouse_speed = v;
         }
+        if let Some(v) = s.bool("opt.auto_wash") {
+            o.auto_wash = v;
+        }
+        if let Some(v) = s.f32("opt.surface") {
+            o.surface = (v as u8).min(paint_core::real::TEXTURES.len() as u8);
+        }
         match s.bool("opt.lite") {
             Some(v) => o.lite = v,
             // first start on a touch screen (an iPad): light
@@ -3115,6 +3136,8 @@ app.open_canvas_dialog(d == "resolution")
         s.set("opt.min_pressure", o.min_pressure);
         s.set("opt.mouse_speed", o.mouse_speed);
         s.set("opt.lite", o.lite);
+        s.set("opt.auto_wash", o.auto_wash);
+        s.set("opt.surface", o.surface as f32);
         s.set("opt.pressure_gain", o.pressure_gain);
         s.set("opt.finger_pan", o.finger_pan as u8);
         s.set("opt.finger_rotate", o.finger_rotate as u8);
@@ -3577,7 +3600,16 @@ app.open_canvas_dialog(d == "resolution")
 
     fn grain_for(&self, tool: usize) -> Option<paint_core::stroke::Grain> {
         let paper = self.doc.layer(&self.selected).and_then(|l| l.paper.as_ref()).and_then(|p| Some((p.texture.clone()?, p.scale)));
-        self.brushes[tool].stroke_grain(paper)
+        // the surface chosen for the real brushes takes the place of their own canvas or paper
+        let b = &self.brushes[tool];
+        if let (Some(name), true, paint_brush::TexChoice::File(own)) = (paint_core::real::TEXTURES.get(self.opts.surface.wrapping_sub(1) as usize), b.params.real.is_some(), &b.grain.tex) {
+            if own.starts_with('~') && b.params.real.is_some_and(|r| r.push <= 0.0) {
+                let mut c = b.brush.clone();
+                c.grain.tex = paint_brush::TexChoice::File(name.to_string());
+                return c.stroke_grain(paper);
+            }
+        }
+        b.stroke_grain(paper)
     }
 
     /// Кривые текущего слоя контура (разобранные, с кэшем по отпечатку данных).
@@ -7355,6 +7387,10 @@ app.open_canvas_dialog(d == "resolution")
         };
         self.last_point = Some(p);
         let rgb = self.stroke_color(&mut stroke);
+        // a brush not washed after each stroke still has the last stroke's paint in it
+        if !self.opts.auto_wash && stroke.params.real.is_some() && self.dirt.0 == tool_index {
+            stroke.set_dirt(self.dirt.1.clone());
+        }
         if self.line_from.is_some() {
             let mut live = LiveStroke::new(self.selected.clone(), stroke, rgb);
             live.seconds = self.started.elapsed().as_secs_f64();
@@ -7988,6 +8024,9 @@ app.open_canvas_dialog(d == "resolution")
             }
         }
         self.last_end = self.last_point;
+        if live.stroke.params.real.is_some() {
+            self.dirt = (self.brush, live.stroke.dirt().to_vec());
+        }
         let keys = self.doc.live_finish(live);
         self.invalidate(keys);
         self.thumbs_later();
@@ -9553,7 +9592,8 @@ app.open_canvas_dialog(d == "resolution")
             return;
         }
         let key = ((x as i32).div_euclid(TILE), (y as i32).div_euclid(TILE));
-        let rgba = self.doc.render_tile(key);
+        // the paint's own colour, not the light and shade of its relief
+        let rgba = self.doc.render_paint_tile(key);
         let i = (((y as i32).rem_euclid(TILE) * TILE + (x as i32).rem_euclid(TILE)) * 4) as usize;
         self.hsv = sai_ui::rgb_to_hsv(Color32::from_rgb(rgba[i], rgba[i + 1], rgba[i + 2]));
     }
@@ -10939,6 +10979,34 @@ app.open_canvas_dialog(d == "resolution")
                 l.wet.tiles.clear();
             }
         }
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_auto_wash"), self.opts.auto_wash));
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_show_wet"), self.show_wet));
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_surface"), self.opts.surface));
+        if let Some(v) = ui.ctx().data_mut(|d| d.remove_temp::<u8>(egui::Id::new("paintsane_surface_set"))) {
+            self.opts.surface = v;
+        }
+        if let Some(v) = ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paintsane_show_wet_set"))) {
+            self.show_wet = v;
+            self.wet_tex = None;
+        }
+        if let Some(v) = ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paintsane_auto_wash_set"))) {
+            self.opts.auto_wash = v;
+            self.dirt.1.clear();
+        }
+        if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paintsane_save_real"))).unwrap_or(false) && self.brush < self.brushes.len() {
+            // one's own real brush: a copy with the settings as they are now, beside it
+            let i = self.brush;
+            let mut copy = self.brushes[i].brush.clone();
+            copy.custom = Some(trf("{0} (своя)", &[&self.brushes[i].title()]));
+            let group = self.brushes[i].group;
+            self.brushes.insert(i + 1, BrushTool { brush: copy, key: None, reserved: None, before_restore: None, group, lib_id: None });
+            self.brush = i + 1;
+            self.status = trf("Своя кисть: {0}", &[&self.brushes[i + 1].title()]);
+        }
+        if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paintsane_wash"))).unwrap_or(false) {
+            self.dirt.1.clear();
+            self.status = tr("Кисть вымыта").to_string();
+        }
         if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::new("paintsane_dry_all"))).unwrap_or(false) {
             fn dry(layers: &mut [paint_core::Layer]) {
                 for l in layers {
@@ -11693,6 +11761,9 @@ app.open_canvas_dialog(d == "resolution")
                 slider(ui, tr("Высыхание, с"), tr("Сколько секунд краска остаётся сырой: сырую следующий мазок подхватывает и смешивает, сухую только перекрывает."), &mut r.open, 1.0, 3600.0);
             }
             slider(ui, tr("Разбавитель"), tr("Жидкая краска прозрачнее и ложится площе."), &mut r.thin, 100.0, 100.0);
+            if r.push <= 0.0 {
+                slider(ui, tr("Мягкие концы"), tr("Мазок начинается и кончается острым кончиком, как кисть, опущенная и поднятая одним движением. В десятых ширины кисти."), &mut r.taper, 10.0, 30.0);
+            }
             if r.push > 0.0 {
                 slider(ui, tr("Сдвиг краски"), tr("Сколько краски мастихин сдвигает к краям мазка и в конец, а не разглаживает."), &mut r.push, 100.0, 100.0);
             }
@@ -11711,6 +11782,43 @@ app.open_canvas_dialog(d == "resolution")
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_dry_all"), true));
                 }
             });
+            if ui.button(tr("Сохранить как свою кисть")).on_hover_text(tr("Копия этой кисти с её настройками встаёт рядом в сетке; её можно переименовать и сохранить в файл (правый щелчок).")).clicked() {
+                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_save_real"), true));
+            }
+            {
+                // the surface: canvas, linen or paper for all the real brushes
+                let mut surface = ui.ctx().data(|d| d.get_temp::<u8>(egui::Id::new("paintsane_surface"))).unwrap_or(0);
+                let names = [tr("Своя у кисти"), tr("Холст"), tr("Лён"), tr("Бумага"), tr("Грубая бумага"), tr("Гладкая бумага")];
+                let before = surface;
+                ui.horizontal(|ui| {
+                    ui.label(tr("Основа"));
+                    egui::ComboBox::from_id_salt("real_surface").selected_text(names[surface as usize]).show_ui(ui, |ui| {
+                        for (i, n) in names.iter().enumerate() {
+                            ui.selectable_value(&mut surface, i as u8, *n);
+                        }
+                    });
+                }).response.on_hover_text(tr("На чём пишут все настоящие кисти: переплетение холста или зерно бумаги ловит краску."));
+                if surface != before {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_surface_set"), surface));
+                }
+            }
+            {
+                let mut show = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("paintsane_show_wet"))).unwrap_or(false);
+                if ui.checkbox(&mut show, tr("Показать сырую краску")).on_hover_text(tr("Где краска текущего слоя ещё сырая — голубым поверх холста; бледнеет, пока сохнет.")).changed() {
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_show_wet_set"), show));
+                }
+            }
+            if r.push <= 0.0 {
+                ui.horizontal(|ui| {
+                    let mut auto = ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new("paintsane_auto_wash"))).unwrap_or(true);
+                    if ui.checkbox(&mut auto, tr("Мыть после мазка")).on_hover_text(tr("Выключено: краска, которую кисть подхватила, остаётся в ней и подмешивается к следующему мазку, пока кисть не вымыть.")).changed() {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_auto_wash_set"), auto));
+                    }
+                    if !auto && ui.button(tr("Вымыть кисть")).on_hover_text(tr("Кисть снова чистая: следующий мазок — только выбранным цветом.")).clicked() {
+                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("paintsane_wash"), true));
+                    }
+                });
+            }
         }
         if let Some(mix) = brush.mix.as_mut() {
             // Смешивание с холстом (как у Кисти, Акварели и Маркера в SAI).
@@ -13985,6 +14093,30 @@ app.open_canvas_dialog(d == "resolution")
                 let r = f.lq_size / 2.0 * xf.zoom;
                 painter.circle_stroke(hp, r, egui::Stroke::new(1.5, Color32::BLACK));
                 painter.circle_stroke(hp, r - 1.5, egui::Stroke::new(1.0, Color32::WHITE));
+            }
+        }
+        if self.show_wet {
+            // the selected layer's wet paint, as a blue veil (redrawn twice a second: it dries)
+            if self.wet_tex.as_ref().is_none_or(|(_, at)| at.elapsed() > Duration::from_millis(500)) {
+                let open = self.brushes.get(self.brush).and_then(|b| b.brush.params.real).map_or(120.0, |r| r.open_seconds());
+                self.wet_tex = self.doc.wet_map(&self.selected, self.started.elapsed().as_secs_f64(), open).map(|(ww, wh, v)| {
+                    let px: Vec<u8> = v.iter().flat_map(|&a| [40, 130, 255, (a as u32 * 150 / 255) as u8]).collect();
+                    let img = egui::ColorImage::from_rgba_unmultiplied([ww, wh], &px);
+                    (ui.ctx().load_texture("wet", img, egui::TextureOptions::LINEAR), Instant::now())
+                });
+                ui.ctx().request_repaint_after(Duration::from_millis(500));
+            }
+            if let Some((tex, _)) = &self.wet_tex {
+                let b = paint_core::stroke::WET_BLOCK as f32;
+                let [tw, th] = tex.size();
+                let (r, bt) = (tw as f32 * b, th as f32 * b);
+                let mut mesh = egui::Mesh::with_texture(tex.id());
+                for (x, y, u, v) in [(0.0, 0.0, 0.0, 0.0), (r, 0.0, 1.0, 0.0), (r, bt, 1.0, 1.0), (0.0, bt, 0.0, 1.0)] {
+                    mesh.vertices.push(egui::epaint::Vertex { pos: xf.to_screen(Vec2::new(x, y)), uv: Pos2::new(u, v), color: Color32::WHITE });
+                }
+                mesh.add_triangle(0, 1, 2);
+                mesh.add_triangle(0, 2, 3);
+                painter.with_clip_rect(Rect::from_points(&[(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].map(|(x, y)| xf.to_screen(Vec2::new(x, y)))).intersect(rect)).add(egui::Shape::mesh(mesh));
             }
         }
         if let Some(t) = self.trace.as_mut().filter(|t| t.visible && t.opacity > 0.0) {
