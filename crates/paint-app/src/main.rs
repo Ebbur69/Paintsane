@@ -6704,7 +6704,11 @@ app.open_canvas_dialog(d == "resolution")
             let want = if use_gpu { gpu_composite::BATCH } else if !defer_offscreen && self.queue.len() >= gpu_composite::MIN_QUEUE { (threads * 4).max(256) } else { threads * 4 };
             let mut scanned = self.queue.len();
             while batch.len() < want && scanned > 0 {
-                let Some(key) = self.queue.pop_front() else { break };
+                // fresh edits go first, but every fourth tile is the oldest waiting: while edits
+                // keep coming faster than the tiles are drawn (Paint from reference, a slow
+                // browser), the tiles behind them must not wait for ever, showing the old picture
+                let oldest = !defer_offscreen && batch.len() % 4 == 3;
+                let Some(key) = (if oldest { self.queue.pop_back() } else { self.queue.pop_front() }) else { break };
                 scanned -= 1;
                 if defer_offscreen && !self.near_view(key) {
                     self.queue.push_back(key);
