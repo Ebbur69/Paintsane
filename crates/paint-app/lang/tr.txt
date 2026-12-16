@@ -929,8 +929,8 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Вторая строка = İkinci çizgi
 Из мастерской: {0} = Atölyeden: {0}
 квадрат = kare
-Кисть «{0}» отправлена в GrazySAI = “{0}” fırçası GrazySAI'ye gönderildi
-Кисть сразу появится в открытой рисовалке (папка brushes/dev) = Fırça çalışan GrazySAI'de hemen görünür (brushes/dev klasörü)
+Кисть «{0}» отправлена в Paintsane = “{0}” fırçası Paintsane'ye gönderildi
+Кисть сразу появится в открытой рисовалке (папка brushes/dev) = Fırça çalışan Paintsane'de hemen görünür (brushes/dev klasörü)
 круг = daire
 мел = tebeşir
 Мин. плотн. = Min. yoğunluk
@@ -943,12 +943,12 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Окно выбора файла недоступно; перетащите файл в окно = Dosya penceresi yok; dosyayı pencereye sürükleyin
 Открыта кисть «{0}» = “{0}” fırçası açıldı
 Очистить = Temizle
-Папка настроек GrazySAI не найдена = GrazySAI ayar klasörü bulunamadı
-Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в GrazySAI» — кисть сразу появится в рисовалке = Fırçayı soldan düzenleyin ve test şeridine çizin; “GrazySAI'ye aktar” — fırça GrazySAI'de hemen görünür
+Папка настроек Paintsane не найдена = Paintsane ayar klasörü bulunamadı
+Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в Paintsane» — кисть сразу появится в рисовалке = Fırçayı soldan düzenleyin ve test şeridine çizin; “Paintsane'ye aktar” — fırça Paintsane'de hemen görünür
 Размер и плотность = Boyut ve yoğunluk
 Создать: = Oluştur:
 Шаг (0 — как в SAI) = Aralık (0 — SAI'deki gibi)
-Экспорт в GrazySAI = GrazySAI'ye aktar
+Экспорт в Paintsane = Paintsane'ye aktar
 «{0}»: готово за {1} с = “{0}”: {1} sn'de tamamlandı
 Журнал: = Günlük:
 (из мастерской) = (atölyeden)
@@ -975,9 +975,9 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Новый из примера = Örnekten yeni
 Ошибка — см. ниже = Hata — aşağıya bakın
 Плагин = Eklenti
-Плагин «{0}» отправлен в GrazySAI: меню «Плагины» = “{0}” eklentisi GrazySAI'ye gönderildi: “Eklentiler” menüsü
+Плагин «{0}» отправлен в Paintsane: меню «Плагины» = “{0}” eklentisi Paintsane'ye gönderildi: “Eklentiler” menüsü
 Плагин открыт = Eklenti açıldı
-Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev) = Eklenti, çalışan GrazySAI'nin “Eklentiler” menüsünde hemen görünür (plugins/dev klasörü)
+Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev) = Eklenti, çalışan Paintsane'nin “Eklentiler” menüsünde hemen görünür (plugins/dev klasörü)
 После = Sonra
 ▶ Проверить на пробной картинке = ▶ Örnek resimde test et
 Проверка = Test
@@ -1529,7 +1529,7 @@ PNG-кадры… = PNG kareleri…
 
 # Большие холсты
 Холст {0}×{1} слишком велик для этого действия: нужно больше 2 ГБ памяти разом = {0}×{1} tuval bunun için çok büyük: tek seferde 2 GB'tan fazla bellek gerekir
-Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой GrazySAI-Convert = {0}×{1} tuval program penceresi için çok büyük (kenar başına 30000 noktadan fazla); GrazySAI-Convert onu başka bir biçime dönüştürebilir
+Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой Paintsane-Convert = {0}×{1} tuval program penceresi için çok büyük (kenar başına 30000 noktadan fazla); Paintsane-Convert onu başka bir biçime dönüştürebilir
 бинарные инструменты контура = ikili linework araçları
 Линия = Çizgi
 Кривая = Eğri

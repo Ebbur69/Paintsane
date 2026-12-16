@@ -928,8 +928,8 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Вторая строка = Segunda linha
 Из мастерской: {0} = Da oficina: {0}
 квадрат = quadrado
-Кисть «{0}» отправлена в GrazySAI = Pincel “{0}” enviado ao GrazySAI
-Кисть сразу появится в открытой рисовалке (папка brushes/dev) = O pincel aparece na hora no GrazySAI aberto (pasta brushes/dev)
+Кисть «{0}» отправлена в Paintsane = Pincel “{0}” enviado ao Paintsane
+Кисть сразу появится в открытой рисовалке (папка brushes/dev) = O pincel aparece na hora no Paintsane aberto (pasta brushes/dev)
 круг = círculo
 мел = giz
 Мин. плотн. = Dens. mín.
@@ -942,12 +942,12 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Окно выбора файла недоступно; перетащите файл в окно = Sem janela de arquivos; arraste um arquivo para a janela
 Открыта кисть «{0}» = Pincel “{0}” aberto
 Очистить = Limpar
-Папка настроек GrazySAI не найдена = Pasta de configurações do GrazySAI não encontrada
-Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в GrazySAI» — кисть сразу появится в рисовалке = Edite o pincel à esquerda e desenhe na faixa de teste; “Exportar para o GrazySAI” — o pincel aparece na hora no GrazySAI
+Папка настроек Paintsane не найдена = Pasta de configurações do Paintsane não encontrada
+Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в Paintsane» — кисть сразу появится в рисовалке = Edite o pincel à esquerda e desenhe na faixa de teste; “Exportar para o Paintsane” — o pincel aparece na hora no Paintsane
 Размер и плотность = Tamanho e densidade
 Создать: = Criar:
 Шаг (0 — как в SAI) = Espaçamento (0 — como no SAI)
-Экспорт в GrazySAI = Exportar para o GrazySAI
+Экспорт в Paintsane = Exportar para o Paintsane
 «{0}»: готово за {1} с = “{0}”: concluído em {1} s
 Журнал: = Registro:
 (из мастерской) = (da oficina)
@@ -974,9 +974,9 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Новый из примера = Novo a partir de exemplo
 Ошибка — см. ниже = Erro — veja abaixo
 Плагин = Plugin
-Плагин «{0}» отправлен в GrazySAI: меню «Плагины» = Plugin “{0}” enviado ao GrazySAI: menu “Plugins”
+Плагин «{0}» отправлен в Paintsane: меню «Плагины» = Plugin “{0}” enviado ao Paintsane: menu “Plugins”
 Плагин открыт = Plugin aberto
-Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev) = O plugin aparece na hora no menu “Plugins” do GrazySAI aberto (pasta plugins/dev)
+Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev) = O plugin aparece na hora no menu “Plugins” do Paintsane aberto (pasta plugins/dev)
 После = Depois
 ▶ Проверить на пробной картинке = ▶ Testar na imagem de amostra
 Проверка = Teste
@@ -1528,7 +1528,7 @@ PNG-кадры… = Quadros PNG…
 
 # Большие холсты
 Холст {0}×{1} слишком велик для этого действия: нужно больше 2 ГБ памяти разом = A tela {0}×{1} é grande demais para isto: precisaria de mais de 2 GB de memória de uma vez
-Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой GrazySAI-Convert = A tela {0}×{1} é grande demais para a janela do programa (mais de 30000 pontos por lado); o GrazySAI-Convert pode convertê-la para outro formato
+Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой Paintsane-Convert = A tela {0}×{1} é grande demais para a janela do programa (mais de 30000 pontos por lado); o Paintsane-Convert pode convertê-la para outro formato
 бинарные инструменты контура = ferramentas binárias de traço
 Линия = Linha
 Кривая = Curva

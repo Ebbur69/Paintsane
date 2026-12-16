@@ -290,7 +290,7 @@ fn download_and_replace(rel: &Release) -> Result<(), String> {
         replace(&new_exe, &exe)?;
         // справка рядом с программой — тоже новая (только те файлы, что уже лежат рядом);
         // мастерская GrazySAI Studio — всегда (с 1.0.31 она в архиве)
-        let studio = if cfg!(windows) { "GrazySAI-Studio.exe" } else { "GrazySAI-Studio" };
+        let studio = if cfg!(windows) { "Paintsane-Studio.exe" } else { "Paintsane-Studio" };
         for entry in paint_core::fs::read_dir(&folder).map_err(|e| e.to_string())?.flatten() {
             let p = entry.path();
             let name = entry.file_name();

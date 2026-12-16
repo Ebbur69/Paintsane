@@ -13,7 +13,7 @@ Paintsane är en **ändrad version av [GrazySAI](https://github.com/grazyping/Gr
 ## Så får du det
 
 - **Webbläsare / iPad:** öppna https://ebbur69.github.io/Paintsane/. Välj *Dela → Lägg till på hemskärmen* på iPad, så startar det i helskärm som en app och fungerar utan internet.
-- **Windows:** ladda ner `Paintsane-windows.zip` under [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), packa upp den och starta `Paintsane.exe`.
+- **Windows:** ladda ner `Paintsane-windows.zip` under [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), packa upp den och starta `Paintsane.exe`. Med följer två extra program: **Paintsane-Studio** (penselverkstad: redigera en pensel, prova den på en testremsa och skicka den direkt till Paintsane) och **Paintsane-Convert** (konverterar många bilder eller 3D-modeller på en gång).
 
 ## Det nya i Paintsane
 

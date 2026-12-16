@@ -478,12 +478,12 @@ fn main() {
     app.add(args.into_iter().map(PathBuf::from));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("GrazySAI-Convert")
+            .with_title("Paintsane Convert")
             .with_inner_size([760.0, 460.0]),
         ..Default::default()
     };
     let _ = eframe::run_native(
-        "GrazySAI-Convert",
+        "Paintsane Convert",
         options,
         Box::new(|cc| {
             i18n::install_fonts(&cc.egui_ctx);

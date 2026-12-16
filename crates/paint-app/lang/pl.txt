@@ -929,8 +929,8 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Вторая строка = Druga linia
 Из мастерской: {0} = Z warsztatu: {0}
 квадрат = kwadrat
-Кисть «{0}» отправлена в GrazySAI = Pędzel „{0}” wysłany do GrazySAI
-Кисть сразу появится в открытой рисовалке (папка brushes/dev) = Pędzel pojawia się od razu w uruchomionym GrazySAI (folder brushes/dev)
+Кисть «{0}» отправлена в Paintsane = Pędzel „{0}” wysłany do Paintsane
+Кисть сразу появится в открытой рисовалке (папка brushes/dev) = Pędzel pojawia się od razu w uruchomionym Paintsane (folder brushes/dev)
 круг = koło
 мел = kreda
 Мин. плотн. = Min. gęstość
@@ -943,12 +943,12 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Окно выбора файла недоступно; перетащите файл в окно = Brak okna plików; przeciągnij plik na okno
 Открыта кисть «{0}» = Otwarto pędzel „{0}”
 Очистить = Wyczyść
-Папка настроек GrazySAI не найдена = Nie znaleziono folderu ustawień GrazySAI
-Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в GrazySAI» — кисть сразу появится в рисовалке = Edytuj pędzel po lewej i rysuj na pasku testowym; „Eksportuj do GrazySAI” — pędzel od razu pojawia się w GrazySAI
+Папка настроек Paintsane не найдена = Nie znaleziono folderu ustawień Paintsane
+Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в Paintsane» — кисть сразу появится в рисовалке = Edytuj pędzel po lewej i rysuj na pasku testowym; „Eksportuj do Paintsane” — pędzel od razu pojawia się w Paintsane
 Размер и плотность = Rozmiar i gęstość
 Создать: = Utwórz:
 Шаг (0 — как в SAI) = Odstęp (0 — jak w SAI)
-Экспорт в GrazySAI = Eksportuj do GrazySAI
+Экспорт в Paintsane = Eksportuj do Paintsane
 «{0}»: готово за {1} с = „{0}”: gotowe w {1} s
 Журнал: = Dziennik:
 (из мастерской) = (z warsztatu)
@@ -975,9 +975,9 @@ PNG, BMP и др.: тёмное на белом или непрозрачное 
 Новый из примера = Nowa z przykładu
 Ошибка — см. ниже = Błąd — zobacz poniżej
 Плагин = Wtyczka
-Плагин «{0}» отправлен в GrazySAI: меню «Плагины» = Wtyczka „{0}” wysłana do GrazySAI: menu „Wtyczki”
+Плагин «{0}» отправлен в Paintsane: меню «Плагины» = Wtyczka „{0}” wysłana do Paintsane: menu „Wtyczki”
 Плагин открыт = Wtyczka otwarta
-Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev) = Wtyczka pojawia się od razu w menu „Wtyczki” uruchomionego GrazySAI (folder plugins/dev)
+Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev) = Wtyczka pojawia się od razu w menu „Wtyczki” uruchomionego Paintsane (folder plugins/dev)
 После = Po
 ▶ Проверить на пробной картинке = ▶ Testuj na przykładowym obrazie
 Проверка = Test
@@ -1529,7 +1529,7 @@ PNG-кадры… = Klatki PNG…
 
 # Большие холсты
 Холст {0}×{1} слишком велик для этого действия: нужно больше 2 ГБ памяти разом = Płótno {0}×{1} jest na to za duże: potrzeba naraz ponad 2 GB pamięci
-Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой GrazySAI-Convert = Płótno {0}×{1} jest za duże dla okna programu (ponad 30000 punktów na bok); GrazySAI-Convert może je przekonwertować do innego formatu
+Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой Paintsane-Convert = Płótno {0}×{1} jest za duże dla okna programu (ponad 30000 punktów na bok); Paintsane-Convert może je przekonwertować do innego formatu
 бинарные инструменты контура = binarne narzędzia linework
 Линия = Linia
 Кривая = Krzywa

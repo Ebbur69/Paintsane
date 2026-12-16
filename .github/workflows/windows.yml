@@ -32,13 +32,15 @@ jobs:
           save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Build
-        run: cargo build --release -p paint-app
+        run: cargo build --release -p paint-app -p paint-studio -p paint-convert
 
       - name: Pack
         shell: pwsh
         run: |
           New-Item -ItemType Directory Paintsane-windows | Out-Null
           Copy-Item target/release/Paintsane.exe Paintsane-windows/
+          Copy-Item target/release/Paintsane-Studio.exe Paintsane-windows/
+          Copy-Item target/release/Paintsane-Convert.exe Paintsane-windows/
           Copy-Item packaging/windows/README.txt Paintsane-windows/
           Copy-Item LICENSE Paintsane-windows/LICENSE-GrazySAI.txt
           Compress-Archive Paintsane-windows/* Paintsane-windows.zip

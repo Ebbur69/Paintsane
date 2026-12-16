@@ -6,16 +6,21 @@ version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "GrazySAI-Convert"
+name = "Paintsane-Convert"
 path = "src/main.rs"
 
 [dependencies]
+miniz_oxide = "0.8.9"
 paint-core = { path = "../paint-core" }
 paint-formats = { path = "../paint-formats" }
 paint-3d = { path = "../paint-3d" }
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 egui-phosphor = "0.7.3"
+
+[build-dependencies]
+winresource = "0.1"
+miniz_oxide = "0.8.9"
 
 [lints]
 workspace = true

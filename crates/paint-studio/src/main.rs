@@ -93,7 +93,7 @@ impl Studio {
             mouse_pressure: 0.7,
             sample: true,
             color: [25, 25, 35],
-            status: tr("Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в GrazySAI» — кисть сразу появится в рисовалке").to_string(),
+            status: tr("Правьте кисть слева и рисуйте на полосе пробы; «Экспорт в Paintsane» — кисть сразу появится в рисовалке").to_string(),
             dialog: None,
             tip_names: None,
             tex_names: None,
@@ -181,14 +181,14 @@ impl Studio {
     /// в течение секунды.
     fn export(&mut self) {
         let Some(dir) = settings::dir().map(|d| d.join("brushes").join("dev")) else {
-            self.status = tr("Папка настроек GrazySAI не найдена").to_string();
+            self.status = tr("Папка настроек Paintsane не найдена").to_string();
             return;
         };
         let name = self.name();
         let path = dir.join(format!("{}.gsbrush", paint_brush::safe_name(&name)));
         let r = std::fs::create_dir_all(&dir).map_err(Into::into).and_then(|_| paint_brush::save(&path, &[(&self.brush, name.clone())]));
         self.status = match r.and_then(|_| Ok(std::fs::write(dir.join(".changed"), format!("{:?}", std::time::SystemTime::now()))?)) {
-            Ok(()) => trf("Кисть «{0}» отправлена в GrazySAI", &[&name]),
+            Ok(()) => trf("Кисть «{0}» отправлена в Paintsane", &[&name]),
             Err(e) => trf("Не удалось сохранить {0}: {1}", &[&path.display(), &e]),
         };
     }
@@ -591,7 +591,7 @@ impl eframe::App for Studio {
                     self.ask(ctx, Want::Save);
                 }
                 ui.separator();
-                if ui.button(egui::RichText::new(tr("Экспорт в GrazySAI")).strong()).on_hover_text(tr("Кисть сразу появится в открытой рисовалке (папка brushes/dev)")).clicked() {
+                if ui.button(egui::RichText::new(tr("Экспорт в Paintsane")).strong()).on_hover_text(tr("Кисть сразу появится в открытой рисовалке (папка brushes/dev)")).clicked() {
                     self.export();
                 }
                 ui.separator();
@@ -708,11 +708,11 @@ fn main() -> eframe::Result {
     paint_core::paper::set_user_dir(settings::dir());
     let path = std::env::args().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("GrazySAI Studio").with_inner_size([1360.0, 820.0]),
+        viewport: egui::ViewportBuilder::default().with_title("Paintsane Studio").with_inner_size([1360.0, 820.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "GrazySAI Studio",
+        "Paintsane Studio",
         options,
         Box::new(move |cc| {
             i18n::install_fonts(&cc.egui_ctx);

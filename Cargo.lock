@@ -2415,10 +2415,12 @@ version = "1.4.10"
 dependencies = [
  "eframe",
  "egui-phosphor",
+ "miniz_oxide 0.8.9",
  "paint-3d",
  "paint-core",
  "paint-formats",
  "rfd",
+ "winresource",
 ]
 
 [[package]]
@@ -2483,11 +2485,14 @@ version = "1.4.10"
 dependencies = [
  "eframe",
  "egui-phosphor",
+ "miniz_oxide 0.8.9",
  "paint-brush",
  "paint-core",
  "paint-formats",
  "paint-plugin",
  "rfd",
+ "web-time",
+ "winresource",
 ]
 
 [[package]]

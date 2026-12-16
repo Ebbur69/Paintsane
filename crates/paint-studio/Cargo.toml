@@ -5,10 +5,12 @@ version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "GrazySAI-Studio"
+name = "Paintsane-Studio"
 path = "src/main.rs"
 
 [dependencies]
+miniz_oxide = "0.8.9"
+web-time = "1"
 paint-core = { path = "../paint-core" }
 paint-formats = { path = "../paint-formats" }
 paint-brush = { path = "../paint-brush" }
@@ -16,6 +18,10 @@ eframe = { version = "0.29", default-features = false, features = ["glow", "defa
 rfd = { version = "0.17.2", default-features = false, features = ["xdg-portal"] }
 paint-plugin = { path = "../paint-plugin" }
 egui-phosphor = "0.7.3"
+
+[build-dependencies]
+winresource = "0.1"
+miniz_oxide = "0.8.9"
 
 [lints]
 workspace = true

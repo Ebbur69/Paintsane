@@ -20,6 +20,9 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 - **Windows:** download `Paintsane-windows.zip` from
   [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), unpack it and run
   `Paintsane.exe`. Nothing needs to be installed.
+  Two extra programs come with it: **Paintsane-Studio** (a brush workshop: edit a brush, try
+  it on a test strip and send it straight to Paintsane) and **Paintsane-Convert** (converts many
+  pictures or 3D models at once).
 - **Android:** download `Paintsane-android.apk` from the same
   [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) page and install it.
 

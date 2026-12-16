@@ -5924,7 +5924,7 @@ app.open_canvas_dialog(d == "resolution")
         if w <= MAX_SIDE && h <= MAX_SIDE {
             return true;
         }
-        self.status = trf("Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой GrazySAI-Convert", &[&w, &h]);
+        self.status = trf("Холст {0}×{1} слишком велик для окна программы (больше 30000 точек по стороне); перевести его в другой формат можно программой Paintsane-Convert", &[&w, &h]);
         false
     }
 

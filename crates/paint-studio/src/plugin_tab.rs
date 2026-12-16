@@ -195,7 +195,7 @@ impl PluginTab {
             }
         };
         let Some(dir) = crate::settings::dir().map(|d| d.join("plugins").join("dev")) else {
-            self.status = tr("Папка настроек GrazySAI не найдена").to_string();
+            self.status = tr("Папка настроек Paintsane не найдена").to_string();
             return;
         };
         let path = dir.join(format!("{}.gsplugin", p.id));
@@ -204,7 +204,7 @@ impl PluginTab {
             .and_then(|_| paint_plugin::pack_with(&path, &self.manifest, &self.source, &self.wasm).map_err(|e| e.to_string()))
             .and_then(|_| std::fs::write(dir.join(".changed"), format!("{:?}", std::time::SystemTime::now())).map_err(|e| e.to_string()));
         self.status = match r {
-            Ok(()) => trf("Плагин «{0}» отправлен в GrazySAI: меню «Плагины»", &[&p.name]),
+            Ok(()) => trf("Плагин «{0}» отправлен в Paintsane: меню «Плагины»", &[&p.name]),
             Err(e) => trf("Не удалось сохранить {0}: {1}", &[&path.display(), &e]),
         };
     }
@@ -245,7 +245,7 @@ impl PluginTab {
             want = Some(crate::Want::SavePlugin);
         }
         ui.separator();
-        if ui.button(egui::RichText::new(tr("Экспорт в GrazySAI")).strong()).on_hover_text(tr("Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev)")).clicked() {
+        if ui.button(egui::RichText::new(tr("Экспорт в Paintsane")).strong()).on_hover_text(tr("Плагин сразу появится в меню «Плагины» открытой рисовалки (папка plugins/dev)")).clicked() {
             self.export();
         }
         want
