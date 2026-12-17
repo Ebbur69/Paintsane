@@ -412,10 +412,12 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             ui.checkbox(&mut d.impasto, tr("Импасто"))
                 .on_hover_text(tr("Густая краска рельефом: мазки отбрасывают тень и блестят, как масло. Эффект слоя, его можно изменить потом."));
             ui.end_row();
-            ui.label("");
-            ui.checkbox(&mut d.real, tr("Настоящие кисти"))
-                .on_hover_text(tr("Каждый шаг своей настоящей кистью: плоская для крупных форм, филберт для уточнения, круглая для акцентов. Краска смешивается по-мокрому."));
-            ui.end_row();
+            if REAL_BRUSHES {
+                ui.label("");
+                ui.checkbox(&mut d.real, tr("Настоящие кисти"))
+                    .on_hover_text(tr("Каждый шаг своей настоящей кистью: плоская для крупных форм, филберт для уточнения, круглая для акцентов. Краска смешивается по-мокрому."));
+                ui.end_row();
+            }
         }
         if painterly && o.style != Style::Pointillism {
             ui.label("");
@@ -833,7 +835,7 @@ impl PaintApp {
     fn step_brushes(&self) -> [Option<paint_brush::Brush>; STEPS] {
         let d = &self.autopaint_ui;
         let real = d.real && matches!(d.opts.style, Style::Oil | Style::Impressionism);
-        let presets = if real { paint_brush::real_brushes() } else { Vec::new() };
+        let presets = if real && REAL_BRUSHES { paint_brush::real_brushes() } else { Vec::new() };
         let preset = |name: &str| presets.iter().find(|(n, _)| *n == name).map(|(_, b)| b.clone());
         std::array::from_fn(|k| {
             let own = d.brushes[k].and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone());

@@ -2636,10 +2636,13 @@ app.open_canvas_dialog(d == "resolution")
         // the Real brushes tab is out from the start, also for those who had the program before it
         s.read_bool("real_group_offered", &mut self.real_offered);
         if !self.real_offered {
-            if !self.brushes.iter().any(|b| b.brush.params.real.is_some()) {
+            if REAL_BRUSHES && !self.brushes.iter().any(|b| b.brush.params.real.is_some()) {
                 self.add_real_group(false);
             }
             self.real_offered = true;
+        }
+        if !REAL_BRUSHES {
+            self.drop_real_brushes();
         }
         if let Some(h) = s.str("harmony").and_then(|v| v.parse::<u8>().ok()) {
             self.harmony = h.min(5);
@@ -3465,7 +3468,7 @@ app.open_canvas_dialog(d == "resolution")
                         act = Some((g, 23));
                         ui.close_menu();
                     }
-                    if ui.button(tr("Настоящие кисти")).on_hover_text(tr("Масло щетиной, мастихин, гуашь, акварель, пастель и уголь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок.")).clicked() {
+                    if REAL_BRUSHES && ui.button(tr("Настоящие кисти")).on_hover_text(tr("Масло щетиной, мастихин, гуашь, акварель, пастель и уголь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок.")).clicked() {
                         act = Some((g, 24));
                         ui.close_menu();
                     }
@@ -5692,7 +5695,48 @@ app.open_canvas_dialog(d == "resolution")
     /// and as a brush texture (dark = paint).
     /// A tool group of old-school tools: the MS Paint spray can, Oekaki (PaintBBS / Shi-Painter)
     /// screentone pens, ordered dither and hard pixel pens.
-/// Natural media of our own (paint_brush::real_brushes) in a tab of their own; `open` switches
+    /// Real brushes are out of the program for now (`REAL_BRUSHES`): their tab and every tool
+    /// made from one (own copies too) go, and the tab when it is left empty.
+    fn drop_real_brushes(&mut self) {
+        let before = self.brushes.len();
+        let current = self.brush;
+        let mut kept = 0;
+        let mut new_current = 0;
+        let mut i = 0;
+        self.brushes.retain(|b| {
+            let keep = b.brush.params.real.is_none() && b.brush.extra != "Real";
+            if keep {
+                if i <= current {
+                    new_current = kept;
+                }
+                kept += 1;
+            }
+            i += 1;
+            keep
+        });
+        if self.brushes.len() == before {
+            return;
+        }
+        self.brush = new_current.min(self.brushes.len().saturating_sub(1));
+        let name = tr("Настоящие кисти");
+        while let Some(g) = self.tool_groups.iter().position(|n| n == name) {
+            if self.tool_groups.len() < 2 || self.brushes.iter().any(|b| b.group == g) {
+                break;
+            }
+            self.tool_groups.remove(g);
+            for b in self.brushes.iter_mut() {
+                if b.group > g {
+                    b.group -= 1;
+                }
+            }
+        }
+        self.tool_group = self.tool_group.min(self.tool_groups.len().saturating_sub(1));
+        if self.brushes.get(self.brush).is_some_and(|b| b.group != self.tool_group) {
+            self.tool_group = self.brushes[self.brush].group;
+        }
+    }
+
+    /// Natural media of our own (paint_brush::real_brushes) in a tab of their own; `open` switches
     /// to it with its first brush.
     fn add_real_group(&mut self, open: bool) {
         self.tool_groups.push(tr("Настоящие кисти").to_string());
@@ -17713,6 +17757,11 @@ fn menu_item(label: &'static str, shortcut: &str) -> egui::Button<'static> {
 
 /// Undo history kept in memory before it moves to disk: 1 GB, but at most an eighth of the
 /// computer's memory (an older PC or tablet with 4 GB gets 512 MB, with 2 GB — 256 MB).
+/// Real brushes (paint_brush::real_brushes): off until they are made better. The code stays;
+/// with this false their tab, menu entry and the autopaint option are gone, and tools made
+/// from them are taken out of the saved set.
+pub(crate) const REAL_BRUSHES: bool = false;
+
 fn default_history_mb() -> u32 {
     match total_ram_mb() {
         // undo steps are packed in memory and older ones go to disk: a small share is plenty
