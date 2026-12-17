@@ -1297,7 +1297,10 @@ impl PaintApp {
             for p in &s.points {
                 st.add_point(*p);
             }
+            // the whole painting is one undo step, holding each tile once
+            self.doc.gather(true);
             let keys = self.doc.live_finish(paint_core::LiveStroke::new(target, st, s.rgb));
+            self.doc.gather(false);
             self.invalidate(keys);
             run.stroke += 1;
             run.strokes_done += 1;
@@ -1328,4 +1331,226 @@ mod tests {
         let back = opts_from_kv(&paint_brush::Kv::from_text(&kv.to_text()));
         assert_eq!(format!("{o:?}"), format!("{back:?}"));
     }
+
+    /// A picture to paint: sky, sun, hills, a figure and fine stripes (for detail).
+    fn bench_reference(r: usize) -> Vec<u8> {
+        let mut v = vec![0u8; r * r * 4];
+        for y in 0..r {
+            for x in 0..r {
+                let (fx, fy) = (x as f32 / r as f32, y as f32 / r as f32);
+                let mut c = [0.35 + 0.5 * fy, 0.5 + 0.2 * fy, 0.9 - 0.5 * fy];
+                if (fx - 0.72).powi(2) + (fy - 0.25).powi(2) < 0.006 {
+                    c = [1.0, 0.85, 0.4];
+                }
+                let hill = 0.62 + 0.06 * (fx * 9.0).sin() + 0.03 * (fx * 23.0).cos();
+                if fy > hill {
+                    c = [0.15 + 0.1 * fx, 0.35 - 0.1 * (fy - hill), 0.12];
+                }
+                if ((fx - 0.35) / 0.09).powi(2) + ((fy - 0.55) / 0.22).powi(2) < 1.0 {
+                    c = [0.75, 0.2, 0.15];
+                    if fy > 0.6 && ((fx * 160.0) as i32) % 2 == 0 {
+                        c = [0.95, 0.9, 0.8];
+                    }
+                }
+                if ((fx - 0.35) / 0.05).powi(2) + ((fy - 0.3) / 0.05).powi(2) < 1.0 {
+                    c = [0.95, 0.78, 0.65];
+                }
+                let i = (y * r + x) * 4;
+                for k in 0..3 {
+                    v[i + k] = (c[k].clamp(0.0, 1.0) * 255.0) as u8;
+                }
+                v[i + 3] = 255;
+            }
+        }
+        v
+    }
+
+    /// Autopaint at a big size, ways of making it cheaper compared:
+    /// `AP_N=4096 AP_MODE=base|nohist|ground|all AP_OUT=<folder> cargo test --release bench_autopaint -- --ignored --nocapture`
+    #[test]
+    #[ignore = "benchmark"]
+    fn bench_autopaint() {
+        let n: usize = std::env::var("AP_N").ok().and_then(|v| v.parse().ok()).unwrap_or(2048);
+        let mode = std::env::var("AP_MODE").unwrap_or_else(|_| "base".into());
+        let out = std::path::PathBuf::from(std::env::var("AP_OUT").unwrap_or_else(|_| ".".into()));
+        let nohist = mode.contains("nohist") || mode == "all";
+        let ground = mode.contains("ground") || mode == "all";
+        // coarse steps on a canvas this many times smaller, while the brush there stays at
+        // least `lod_min` pixels across
+        let lod: usize = if mode.contains("lod4") { 4 } else if mode.contains("lod2") { 2 } else { 1 };
+        let lod_min: f32 = std::env::var("AP_LODMIN").ok().and_then(|v| v.parse().ok()).unwrap_or(24.0);
+        let mut low = (lod > 1).then(|| paint_core::Document::new((n / lod) as u32, (n / lod) as u32));
+        let r = 600;
+        let reference = bench_reference(r);
+        let opts = Options::default();
+        let mut painter = Painter::new(&reference, r, r, n, n, opts);
+        let brushes: [Option<paint_brush::Brush>; STEPS] = Default::default();
+        let mut doc = paint_core::Document::new(n as u32, n as u32);
+        let t0 = std::time::Instant::now();
+        let (mut plan_t, mut flat_t) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+        let mut per_step: Vec<(String, f64, usize)> = Vec::new();
+        let mut peak_hist = 0usize;
+        loop {
+            let tf = std::time::Instant::now();
+            let canvas = match &low {
+                Some(l) => bench_up_rgba(&l.flatten(), n / lod, n),
+                None => doc.flatten(),
+            };
+            flat_t += tf.elapsed();
+            let tp = std::time::Instant::now();
+            let Some(pass) = painter.next_pass(&canvas) else { break };
+            plan_t += tp.elapsed();
+            let ts = std::time::Instant::now();
+            // a fine pass: the coarse painting goes up to full size, and the rest is painted there
+            if low.is_some() && pass.size / (lod as f32) < lod_min {
+                let l = low.take().unwrap();
+                doc.layers[0].pixels = bench_up_map(&l.layers[0].pixels, n / lod, n);
+                eprintln!("   (full size from {:?}, brush {:.0})", pass.step, pass.size);
+            }
+            if let Some(l) = low.as_mut() {
+                let k = 1.0 / lod as f32;
+                for s in &pass.strokes {
+                    let mut st = stroke_of(&pass, s, opts.style, false, &brushes);
+                    st.params.size *= k;
+                    for pt in &s.points {
+                        st.add_point(paint_core::InputPoint { x: pt.x * k, y: pt.y * k, ..*pt });
+                    }
+                    l.live_finish(paint_core::LiveStroke::new(vec![0], st, s.rgb));
+                    if nohist {
+                        l.clear_history();
+                    }
+                }
+            } else if ground && pass.step == Step::Ground {
+                bench_ground_fill(&mut doc, &pass);
+            } else {
+                for s in &pass.strokes {
+                    let mut st = stroke_of(&pass, s, opts.style, false, &brushes);
+                    for pt in &s.points {
+                        st.add_point(*pt);
+                    }
+                    doc.gather(mode.contains("gather"));
+                    doc.live_finish(paint_core::LiveStroke::new(vec![0], st, s.rgb));
+                    doc.gather(false);
+                    peak_hist = peak_hist.max(doc.history_bytes());
+                    if nohist {
+                        doc.clear_history();
+                    }
+                }
+            }
+            per_step.push((format!("{:?}", pass.step), ts.elapsed().as_secs_f64(), pass.strokes.len()));
+        }
+        let total = t0.elapsed().as_secs_f64();
+        let px = doc.flatten();
+        eprintln!("== {mode} {n}px: {total:.1} s (flatten {:.1} s, plan {:.1} s), history peak {} MB", flat_t.as_secs_f64(), plan_t.as_secs_f64(), peak_hist >> 20);
+        for (k, t, c) in &per_step {
+            eprintln!("   {k:<8} {t:7.2} s {c:5} strokes");
+        }
+        let file = out.join(format!("ap-{mode}-{n}.png"));
+        paint_core::io::save_png(&file, n as u32, n as u32, &px).unwrap();
+        // quality against the full painting (when there is one) and against the picture
+        let base = out.join(format!("ap-base-{n}.png"));
+        let sharp = |p: &[u8]| -> f64 {
+            let mut e = 0u64;
+            for y in (0..n).step_by(3) {
+                for x in 1..n {
+                    let i = (y * n + x) * 4;
+                    e += (0..3).map(|k| (p[i + k] as i32 - p[i - 4 + k] as i32).unsigned_abs() as u64).sum::<u64>();
+                }
+            }
+            e as f64 / (n * n / 3) as f64
+        };
+        let refbig = Img_fit(&reference, r, n);
+        let err = |a: &[u8], b: &[u8]| a.iter().zip(b).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (x, y))| (*x as i32 - *y as i32).unsigned_abs() as u64).sum::<u64>() as f64 / (n * n * 3) as f64;
+        eprintln!("   sharpness {:.2}, error vs picture {:.2}", sharp(&px), err(&px, &refbig));
+        if mode != "base" {
+            if let Ok((_, _, b)) = paint_core::io::load_image(&base) {
+                eprintln!("   vs full painting: mean diff {:.2}, sharpness there {:.2}, error vs picture there {:.2}", err(&px, &b), sharp(&b), err(&b, &refbig));
+            }
+        }
+    }
+
+    /// A small canvas's pixels made `n` wide, smoothly (bilinear), as RGBA bytes over white.
+    fn bench_up_rgba(src: &[u8], m: usize, n: usize) -> Vec<u8> {
+        let mut v = vec![0u8; n * n * 4];
+        let f = m as f32 / n as f32;
+        for y in 0..n {
+            let sy = ((y as f32 + 0.5) * f - 0.5).clamp(0.0, (m - 1) as f32);
+            let (y0, fy) = (sy as usize, sy.fract());
+            let y1 = (y0 + 1).min(m - 1);
+            for x in 0..n {
+                let sx = ((x as f32 + 0.5) * f - 0.5).clamp(0.0, (m - 1) as f32);
+                let (x0, fx) = (sx as usize, sx.fract());
+                let x1 = (x0 + 1).min(m - 1);
+                for k in 0..4 {
+                    let g = |xx: usize, yy: usize| src[(yy * m + xx) * 4 + k] as f32;
+                    let a = g(x0, y0) * (1.0 - fx) + g(x1, y0) * fx;
+                    let b = g(x0, y1) * (1.0 - fx) + g(x1, y1) * fx;
+                    v[(y * n + x) * 4 + k] = (a * (1.0 - fy) + b * fy).round() as u8;
+                }
+            }
+        }
+        v
+    }
+
+    /// A small layer made `n` wide, smoothly (bilinear, premultiplied).
+    fn bench_up_map(src: &paint_core::tile::ColorMap, m: usize, n: usize) -> paint_core::tile::ColorMap {
+        use paint_core::pixel::{from_f32, to_f32};
+        let dense: Vec<[f32; 4]> = src.read_rect(0, 0, m, m).into_iter().map(to_f32).collect();
+        let f = m as f32 / n as f32;
+        let mut out = paint_core::tile::ColorMap::new();
+        let mut row = vec![paint_core::pixel::from_f32([0.0; 4]); n];
+        for y in 0..n {
+            let sy = ((y as f32 + 0.5) * f - 0.5).clamp(0.0, (m - 1) as f32);
+            let (y0, fy) = (sy as usize, sy.fract());
+            let y1 = (y0 + 1).min(m - 1);
+            for (x, o) in row.iter_mut().enumerate() {
+                let sx = ((x as f32 + 0.5) * f - 0.5).clamp(0.0, (m - 1) as f32);
+                let (x0, fx) = (sx as usize, sx.fract());
+                let x1 = (x0 + 1).min(m - 1);
+                let mut c = [0.0f32; 4];
+                for k in 0..4 {
+                    let a = dense[y0 * m + x0][k] * (1.0 - fx) + dense[y0 * m + x1][k] * fx;
+                    let b = dense[y1 * m + x0][k] * (1.0 - fx) + dense[y1 * m + x1][k] * fx;
+                    c[k] = a * (1.0 - fy) + b * fy;
+                }
+                *o = from_f32(c);
+            }
+            out.write_rect(0, y as i32, n, 1, &row);
+        }
+        out.tiles.retain(|_, t| t.0.iter().any(|p| p[3] != 0));
+        out
+    }
+
+    /// The picture at the canvas size (nearest).
+    #[allow(non_snake_case)]
+    fn Img_fit(src: &[u8], r: usize, n: usize) -> Vec<u8> {
+        let mut v = vec![0u8; n * n * 4];
+        for y in 0..n {
+            for x in 0..n {
+                let (sx, sy) = (x * r / n, y * r / n);
+                v[(y * n + x) * 4..(y * n + x) * 4 + 4].copy_from_slice(&src[(sy * r + sx) * 4..(sy * r + sx) * 4 + 4]);
+            }
+        }
+        v
+    }
+
+    /// The ground as one fill: its tone and density, with a faint unevenness like broad strokes.
+    fn bench_ground_fill(doc: &mut paint_core::Document, pass: &Pass) {
+        let Some(rgb) = pass.strokes.first().map(|s| s.rgb) else { return };
+        let (w, h) = (doc.width as i32, doc.height as i32);
+        let a = pass.density.clamp(0.0, 1.0);
+        let c = rgb.map(|v| v as f32 / 255.0);
+        let size = pass.size.max(8.0);
+        let layer = &mut doc.layers[0];
+        for y in 0..h {
+            // rows of broad strokes: a little lighter and darker in bands
+            let band = 1.0 + 0.04 * ((y as f32 / (size * 0.4)) * std::f32::consts::TAU).sin();
+            for x in 0..w {
+                let wob = 1.0 + 0.02 * ((x as f32 / size * 3.0) + (y as f32 / size * 1.7)).sin();
+                let k = (a * band * wob).clamp(0.0, 1.0);
+                layer.pixels.set(x, y, paint_core::pixel::from_f32([c[0] * k, c[1] * k, c[2] * k, k]));
+            }
+        }
+    }
+
 }

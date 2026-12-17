@@ -6,7 +6,7 @@ use crate::pixel::{from_f32, to_f32, to_rgba8, Px, ONE};
 use crate::selection::{Combine, Selection};
 use crate::stroke::Stroke;
 use crate::tile::{ColorMap, Key, MaskMap, Tile, TILE, TILE_LEN};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // Промежуточный f32-буфер сведения плитки (OPT-03, аудит 11.12.2026): переиспользуется
 // по потоку вместо выделения 64 КБ на каждую плитку при непрерывном мазке. Содержимое
@@ -173,6 +173,11 @@ pub struct Document {
     /// Сколько шагов записано в историю с начала (метки автодействий).
     pushes: u64,
     redo: Vec<HistoryEntry>,
+    /// Steps go into one (`gather`): on, the step they go into (`pushes` when it was made) and
+    /// the tiles it already holds (layer uid, tile, 0 pixels / 1 height / 2 wet).
+    gathering: bool,
+    gather_at: u64,
+    gather_seen: HashSet<(u64, Key, u8)>,
 }
 
 /// Снимок слоя для независимого расчёта трансформации без блокировки документа.
@@ -230,6 +235,9 @@ impl Document {
             undo: Vec::new(),
             pushes: 0,
             redo: Vec::new(),
+            gathering: false,
+            gather_at: 0,
+            gather_seen: HashSet::new(),
         }
     }
 
@@ -250,6 +258,9 @@ impl Document {
             undo: Vec::new(),
             pushes: 0,
             redo: Vec::new(),
+            gathering: false,
+            gather_at: 0,
+            gather_seen: HashSet::new(),
         }
     }
 
@@ -717,7 +728,63 @@ impl Document {
         walk(&mut self.layers);
     }
 
-    fn push_raw(&mut self, ops: Vec<Op>) {
+    /// While on, the steps recorded join the one before them, which keeps each tile as it was
+    /// before the first of them: a long automatic painting is one step, and costs one copy of
+    /// each tile it touches instead of one for each stroke.
+    pub fn gather(&mut self, on: bool) {
+        self.gathering = on;
+    }
+
+    /// Joins `ops` to the gathered step, when it is still the last; true when it did.
+    fn gather_into(&mut self, ops: &mut Vec<Op>) -> bool {
+        let joins = self.gather_at != 0 && self.gather_at == self.pushes && self.redo.is_empty() && !self.undo.is_empty();
+        if !joins {
+            self.gather_seen.clear();
+        }
+        // keep only tiles the step does not hold yet (it holds them as they were before)
+        let mut seen = std::mem::take(&mut self.gather_seen);
+        for op in ops.iter_mut() {
+            let (path, kind) = match op {
+                Op::Tiles { path, .. } => (path.clone(), 0u8),
+                Op::Height { path, effect: None, .. } => (path.clone(), 1),
+                Op::Wet { path, .. } => (path.clone(), 2),
+                _ => continue,
+            };
+            let Some(uid) = self.layer(&path).map(|l| l.uid) else { continue };
+            match op {
+                Op::Tiles { tiles, .. } => tiles.retain(|(k, _)| seen.insert((uid, *k, kind))),
+                Op::Height { tiles, .. } => tiles.retain(|(k, _)| seen.insert((uid, *k, kind))),
+                Op::Wet { tiles, .. } => tiles.retain(|(k, _)| seen.insert((uid, *k, kind))),
+                _ => {}
+            }
+        }
+        self.gather_seen = seen;
+        if !joins {
+            return false;
+        }
+        // the newer step is undone first
+        let last = self.undo.last_mut().expect("checked");
+        let older = std::mem::take(&mut last.0);
+        last.0 = std::mem::take(ops);
+        last.0.extend(older);
+        true
+    }
+
+    fn push_raw(&mut self, mut ops: Vec<Op>) {
+        if self.gathering {
+            if self.gather_into(&mut ops) {
+                return;
+            }
+            self.pushes += 1;
+            self.gather_at = self.pushes;
+            self.undo.push(HistoryEntry(ops));
+            self.redo.clear();
+            while self.undo.len() > HISTORY_STEPS {
+                self.undo.remove(0);
+            }
+            return;
+        }
+        self.gather_at = 0;
         self.pushes += 1;
         self.undo.push(HistoryEntry(ops));
         self.redo.clear();
@@ -2844,5 +2911,38 @@ fn stamp_wet(layer: &mut Layer, originals: &HashMap<Key, Option<Tile<Px>>>, reli
 /// and at least two seconds a stroke.
 fn wet_now(layer: &Layer, seconds: f64) -> u16 {
     let passed = if seconds > 0.0 && layer.wet_seconds > 0.0 { (seconds - layer.wet_seconds).clamp(0.0, 3600.0) } else { 0.0 };
-    layer.wet_clock.wrapping_add((passed.round() as u16).max(2))
+    layer.wet_clock.wrapping_add((passed.round() as u16).max(2))}
+
+#[cfg(test)]
+mod gather_tests {
+    use super::*;
+    use crate::stroke::{InputPoint, Stroke};
+
+    #[test]
+    fn gathered_strokes_are_one_step() {
+        let mut doc = Document::new(256, 256);
+        doc.layers[0].pixels.set(10, 10, crate::pixel::from_f32([0.0, 0.0, 1.0, 1.0]));
+        let before = doc.flatten();
+        let stroke = |doc: &mut Document, y: f32, rgb: [u8; 3]| {
+            let mut st = Stroke::new(crate::brush::BrushParams { size: 20.0, ..Default::default() });
+            for i in 0..20 {
+                st.add_point(InputPoint { x: 5.0 + i as f32 * 10.0, y, pressure: 1.0 });
+            }
+            doc.live_finish(LiveStroke::new(vec![0], st, rgb));
+        };
+        stroke(&mut doc, 40.0, [0, 0, 0]);
+        let after_first = doc.flatten();
+        doc.gather(true);
+        stroke(&mut doc, 12.0, [200, 0, 0]);
+        stroke(&mut doc, 14.0, [0, 200, 0]);
+        stroke(&mut doc, 100.0, [0, 0, 200]);
+        doc.gather(false);
+        assert_eq!(doc.undo_steps(), 2);
+        doc.undo();
+        assert!(doc.flatten() == after_first, "the gathered strokes go in one undo");
+        doc.redo();
+        doc.undo();
+        doc.undo();
+        assert!(doc.flatten() == before);
+    }
 }

@@ -510,7 +510,50 @@ impl Placed {
                 rb = rb.min((p.x - 0.5 + w).ceil() as i32);
             }
             let row = (y - ty * TILE) * TILE - tx * TILE;
-            for x in ra..=rb {
+            // the flat middle of the row (d² < flat_r2), all at `flat_a`: one tight loop the
+            // compiler turns into vector code. The span is found with the same test as below,
+            // so the pixels get exactly what they got one by one
+            let (mut fa, mut fb) = (ra, ra - 1);
+            if self.flat_r2 > 0.0 && self.flat_cov > 0.0 && rb >= ra {
+                let flat = |x: i32| {
+                    let cx = x as f32 + 0.5 - p.x;
+                    cx * cx + cy * cy < self.flat_r2
+                };
+                let w2 = self.flat_r2 - cy * cy;
+                if w2 > 0.0 {
+                    let w = w2.sqrt();
+                    fa = ((p.x - 0.5 - w).ceil() as i32).clamp(ra, rb + 1);
+                    fb = ((p.x - 0.5 + w).floor() as i32).clamp(ra - 1, rb);
+                    while fa <= fb && !flat(fa) {
+                        fa += 1;
+                    }
+                    while fb >= fa && !flat(fb) {
+                        fb -= 1;
+                    }
+                    if fa <= fb {
+                        while fa > ra && flat(fa - 1) {
+                            fa -= 1;
+                        }
+                        while fb < rb && flat(fb + 1) {
+                            fb += 1;
+                        }
+                    }
+                }
+            }
+            if fa <= fb && self.cap > 0 {
+                let (a, cap) = (self.flat_a, self.cap);
+                let t = tile.get_or_insert_with(|| Tile::filled(0));
+                let span = &mut t.0[(row + fa) as usize..=(row + fb) as usize];
+                let mut any = 0u32;
+                for v in span.iter_mut() {
+                    let old = *v as u32;
+                    let sum = (old + ((ONE - old) * a + ONE / 2) / ONE).min(cap).max(old);
+                    any |= (old < cap) as u32;
+                    *v = if old < cap { sum as u16 } else { *v };
+                }
+                hit |= any != 0;
+            }
+            for x in (ra..fa).chain((fb + 1).max(fa)..=rb) {
                 let i = (row + x) as usize;
                 let old = tile.as_ref().map_or(0, |t| t.0[i] as u32);
                 if old >= self.cap {
@@ -2958,18 +3001,44 @@ fn for_rows(d: &Pending, mask: &MaskMap, rows: std::ops::Range<i32>, cols: std::
             }
         }
         covs.clear();
-        covs.extend((ra..=rb).map(|x| {
-            let cx = x as f32 + 0.5 - d.x;
-            let d2 = cx * cx + cy * cy;
-            let mut cov = if d2 < flat_r2 { flat_cov } else { d.shape.coverage_at(cx, cy, d2) };
+        if let Shape::Sai(dab, _) = &d.shape {
+            // a round dab: first every pixel's distance, in plain loops the compiler makes
+            // vector code of (several square roots at once), then the profile; the same
+            // arithmetic as one pixel at a time below, so the same values
+            let n = (rb - ra + 1) as usize;
+            covs.resize(n, 0.0);
+            for (k, c) in covs.iter_mut().enumerate() {
+                let cx = (ra + k as i32) as f32 + 0.5 - d.x;
+                let d2 = cx * cx + cy * cy;
+                *c = if d2 < flat_r2 { -1.0 } else { d2.sqrt() };
+            }
+            for c in covs.iter_mut() {
+                *c = if *c < 0.0 { flat_cov } else { dab.coverage(*c) };
+            }
             if masked {
-                cov = cov.min(mrow[(x - ra) as usize] as f32 / 16384.0);
+                for (c, m) in covs.iter_mut().zip(&mrow) {
+                    *c = c.min(*m as f32 / 16384.0);
+                }
             }
-            match &d.grain {
-                Some(g) => g.apply(cov, x, y),
-                None => cov,
+            if let Some(g) = &d.grain {
+                for (k, c) in covs.iter_mut().enumerate() {
+                    *c = g.apply(*c, ra + k as i32, y);
+                }
             }
-        }));
+        } else {
+            covs.extend((ra..=rb).map(|x| {
+                let cx = x as f32 + 0.5 - d.x;
+                let d2 = cx * cx + cy * cy;
+                let mut cov = if d2 < flat_r2 { flat_cov } else { d.shape.coverage_at(cx, cy, d2) };
+                if masked {
+                    cov = cov.min(mrow[(x - ra) as usize] as f32 / 16384.0);
+                }
+                match &d.grain {
+                    Some(g) => g.apply(cov, x, y),
+                    None => cov,
+                }
+            }));
+        }
         f(y, ra, rb, &covs);
     }
 }

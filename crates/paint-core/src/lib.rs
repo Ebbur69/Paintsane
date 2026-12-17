@@ -54,7 +54,8 @@ pub mod fs;
 #[cfg(not(target_arch = "wasm32"))]
 pub fn threads() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| std::thread::available_parallelism().map_or(4, |n| n.get()))
+    // PAINT_THREADS: a fixed count (1 measures the browser, which has no threads)
+    *N.get_or_init(|| std::env::var("PAINT_THREADS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())))
 }
 
 /// In the browser there are no threads.
@@ -75,3 +76,4 @@ pub mod lite {
         ON.load(Ordering::Relaxed)
     }
 }
+
