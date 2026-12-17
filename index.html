@@ -30,13 +30,13 @@ async function boot(js, wasmUrl) {
 let bindings, wasm;
 if (self.crossOriginIsolated && typeof SharedArrayBuffer === 'function' && localStorage.getItem('paintsane-threads') !== 'off') {
   try {
-    [bindings, wasm] = await boot('/Paintsane/mt/Paintsane-mt-35295a1274e7025b.js', '/Paintsane/mt/Paintsane-mt-35295a1274e7025b_bg.wasm');
+    [bindings, wasm] = await boot('/Paintsane/mt/Paintsane-mt-1517d6687d4a0f90.js', '/Paintsane/mt/Paintsane-mt-1517d6687d4a0f90_bg.wasm');
   } catch (e) {
     console.warn('Paintsane: the build with threads did not start, the ordinary one does', e);
     window.__psGlue = undefined;
   }
 }
-if (!wasm) [bindings, wasm] = await boot('/Paintsane/Paintsane-a23b160c5e311ebc.js', '/Paintsane/Paintsane-ae4555e88e74a880_bg.wasm');
+if (!wasm) [bindings, wasm] = await boot('/Paintsane/Paintsane-2d6d6e192efaa4fa.js', '/Paintsane/Paintsane-ef993c89c7e382bb_bg.wasm');
 window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 </script>
@@ -276,7 +276,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         };
       })();
     </script>
-<link rel="modulepreload" href="/Paintsane/Paintsane-a23b160c5e311ebc.js" crossorigin="anonymous" integrity="sha384-FDQhrrTndfhhLfYRIuUiEIwxuTOIACa6VcCIMJqKwfhpwB1jA9MJlGisppWi0nDm"></head>
+<link rel="modulepreload" href="/Paintsane/Paintsane-2d6d6e192efaa4fa.js" crossorigin="anonymous" integrity="sha384-YU/BgnSEuZDe6p77TR8mP2jywQusrmRbrOMPmAKDzmctgcmb1jlqHbXP3K2ICjAF"></head>
 <body>
     <canvas id="grazysai_canvas"></canvas>
     <div id="loading">
