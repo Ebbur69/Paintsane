@@ -1,5 +1,8 @@
 //! Ядро редактора: пиксели, плитки, слои, наложение, кисть, штрих, документ.
 //! От интерфейса и планшета не зависит — всё проверяется тестами и рендером в файл.
+// the browser build with threads (built with RUSTC_BOOTSTRAP for -Z build-std): the wait on
+// shared memory is not stable yet
+#![cfg_attr(all(target_arch = "wasm32", target_feature = "atomics"), feature(stdarch_wasm_atomic_wait))]
 
 pub mod adjust;
 pub mod anim;
@@ -58,10 +61,11 @@ pub fn threads() -> usize {
     *N.get_or_init(|| std::env::var("PAINT_THREADS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0).unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get())))
 }
 
-/// In the browser there are no threads.
+/// In the browser: the workers of the pool, when the page may share memory with them
+/// (`par::workers`), else 1.
 #[cfg(target_arch = "wasm32")]
 pub fn threads() -> usize {
-    1
+    par::workers().max(1)
 }
 
 /// Light mode (tablets, slow computers): real brushes with half their hairs, the relief laid

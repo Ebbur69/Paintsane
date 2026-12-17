@@ -566,8 +566,90 @@ pub(crate) fn download(path: &Path, bytes: &[u8]) {
     }
 }
 
+/// A worker of the browser's thread pool (the build with threads): after the worker has
+/// set up the module on the page's memory it calls this, which takes jobs until the page
+/// closes (`paint_core::par`).
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn paintsane_worker() {
+    #[cfg(target_feature = "atomics")]
+    paint_core::par::worker_loop();
+}
+
+/// A measure from the console (`wasmBindings.paintsane_bench(1000, "Oil")`): one stroke of
+/// a preset brush across a 2048 px canvas of colour bands, as `paint-brush/tests/
+/// bench_brushes.rs` does; milliseconds.
+#[wasm_bindgen::prelude::wasm_bindgen]
+pub fn paintsane_bench(size: f32, name: &str) -> f64 {
+    let n = 2048u32;
+    let mut doc = paint_core::Document::new(n, n);
+    for y in 0..n as i32 {
+        for x in 0..n as i32 {
+            let (fx, fy) = (x as f32 / n as f32, y as f32 / n as f32);
+            let c = [0.5 + 0.4 * (fx * 7.0).sin(), 0.5 + 0.4 * (fy * 5.0).cos(), 0.5 + 0.3 * ((fx + fy) * 4.0).sin(), 1.0];
+            doc.layers[0].pixels.set(x, y, paint_core::pixel::from_f32(c));
+        }
+    }
+    let Some(mut b) = (0..paint_brush::sai2_tool::PRESET_GROUPS.len()).flat_map(paint_brush::sai2_tool::preset_group).map(|(_, b)| b).find(|b| b.custom.as_deref() == Some(name)) else { return -1.0 };
+    b.params.size = size;
+    let mut live = paint_core::LiveStroke::new(vec![0], b.stroke(None), [200, 60, 40]);
+    let now = || js_sys::Date::now();
+    let t0 = now();
+    let pts = 240;
+    for i in 0..pts {
+        let t = i as f32 / (pts - 1) as f32;
+        let p = paint_core::InputPoint { x: n as f32 * (0.15 + 0.7 * t), y: n as f32 * (0.5 + 0.25 * (t * std::f32::consts::TAU).sin()), pressure: 0.4 + 0.6 * (t * 3.14).sin() };
+        live.stroke.add_point(p);
+        if i % 4 == 3 {
+            doc.live_update(&mut live);
+        }
+    }
+    doc.live_finish(live);
+    now() - t0
+}
+
+/// The build with threads: web workers on the same memory and module, one fewer than the
+/// device's cores (the page's own thread waits while they work), at most 8.
+#[cfg(target_feature = "atomics")]
+fn start_workers() {
+    const SCRIPT: &str = r#"(function (module, memory) {
+  const glue = window.__psGlue;
+  if (!glue || !self.crossOriginIsolated) return Promise.resolve(0);
+  const n = Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1));
+  const code = "self.onmessage = async (e) => { const m = await import(e.data.glue);" +
+    " await m.default({ module_or_path: e.data.module, memory: e.data.memory });" +
+    " postMessage('ready'); m.paintsane_worker(); };";
+  const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+  window.__psWorkers = [];
+  return new Promise((resolve) => {
+    let ready = 0;
+    for (let i = 0; i < n; i++) {
+      const w = new Worker(url, { type: 'module', name: 'paintsane-' + i });
+      w.onmessage = () => { if (++ready === n) resolve(n); };
+      w.onerror = (e) => { console.warn('worker failed', e.message); resolve(0); };
+      w.postMessage({ glue, module, memory });
+      window.__psWorkers.push(w);
+    }
+  });
+})"#;
+    wasm_bindgen_futures::spawn_local(async {
+        let Ok(f) = js_sys::eval(SCRIPT).and_then(|f| f.dyn_into::<js_sys::Function>().map_err(|e| e.into())) else { return };
+        let Ok(p) = f.call2(&JsValue::NULL, &wasm_bindgen::module(), &wasm_bindgen::memory()) else { return };
+        if let Ok(n) = wasm_bindgen_futures::JsFuture::from(js_sys::Promise::from(p)).await {
+            let n = n.as_f64().unwrap_or(0.0) as usize;
+            paint_core::par::set_workers(n);
+            web_sys::console::log_1(&format!("Paintsane: {n} worker threads").into());
+        }
+    });
+}
+
 pub fn start() {
+    // a worker of the thread pool sets up the module too: the app runs on the page only
+    if js_sys::global().dyn_into::<web_sys::Window>().is_err() {
+        return;
+    }
     console_error_panic_hook::set_once();
+    #[cfg(target_feature = "atomics")]
+    start_workers();
     paint_core::fs::set_download_hook(download);
 
     wasm_bindgen_futures::spawn_local(async {

@@ -44,6 +44,27 @@ jobs:
         working-directory: crates/paint-app
         run: trunk build --release --public-url /Paintsane/ --dist "$GITHUB_WORKSPACE/dist"
 
+      # The build with threads (web workers on shared memory, used when the page is
+      # cross-origin isolated: crates/paint-app/build_threads.py). std is rebuilt with atomics,
+      # which needs rust-src and RUSTC_BOOTSTRAP
+      - name: Build with threads
+        # the page works without it (index.html is changed only at the end of the script)
+        continue-on-error: true
+        env:
+          RUSTC_BOOTSTRAP: "1"
+          CARGO_TARGET_DIR: target-mt
+          RUSTFLAGS: >-
+            -C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128
+            -C link-arg=--shared-memory -C link-arg=--import-memory -C link-arg=--max-memory=4294967296
+            -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size
+            -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base
+        run: |
+          rustup component add rust-src
+          cargo build --profile web -p paint-app --bin Paintsane --target wasm32-unknown-unknown -Z build-std=panic_abort,std
+          BINDGEN=$(find ~/.cache/trunk -name wasm-bindgen -type f | head -1)
+          WASM_OPT=$(find ~/.cache/trunk -name wasm-opt -type f -path '*bin*' | head -1)
+          python3 crates/paint-app/build_threads.py "$GITHUB_WORKSPACE/dist" target-mt/wasm32-unknown-unknown/web/Paintsane.wasm "$BINDGEN" "$WASM_OPT"
+
       - name: Publish to gh-pages
         if: github.event_name != 'pull_request'
         run: |
