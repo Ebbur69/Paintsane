@@ -825,6 +825,14 @@ impl Stroke {
     }
 
     /// Краска смешивается с холстом: штрих рисуется прямо в слой ([`Stroke::paint_mixed`]).
+    /// Dabs placed but not yet laid on the layer (a mixing brush lays them in batches, a big
+    /// batch over several frames): x, y, pressure. The app shows them at once as a preview,
+    /// so the brush keeps up with the pen while the paint is worked out.
+    pub fn unpainted(&self) -> Vec<(f32, f32, f32)> {
+        let part = self.mix_partial.iter().flat_map(|p| p.batch.iter());
+        part.chain(self.pending.iter()).map(|d| (d.x, d.y, d.pressure)).collect()
+    }
+
     pub fn is_mixing(&self) -> bool {
         (self.params.mix.is_some() || self.colored_shapes() || self.clone_from.is_some()) && !self.params.erase
     }

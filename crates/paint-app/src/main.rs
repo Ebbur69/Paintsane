@@ -947,7 +947,7 @@ struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, mouse_speed: true, lite: false, auto_wash: true, surface: 0, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, composite_backend: gpu_composite::Backend::Auto, btn_middle: 1, btn_right: 0 }
+        Self { dbl_props: true, swap_zoom: false, scrubby_zoom: false, size_relative: false, spring_tools: false, spring_color: false, spring_funcs: false, spring_ms: 250, duplex_revert: false, move_guard_ms: 300, history_mb: default_history_mb(), recovery_min: 3, pressure_curve: paint_core::curve::PressureCurve::default(), pressure_gain: if cfg!(target_arch = "wasm32") { 1.6 } else { 1.0 }, finger_pan: true, gestures: false, finger_rotate: false, hold_menu: false, quickshape: false, quickshape_ms: 500, popup_palette: false, psd16: false, psd_exact: false, min_pressure: 0.0, mouse_speed: false, lite: false, auto_wash: true, surface: 0, wintab: false, renderer_wgpu: true, gpu_api: 0, gpu_high: true, light: false, composite_backend: gpu_composite::Backend::Auto, btn_middle: 1, btn_right: 0 }
     }
 }
 
@@ -2778,7 +2778,8 @@ app.open_canvas_dialog(d == "resolution")
         if let Some(v) = s.bool("opt.wintab") {
             o.wintab = v;
         }
-        if let Some(v) = s.bool("opt.mouse_speed") {
+        // a new key: the old one was saved on by default (a mouse presses fully in SAI)
+        if let Some(v) = s.bool("opt.mouse_speed2") {
             o.mouse_speed = v;
         }
         if let Some(v) = s.bool("opt.auto_wash") {
@@ -3135,7 +3136,7 @@ app.open_canvas_dialog(d == "resolution")
         let [[x1, y1], [x2, y2]] = o.pressure_curve.points;
         s.set("opt.pressure_curve", format!("{x1:.3},{y1:.3},{x2:.3},{y2:.3}"));
         s.set("opt.min_pressure", o.min_pressure);
-        s.set("opt.mouse_speed", o.mouse_speed);
+        s.set("opt.mouse_speed2", o.mouse_speed);
         s.set("opt.lite", o.lite);
         s.set("opt.auto_wash", o.auto_wash);
         s.set("opt.surface", o.surface as f32);
@@ -7417,6 +7418,34 @@ app.open_canvas_dialog(d == "resolution")
         let keys = self.doc.live_update(&mut live);
         self.invalidate(keys);
         self.live = Some(live);
+    }
+
+    /// Instant preview (as Krita's): the dabs a mixing brush has placed but not yet laid are
+    /// drawn at once by the graphics card, as soft discs of the brush's colour, so a big brush
+    /// follows the pen; the worked-out paint replaces them as it is laid.
+    fn draw_unpainted_preview(&self, painter: &egui::Painter, screen: impl Fn(f32, f32) -> Pos2) {
+        let Some(live) = &self.live else { return };
+        let dabs = live.stroke.unpainted();
+        if dabs.is_empty() {
+            return;
+        }
+        let params = live.stroke.params;
+        let [r, g, b] = live.rgb;
+        // the paint mixes with what is under it: a lighter disc than the colour alone
+        // discs half a radius apart at least: the many close dabs would stack up dark
+        let mut last: Option<Pos2> = None;
+        for &(x, y, pressure) in &dabs {
+            let radius = (params.diameter_at(pressure) * self.zoom * 0.5).max(0.5);
+            let at = screen(x, y);
+            if last.is_some_and(|l| l.distance(at) < radius * 0.5) {
+                continue;
+            }
+            last = Some(at);
+            let alpha = (params.density_at(pressure) * 70.0).clamp(12.0, 70.0) as u8;
+            let color = if params.erase { Color32::from_white_alpha(alpha) } else { Color32::from_rgba_unmultiplied(r, g, b, alpha) };
+            painter.circle_filled(at, radius, color);
+        }
+        painter.ctx().request_repaint();
     }
 
     /// Во время перетаскивания меняется только конец отрезка. Отпечатки
@@ -14226,6 +14255,14 @@ app.open_canvas_dialog(d == "resolution")
                 painter.circle_stroke(b, 5.0, egui::Stroke::new(w, c));
                 painter.circle_stroke(a, 2.5, egui::Stroke::new(w, c));
             }
+        }
+        if self.line_from.is_none() {
+            let clip = if self.wrap_around || vang != 0.0 {
+                painter.clip_rect()
+            } else {
+                egui::Rect::from_two_pos(to_screen(0.0, 0.0), to_screen(w, h))
+            };
+            self.draw_unpainted_preview(&painter.with_clip_rect(clip), to_screen);
         }
         if self.line_from.is_some() {
             let clip = if self.wrap_around || vang != 0.0 {
