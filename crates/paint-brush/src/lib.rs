@@ -152,14 +152,16 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
     let hairy = |name: &str, size: f32, hair: f32, blending: f32, thickness: f32, r: Option<RealParams>, tex: &str, tex_strength: f32| {
         let mut b = ToolKind::Brush.new_brush();
         b.params.size = size;
-        // a bristle brush barely narrows with pressure: pressure presses the hairs onto the
-        // canvas (as in natural-media painters, whose bristle brushes take no size from it)
-        b.params.min_size = 0.7;
+        // a real bristle brush does not change size with pressure: pressure presses the hairs
+        // onto the canvas (as natural-media painters, whose bristle brushes take no size from
+        // it; Rebelle does the same: pressure_size_influence 0)
+        b.params.min_size = 1.0;
         b.params.density = 1.0;
-        b.params.density_by_pressure = false;
+        b.params.density_by_pressure = true;
+        b.params.min_density = 0.15;
         b.params.thickness = thickness;
         b.params.real = r;
-        b.params.mix = Some(MixParams::new(blending, 0.0, 0.85));
+        b.params.mix = Some(MixParams::new(blending, 0.0, 0.90));
         b.grain.bristle = Some(name.to_string());
         b.grain.hair_size = hair;
         b.grain.hair_min = 0.4;
@@ -253,6 +255,55 @@ pub fn real_brushes() -> Vec<(&'static str, Brush)> {
         b.grain.tex_strength = strength;
         out.push((name, b));
     }
+    // ink: flows easily, dries fast, no smudge once dry; a dip pen is hard-edged, an ink
+    // brush is soft and picks up ink from the paper
+    {
+        let mut b = ToolKind::Brush.new_brush();
+        b.params.size = 8.0;
+        b.params.min_size = 0.05;
+        b.params.hardness = 0.95;
+        b.params.density = 1.0;
+        b.params.real = Some(RealParams { load: 30.0, dry: 0.4, open: 10.0, thin: 0.3, taper: 2.0, ..Default::default() });
+        b.params.mix = Some(MixParams::new(0.0, 0.0, 0.9));
+        out.push(("Тушь: перо", b));
+    }
+    {
+        let mut b = ToolKind::Brush.new_brush();
+        b.params.size = 20.0;
+        b.params.min_size = 0.3;
+        b.params.hardness = 0.5;
+        b.params.density = 1.0;
+        b.params.density_by_pressure = true;
+        b.params.min_density = 0.2;
+        b.params.real = Some(RealParams { load: 20.0, tint: 0.15, dry: 0.5, open: 10.0, thin: 0.2, taper: 1.5, ..Default::default() });
+        b.params.mix = Some(MixParams::new(0.15, 0.0, 0.85));
+        out.push(("Тушь: кисть", b));
+    }
+    // pencil: hard tip, the paper's grain catches the graphite; barely smudges, never dries
+    for (name, size, hardness, strength, smudge) in [
+        ("Карандаш: HB", 4.0, 0.85, 0.5, 0.02),
+        ("Карандаш: 2B", 5.0, 0.7, 0.6, 0.05),
+        ("Карандаш: 4B", 6.0, 0.55, 0.65, 0.1),
+        ("Цветной карандаш", 5.0, 0.7, 0.55, 0.03),
+    ] {
+        let mut b = ToolKind::Pencil.new_brush();
+        b.params.size = size;
+        b.params.hardness = hardness;
+        b.params.min_size = 0.4;
+        b.params.density_by_pressure = true;
+        b.params.min_density = 0.05;
+        b.params.mix = Some(MixParams::new(smudge, 0.0, 0.8));
+        b.params.real = Some(RealParams { load: 200.0, open: 3600.0, wear: 0.05, ..Default::default() });
+        b.grain.tex = TexChoice::File("~paper".to_string());
+        b.grain.tex_strength = strength;
+        out.push((name, b));
+    }
+    // gouache flat and round (thicker, opaquer than the existing hairy gouache)
+    out.push(("Гуашь: круглая", hairy("~round", 30.0, 0.55, 0.06, 0.2, real(18.0, 0.15, 0.25).map(|r| RealParams { open: 20.0, edge: 0.1, ..r }), "~paper", 0.3)));
+    out.push(("Гуашь: плоская", hairy("~flat", 45.0, 0.5, 0.06, 0.25, real(16.0, 0.15, 0.3).map(|r| RealParams { open: 20.0, edge: 0.12, ..r }), "~paper", 0.35)));
+    // acrylic: fast-drying, opaque, thick
+    out.push(("Акрил: круглая", hairy("~round", 30.0, 0.55, 0.08, 0.7, real(14.0, 0.3, 0.4).map(|r| RealParams { open: 30.0, ..r }), "~canvas", 0.25)));
+    out.push(("Акрил: плоская", hairy("~flat", 50.0, 0.5, 0.08, 0.8, real(12.0, 0.3, 0.5).map(|r| RealParams { open: 30.0, ..r }), "~canvas", 0.25)));
     for (_, b) in out.iter_mut() {
         b.extra = "Real".to_string();
         // a loaded brush lays paint however lightly it touches (light pressure only smudging

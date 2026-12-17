@@ -1467,6 +1467,8 @@ impl Stroke {
             };
             let alpha = 1.0 - 0.75 * real.thin.clamp(0.0, 1.0) as f64;
             let mut stamp_under: Option<([f64; 3], f64)> = None;
+            // the pigment mix at the current stamp, shared across all hairs
+            let mut stamp_mix: Option<[f64; 3]> = None;
             // the knife's blade was empty before what it gathered at this stamp
             let mut blade_empty = self.load_now < 0.05;
             // a knife with nothing on its blade and no paint under it lays nothing at all
@@ -1483,6 +1485,7 @@ impl Stroke {
                         self.load_now *= (-dist / (real.load * self.params.size.max(1.0))).exp();
                     }
                     self.last_stamp = Some((cx, cy));
+                    stamp_mix = None;
                     stamp_under = sample(cx, cy, r * 0.6, 8);
                     blade_empty = self.load_now < 0.05;
                     if let Some((_, wet_here)) = stamp_under {
@@ -1501,27 +1504,33 @@ impl Stroke {
                     let c = self.carried.get(i).map_or(own, |&dirt| crate::pigment::mix(own, dirt, 0.5));
                     self.hair_paint.push(c);
                 }
-                let under = if d.hair > 0 && !knife { sample(d.x, d.y, (d.shape.outer() * 0.5).max(1.0), 4) } else { stamp_under };
+                // use the stamp's center sample for all hairs (they are close together on the
+                // canvas; sampling per hair was 46×4 extra pixel reads and 46 extra pigment
+                // mixes per stamp — the main cause of the lag)
+                let under = stamp_under;
                 let mut lay_rgb = self.hair_paint[slot];
                 empty.push(knife && self.load_now < 0.005);
                 if let Some((under, wet_here)) = under {
-                    // what it lays is its paint mixed with the wet paint it drags...
-                    // (a scraper, all push, lays mostly what it drags)
-                    // (wet into wet the colours really meet: pigment mixing weighs a small share
-                    // by its square, so the share must be large enough to show, more for a
-                    // blending brush and when pressed into the paint)
                     let press = 0.7 + 0.3 * d.pressure.clamp(0.0, 1.0) as f64;
-                    lay_rgb = crate::pigment::mix(lay_rgb, under, wet_here * (0.45 + 0.35 * pick) * press * (0.85 + 0.15 * real.push as f64));
-                    // ...and what it picks up stays in it
-                    // (a knife takes on the colour it gathers almost at once)
+                    // only the first hair at each stamp does the expensive pigment mix;
+                    // the others reuse its result with a small tint offset
+                    if d.stamp.is_some() || stamp_mix.is_none() || knife {
+                        let mixed = crate::pigment::mix(lay_rgb, under, wet_here * (0.45 + 0.35 * pick) * press * (0.85 + 0.15 * real.push as f64));
+                        stamp_mix = Some(mixed);
+                        lay_rgb = mixed;
+                    } else if let Some(base) = stamp_mix {
+                        // tint the shared mix: lighter/darker, warmer/cooler per hair
+                        lay_rgb = [0, 1, 2].map(|c| (base[c] * (0.5 + 0.5 * lay_rgb[c] / own[c].max(0.001))).clamp(0.0, 1.0));
+                    }
                     let k = wet_here * pick * if knife { 0.9 } else { 0.25 } * self.moved_now;
                     if knife && blade_empty {
-                        // an empty blade takes the colour it meets as it is
                         self.hair_paint[slot] = under;
                         lay_rgb = under;
                     } else if k > 1e-4 {
                         let h = &mut self.hair_paint[slot];
-                        *h = crate::pigment::mix(*h, under, k / (k + self.load_now.max(0.1) as f64));
+                        // a simple lerp for the pickup — not pigment::mix per hair
+                        let t = (k / (k + self.load_now.max(0.1) as f64)).clamp(0.0, 1.0);
+                        *h = [0, 1, 2].map(|c| h[c] * (1.0 - t) + under[c] * t);
                     }
                 }
                 let t = d.tint;

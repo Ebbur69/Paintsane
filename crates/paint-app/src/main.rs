@@ -2041,6 +2041,7 @@ struct PaintApp {
     check_updates: bool,
     /// The Real brushes tab has been put in once (a user who removes it does not get it back).
     real_offered: bool,
+    retro_offered: bool,
     /// Тёмная тема интерфейса.
     dark_theme: bool,
     /// Окно истории открыто.
@@ -2378,6 +2379,7 @@ impl PaintApp {
             show_update: false,
             check_updates: true,
             real_offered: false,
+            retro_offered: false,
             dark_theme: false,
             show_history: false,
             pixel_grid: false,
@@ -2643,6 +2645,13 @@ app.open_canvas_dialog(d == "resolution")
         }
         if !REAL_BRUSHES {
             self.drop_real_brushes();
+        }
+        s.read_bool("retro_group_offered", &mut self.retro_offered);
+        if !self.retro_offered {
+            if !self.brushes.iter().any(|b| b.brush.extra == "Retro") {
+                self.add_retro_group();
+            }
+            self.retro_offered = true;
         }
         if let Some(h) = s.str("harmony").and_then(|v| v.parse::<u8>().ok()) {
             self.harmony = h.min(5);
@@ -3184,6 +3193,7 @@ app.open_canvas_dialog(d == "resolution")
         s.set("gradient_s_curve", self.grad_opts.s_curve);
         s.set("check_updates", self.check_updates as u8);
         s.set("real_group_offered", self.real_offered as u8);
+        s.set("retro_group_offered", self.retro_offered as u8);
         s.set("dark_theme", self.dark_theme as u8);
         s.set("auto_record", self.auto_record as u8);
         s.set("timelapse", self.tl_on as u8);
@@ -3468,7 +3478,7 @@ app.open_canvas_dialog(d == "resolution")
                         act = Some((g, 23));
                         ui.close_menu();
                     }
-                    if REAL_BRUSHES && ui.button(tr("Настоящие кисти")).on_hover_text(tr("Масло щетиной, мастихин, гуашь, акварель, пастель и уголь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок.")).clicked() {
+                    if REAL_BRUSHES && ui.button(tr("Настоящие кисти")).on_hover_text(tr("Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок.")).clicked() {
                         act = Some((g, 24));
                         ui.close_menu();
                     }
@@ -5770,6 +5780,23 @@ app.open_canvas_dialog(d == "resolution")
             dx * dx + dy * dy < 5.0 || { let (ex, ey) = ((x + 4) % 8, (y + 4) % 8); let (fx, fy) = (ex as f32 - 3.5, ey as f32 - 3.5); fx * fx + fy * fy < 5.0 }
         });
         let dither = tone("Dither 4x4", 8, &|x, y| BAYER[y % 4][x % 4] < 6);
+        let three_quarter = tone("Tone 75%", 8, &|x, y| !((x + y) % 2 == 0 && x % 2 == 0 && y % 2 == 0));
+        let hatch_h = tone("Hatch H", 8, &|_, y| y % 4 == 0);
+        let hatch_v = tone("Hatch V", 8, &|x, _| x % 4 == 0);
+        let hatch_d = tone("Hatch diag", 8, &|x, y| (x + y) % 4 == 0);
+        let crosshatch = tone("Crosshatch", 8, &|x, y| x % 4 == 0 || y % 4 == 0);
+        let dither_fine = tone("Dither 8x8", 16, &|x, y| {
+            const B8: [[u8; 8]; 8] = [
+                [0,32,8,40,2,34,10,42],[48,16,56,24,50,18,58,26],
+                [12,44,4,36,14,46,6,38],[60,28,52,20,62,30,54,22],
+                [3,35,11,43,1,33,9,41],[51,19,59,27,49,17,57,25],
+                [15,47,7,39,13,45,5,37],[63,31,55,23,61,29,53,21]];
+            B8[y % 8][x % 8] < 24
+        });
+        let halftone = tone("Halftone", 8, &|x, y| {
+            let (cx, cy) = ((x % 4) as f32 - 1.5, (y % 4) as f32 - 1.5);
+            cx * cx + cy * cy < 2.5
+        });
         self.paper_names = None;
         self.grain_names = None;
         self.tool_groups.push(tr("Ретро").to_string());
@@ -5780,6 +5807,85 @@ app.open_canvas_dialog(d == "resolution")
             b.extra = "Retro".to_string();
             b
         };
+        // --- Windows 3.1 Paintbrush shapes ---
+        // forward slash brush /
+        {
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 8.0;
+            b.params.min_size = 1.0;
+            b.params.size_by_pressure = false;
+            b.grain.tip = Some("~blade".to_string());
+            b.grain.tip_follow = false;
+            b.grain.tip_angle = 60.0;
+            b.grain.tip_ratio = 0.15;
+            tools.push(named(b, "Кисть /"));
+        }
+        // backslash brush
+        {
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 8.0;
+            b.params.min_size = 1.0;
+            b.params.size_by_pressure = false;
+            b.grain.tip = Some("~blade".to_string());
+            b.grain.tip_follow = false;
+            b.grain.tip_angle = 120.0;
+            b.grain.tip_ratio = 0.15;
+            tools.push(named(b, "Кисть \\"));
+        }
+        // horizontal line brush —
+        {
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 8.0;
+            b.params.min_size = 1.0;
+            b.params.size_by_pressure = false;
+            b.grain.tip = Some("~blade".to_string());
+            b.grain.tip_follow = false;
+            b.grain.tip_angle = 0.0;
+            b.grain.tip_ratio = 0.15;
+            tools.push(named(b, "Кисть —"));
+        }
+        // vertical line brush |
+        {
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 8.0;
+            b.params.min_size = 1.0;
+            b.params.size_by_pressure = false;
+            b.grain.tip = Some("~blade".to_string());
+            b.grain.tip_follow = false;
+            b.grain.tip_angle = 90.0;
+            b.grain.tip_ratio = 0.15;
+            tools.push(named(b, "Кисть |"));
+        }
+        // --- MacPaint patterns (1984) ---
+        let brick = tone("MacPaint brick", 16, &|x, y| {
+            let row = y % 8;
+            if row == 0 { true } else if row == 4 { x % 16 == 0 } else { (x + 8) % 16 == 0 && row == 0 }
+        });
+        let weave = tone("MacPaint weave", 8, &|x, y| {
+            ((x + y) % 4 == 0) || ((x.wrapping_sub(y)) % 4 == 0)
+        });
+        let checker = tone("MacPaint checker", 8, &|x, y| (x / 2 + y / 2) % 2 == 0);
+        let stripe_thick = tone("MacPaint stripes", 8, &|_, y| y % 3 == 0);
+        let wave_pat = tone("MacPaint wave", 16, &|x, y| {
+            let phase = (x % 8) as i32;
+            let center = if phase < 4 { phase } else { 7 - phase };
+            (y as i32 - center).unsigned_abs() < 1
+        });
+        for (tex, name) in [
+            (brick, "MacPaint: кирпич"), (weave, "MacPaint: плетение"),
+            (checker, "MacPaint: шашки"), (stripe_thick, "MacPaint: полосы"),
+            (wave_pat, "MacPaint: волна"),
+        ] {
+            let Some(tex) = tex else { continue };
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 24.0;
+            b.params.size_by_pressure = false;
+            b.grain.tex = TexChoice::File(tex);
+            b.grain.tex_strength = 1.0;
+            b.grain.tex_scale = 100;
+            tools.push(named(b, name));
+        }
+        // --- Spray cans ---
         // MS Paint spray can: single hard dots thrown at random inside a circle
         {
             let mut b = ToolKind::Scatter.new_brush();
@@ -5823,7 +5929,173 @@ app.open_canvas_dialog(d == "resolution")
             tools.push(named(b, "Перо оэкаки"));
         }
         // screentone pens: hard round pen filled with a tone pattern
-        for (tex, name) in [(half, "Тон 50%"), (quarter, "Тон 25%"), (light, "Тон 12%"), (dots, "Тон точками"), (dither, "Дизеринг")] {
+        // MSPaint-style calligraphy pen: a slanted hard rectangle
+        {
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 6.0;
+            b.params.min_size = 1.0;
+            b.params.size_by_pressure = false;
+            b.grain.tip = Some("~blade".to_string());
+            b.grain.tip_follow = false;
+            b.grain.tip_angle = 45.0;
+            b.grain.tip_ratio = 0.3;
+            tools.push(named(b, "Каллиграфия"));
+        }
+        // MSPaint-style eraser: big hard square
+        {
+            let mut b = ToolKind::BinEraser.new_brush();
+            b.params.size = 16.0;
+            b.params.min_size = 1.0;
+            b.params.size_by_pressure = false;
+            tools.push(named(b, "Ластик ретро"));
+        }
+        // 1px pixel pen (for pixel art)
+        {
+            let mut b = ToolKind::PixelPen.new_brush();
+            b.params.size = 1.0;
+            b.pixel_perfect = true;
+            tools.push(named(b, "Пиксель"));
+        }
+        // --- Kid Pix (1989) stamps ---
+        let star = tone("KidPix star", 16, &|x, y| {
+            let (cx, cy) = (x as f32 - 7.5, y as f32 - 7.5);
+            let r = (cx * cx + cy * cy).sqrt();
+            let a = cy.atan2(cx);
+            let spoke = (a * 2.5).cos() * 0.4 + 0.6;
+            r < 7.0 * spoke
+        });
+        let heart = tone("KidPix heart", 16, &|x, y| {
+            let (cx, cy) = (x as f32 / 15.0 - 0.5, y as f32 / 15.0 - 0.5);
+            let (cx, cy) = (cx * 2.0, -cy * 2.0 + 0.3);
+            let a = cx * cx + (cy - (cx * cx).sqrt().min(0.7)) * (cy - (cx * cx).sqrt().min(0.7));
+            a < 0.45
+        });
+        let splat = tone("KidPix splat", 16, &|x, y| {
+            let (cx, cy) = (x as f32 - 7.5, y as f32 - 7.5);
+            let r = (cx * cx + cy * cy).sqrt();
+            let a = cy.atan2(cx);
+            let blob = (a * 3.0).cos().abs() * 2.0 + (a * 7.0).sin() * 1.5 + 5.0;
+            r < blob
+        });
+        for (tex, name) in [(star, "Штамп ★"), (heart, "Штамп ♥"), (splat, "Штамп ✱")] {
+            let Some(tex) = tex else { continue };
+            let mut b = ToolKind::Scatter.new_brush();
+            b.params.size = 40.0;
+            b.params.min_size = 0.5;
+            b.params.spacing = 0.8;
+            b.params.binary = true;
+            if let Some(sc) = b.params.scatter.as_mut() {
+                sc.scaling = 0.5;
+                sc.scattering = 0.0;
+                sc.count = 1;
+                sc.angle_jitter = 1.0;
+                sc.size_jitter = 0.3;
+            }
+            b.grain.tex = TexChoice::File(tex);
+            b.grain.tex_strength = 1.0;
+            b.grain.tex_scale = 100;
+            tools.push(named(b, name));
+        }
+        // --- GrafX2 (pixel art) ---
+        // pixel grid overlay brush: draws a 1px grid at regular intervals
+        let grid = tone("GrafX2 grid", 16, &|x, y| x % 8 == 0 || y % 8 == 0);
+        if let Some(tex) = grid {
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 24.0;
+            b.params.size_by_pressure = false;
+            b.grain.tex = TexChoice::File(tex);
+            b.grain.tex_strength = 1.0;
+            b.grain.tex_scale = 100;
+            tools.push(named(b, "Растр 8×8"));
+        }
+        // isometric grid for pixel art
+        let iso_grid = tone("GrafX2 iso", 16, &|x, y| {
+            (x + 2 * y) % 8 == 0 || (x.wrapping_sub(2 * y)) % 8 == 0
+        });
+        if let Some(tex) = iso_grid {
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 24.0;
+            b.params.size_by_pressure = false;
+            b.grain.tex = TexChoice::File(tex);
+            b.grain.tex_strength = 1.0;
+            b.grain.tex_scale = 100;
+            tools.push(named(b, "Изо-растр"));
+        }
+        for (tex, name) in [
+            (half, "Тон 50%"), (three_quarter, "Тон 75%"), (quarter, "Тон 25%"), (light, "Тон 12%"),
+            (dots, "Тон точками"), (halftone, "Полутон"), (dither, "Дизеринг"), (dither_fine, "Дизеринг 8×8"),
+            (hatch_h, "Линии ═"), (hatch_v, "Линии ║"), (hatch_d, "Линии ╲"), (crosshatch, "Клетка"),
+        ] {
+            let Some(tex) = tex else { continue };
+            let mut b = ToolKind::Binary.new_brush();
+            b.params.size = 24.0;
+            b.params.size_by_pressure = false;
+            b.grain.tex = TexChoice::File(tex);
+            b.grain.tex_strength = 1.0;
+            b.grain.tex_scale = 100;
+            tools.push(named(b, name));
+        }
+        // --- Japanese retro (PC-98 / MSX / manga) ---
+        // PC-98 anime-style gradient dither: smooth vertical fade via ordered dither
+        let pc98_grad = tone("PC-98 gradient", 16, &|x, y| {
+            const B4: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+            let threshold = B4[y % 4][x % 4];
+            (y % 16) > threshold as usize
+        });
+        // PC-98 horizontal stripe dither (used for sky gradients in visual novels)
+        let pc98_sky = tone("PC-98 sky", 16, &|x, y| {
+            let band = y % 8;
+            band < 2 || (band < 4 && x % 2 == 0) || (band < 6 && x % 4 == 0)
+        });
+        // manga speed lines (集中線 shūchūsen): radial lines from center
+        let speed = tone("Manga speed", 32, &|x, y| {
+            let (cx, cy) = (x as f32 - 15.5, y as f32 - 15.5);
+            let a = cy.atan2(cx);
+            let spoke = (a * 12.0).sin();
+            spoke > 0.3
+        });
+        // manga sand/noise grain (砂目 suname)
+        let sand = tone("Manga sand", 16, &|x, y| {
+            let h = ((x * 7 + y * 13 + 5) * 2654435761u32.wrapping_mul(x as u32 + 1).wrapping_mul(y as u32 + 1) as usize) % 16;
+            h < 3
+        });
+        // MSX-style attribute block pattern (8×1 color cells gave this banding)
+        let msx_attr = tone("MSX attr", 16, &|x, y| {
+            let block = (x / 8 + y) % 3;
+            block == 0 || (block == 1 && x % 2 == 0)
+        });
+        // --- More retro platforms ---
+        // C64 PETSCII-style geometric block pattern
+        let petscii = tone("C64 PETSCII", 8, &|x, y| {
+            let bx = x / 4;
+            let by = y / 4;
+            if (bx + by) % 2 == 0 { x % 4 < y % 4 } else { x % 4 >= y % 4 }
+        });
+        // ZX Spectrum attribute clash: a 2-tone 8×8 cell with diagonal
+        let speccy = tone("ZX Spectrum", 16, &|x, y| {
+            let (cx, cy) = (x % 8, y % 8);
+            if (x / 8 + y / 8) % 2 == 0 { cx > cy } else { cx <= cy }
+        });
+        // CGA magenta/cyan dither (the iconic 4-color PC look)
+        let cga = tone("CGA dither", 8, &|x, y| {
+            ((x + y * 3) % 4 == 0) || ((x * 2 + y) % 6 < 2)
+        });
+        // Teletext/text-TV sixel blocks (2×3 character cells)
+        let teletext = tone("Teletext", 12, &|x, y| {
+            let (cx, cy) = (x % 4, y % 6);
+            (cx < 2) ^ (cy < 3) ^ ((x / 4 + y / 6) % 2 == 0)
+        });
+        // Apple II color fringe: horizontal color bleeding artifact
+        let apple2 = tone("Apple II fringe", 16, &|x, y| {
+            (x + y / 2) % 7 < 3
+        });
+        for (tex, name) in [
+            (pc98_grad, "PC-98 グラデ"), (pc98_sky, "PC-98 空"),
+            (speed, "集中線"), (sand, "砂目"),
+            (msx_attr, "MSX"),
+            (petscii, "C64 PETSCII"), (speccy, "ZX Spectrum"), (cga, "CGA"),
+            (teletext, "Text-TV"), (apple2, "Apple II"),
+        ] {
             let Some(tex) = tex else { continue };
             let mut b = ToolKind::Binary.new_brush();
             b.params.size = 24.0;
@@ -5837,7 +6109,7 @@ app.open_canvas_dialog(d == "resolution")
             self.brushes.push(BrushTool { brush, key: None, reserved: None, before_restore: None, group, lib_id: None });
         }
         self.tool_group = group;
-        self.status = tr("Добавлены ретро-инструменты: баллончик, перо оэкаки, скринтоны и дизеринг").to_string();
+        self.status = tr("Добавлены ретро-инструменты: Paintbrush, MacPaint, Kid Pix, PC-98, скринтоны и дизеринг").to_string();
     }
 
     fn import_patterns(&mut self, path: &std::path::Path) {
@@ -17760,7 +18032,7 @@ fn menu_item(label: &'static str, shortcut: &str) -> egui::Button<'static> {
 /// Real brushes (paint_brush::real_brushes): off until they are made better. The code stays;
 /// with this false their tab, menu entry and the autopaint option are gone, and tools made
 /// from them are taken out of the saved set.
-pub(crate) const REAL_BRUSHES: bool = false;
+pub(crate) const REAL_BRUSHES: bool = true;
 
 fn default_history_mb() -> u32 {
     match total_ram_mb() {
