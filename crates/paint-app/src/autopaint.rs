@@ -252,7 +252,7 @@ pub(crate) struct Resume {
     strokes_done: usize,
 }
 
-const STYLES: [Style; 9] = [Style::Oil, Style::Watercolor, Style::Pencil, Style::Pixel, Style::Anime, Style::Impressionism, Style::Pointillism, Style::Oekaki, Style::Manga];
+const STYLES: [Style; 12] = [Style::Oil, Style::Watercolor, Style::Pencil, Style::Pixel, Style::Anime, Style::Impressionism, Style::Pointillism, Style::Oekaki, Style::Manga, Style::LineArt, Style::Charcoal, Style::Retro];
 const COLORS: [ColorMode; 3] = [ColorMode::Full, ColorMode::Gray, ColorMode::Sepia];
 const GROUNDS: [Ground; 5] = [Ground::Auto, Ground::None, Ground::White, Ground::Toned, Ground::Dark];
 const HARMONIES: [Harmony; 4] = [Harmony::Original, Harmony::Warm, Harmony::Cool, Harmony::Vivid];
@@ -319,6 +319,9 @@ fn style_name(s: Style) -> &'static str {
         Style::Pixel => tr("Пиксель-арт"),
         Style::Impressionism => tr("Импрессионизм"),
         Style::Pointillism => tr("Пуантилизм"),
+        Style::LineArt => tr("Контурная графика"),
+        Style::Charcoal => tr("Уголь"),
+        Style::Retro => tr("Ретро"),
     }
 }
 
@@ -371,12 +374,12 @@ fn speed_name(ms: u32) -> &'static str {
 /// The finer choices, under "More settings"; which ones show depends on the style.
 fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
     let o = &mut d.opts;
-    let painterly = !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga);
+    let painterly = !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt | Style::Retro);
     egui::Grid::new("autopaint_more").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
         ui.label(if o.style == Style::Pixel { tr("Размер пикселя") } else { tr("Размер кисти") });
         ui.add(egui::Slider::new(&mut o.brush_scale, 0.3..=3.0).logarithmic(true).fixed_decimals(1).suffix("×"));
         ui.end_row();
-        if painterly || matches!(o.style, Style::Anime | Style::Oekaki | Style::Manga) {
+        if painterly || matches!(o.style, Style::Anime | Style::Oekaki | Style::Manga | Style::Retro) {
             ui.label(tr("Длина мазков"));
             ui.add(egui::Slider::new(&mut o.stroke_length, 0.2..=3.0).fixed_decimals(1).suffix("×"));
             ui.end_row();
@@ -457,7 +460,7 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
             o.palette = n as usize;
             ui.end_row();
         }
-        if matches!(o.style, Style::Anime | Style::Oekaki | Style::Manga) {
+        if matches!(o.style, Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt | Style::Retro) {
             ui.label(tr("Толщина линий"));
             ui.add(egui::Slider::new(&mut o.line_width, 0.3..=3.0).fixed_decimals(1).suffix("×"));
             ui.end_row();
@@ -553,6 +556,7 @@ impl PaintApp {
         let mut pick = false;
         let mut style_chosen = false;
         let mut preview = false;
+        let mut fit_canvas: Option<(usize, usize)> = None;
         let preview_key = self.preview_key();
         egui::Window::new(tr("Нарисовать по образцу"))
             .id(egui::Id::new("autopaint_dialog"))
@@ -593,6 +597,25 @@ impl PaintApp {
                         });
                         if ui.button(tr("Открыть картинку…")).clicked() {
                             pick = true;
+                        }
+                        // show "fit canvas" when the reference has a different aspect ratio
+                        let ref_size = match d.source {
+                            Source::Ref(id) => self.refs.iter().find(|r| r.id == id).map(|r| (r.size[0], r.size[1])),
+                            Source::Trace => self.trace.as_ref().map(|t| (t.size[0], t.size[1])),
+                            _ => None,
+                        };
+                        if let Some((rw, rh)) = ref_size {
+                            let (cw, ch) = (self.doc.width as usize, self.doc.height as usize);
+                            let aspect_ref = rw as f64 / rh.max(1) as f64;
+                            let aspect_can = cw as f64 / ch.max(1) as f64;
+                            if (aspect_ref - aspect_can).abs() > 0.05 {
+                                if ui.button(tr("Подогнать холст"))
+                                    .on_hover_text(tr("Изменить размер холста, чтобы пропорции совпали с образцом."))
+                                    .clicked()
+                                {
+                                    fit_canvas = Some((rw, rh));
+                                }
+                            }
                         }
                     });
                     ui.end_row();
@@ -649,7 +672,7 @@ impl PaintApp {
                         }
                     });
                     ui.end_row();
-                    if !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga) {
+                    if !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt | Style::Retro) {
                         ui.label(tr("Палитра")).on_hover_text(tr("Каждый цвет мазка смешан из красок палитры, как пигменты."));
                         egui::ComboBox::from_id_salt("autopaint_palette").selected_text(palette_name(o.palette_paints)).show_ui(ui, |ui| {
                             for p in Palette::ALL {
@@ -746,6 +769,14 @@ impl PaintApp {
             let dir = self.file.clone().unwrap_or_else(|| paint_core::fs::current_dir().unwrap_or_default().join("x"));
             if !self.native_dialog(files::Ask::Reference, &dir) {
                 self.status = String::from(tr("Перетащите картинку в окно с Ctrl"));
+            }
+        }
+        if let Some((rw, rh)) = fit_canvas {
+            let cw = self.doc.width;
+            let new_h = (cw as f64 * rh as f64 / rw.max(1) as f64).round() as u32;
+            let new_h = new_h.max(1).min(16384);
+            if new_h != self.doc.height {
+                self.canvas_op(|d| d.resize_canvas(cw, new_h, (1, 1)));
             }
         }
         // a reference just opened becomes the picture to paint (or the style picture, when that

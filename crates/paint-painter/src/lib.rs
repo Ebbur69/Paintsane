@@ -45,14 +45,20 @@ pub enum Style {
     Oekaki,
     /// Manga: black and white: ink lines, solid blacks, and screentone dots for the greys.
     Manga,
+    /// Line art: clean ink outlines only, no fill — like a manga inker or technical illustrator.
+    LineArt,
+    /// Charcoal: soft tonal shading with rough, granular strokes on tinted paper.
+    Charcoal,
+    /// Retro: painted with retro computer brushes (binary patterns, pixel pen, dither).
+    Retro,
 }
 
 impl Style {
-    pub const ALL: [Style; 9] = [Style::Oil, Style::Impressionism, Style::Watercolor, Style::Pointillism, Style::Pencil, Style::Anime, Style::Oekaki, Style::Manga, Style::Pixel];
+    pub const ALL: [Style; 12] = [Style::Oil, Style::Impressionism, Style::Watercolor, Style::Pointillism, Style::Pencil, Style::Anime, Style::Oekaki, Style::Manga, Style::Pixel, Style::LineArt, Style::Charcoal, Style::Retro];
 
     /// A painterly style: ground, brushes big to small, accents.
     fn painterly(self) -> bool {
-        !matches!(self, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga)
+        !matches!(self, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt | Style::Retro)
     }
 }
 
@@ -600,6 +606,36 @@ impl Painter {
                 }
                 p
             }
+            Style::LineArt => {
+                // only lines: contours first at a few weights, no fill at all
+                vec![Stage::Lines]
+            }
+            Style::Charcoal => {
+                // tonal shading with hatching on tinted paper, then soft accents
+                let mut p = Vec::new();
+                if ground_tone(&opts, &reference).is_some() {
+                    p.push(Stage::Ground);
+                }
+                for k in 0..4usize.min(radii.len()) {
+                    p.push(Stage::Hatch(k));
+                }
+                if opts.edges {
+                    p.push(Stage::Accents);
+                }
+                p
+            }
+            Style::Retro => {
+                // flat fills like oekaki, then optional outlines
+                let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
+                if p.is_empty() {
+                    p.push(Stage::Flat(0));
+                }
+                p.push(Stage::Detail);
+                if opts.edges {
+                    p.push(Stage::Lines);
+                }
+                p
+            }
             _ => {
                 let mut p = Vec::new();
                 if ground_tone(&opts, &reference).is_some() {
@@ -635,19 +671,19 @@ impl Painter {
                 p
             }
         };
-        let (poster, poster_fine) = match matches!(opts.style, Style::Anime | Style::Oekaki | Style::Manga).then(|| {
+        let (poster, poster_fine) = match matches!(opts.style, Style::Anime | Style::Oekaki | Style::Manga | Style::Retro).then(|| {
             if opts.style == Style::Manga {
                 // the lines follow the colours' borders, though only black and white are painted
                 let colour = posterize(&reference, detail, 0, false).0;
                 return (manga_blacks(&reference, detail), colour);
             }
             // oekaki: the few colours of a drawing board's palette
-            let colours = if opts.style == Style::Oekaki && opts.palette == 0 { (9.0 + detail * 9.0) as usize } else { opts.palette };
+            let colours = if matches!(opts.style, Style::Oekaki | Style::Retro) && opts.palette == 0 { (9.0 + detail * 9.0) as usize } else { opts.palette };
             posterize(&reference, detail, colours, opts.style == Style::Anime)
         }) {
             Some((a, b)) => (Some(a), Some(b)),
-            // watercolour: the washes' shapes, for the rims they leave
-            None if matches!(opts.style, Style::Watercolor | Style::Pencil) => (Some(posterize(&reference, detail, 0, false).0), None),
+            // watercolour, pencil, line art, charcoal: the washes' shapes, for the rims/lines
+            None if matches!(opts.style, Style::Watercolor | Style::Pencil | Style::LineArt | Style::Charcoal) => (Some(posterize(&reference, detail, 0, false).0), None),
             None => (None, None),
         };
         let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
@@ -965,8 +1001,8 @@ impl Painter {
             y += grid;
         }
         let kind = match self.opts.style {
-            Style::Oekaki => ToolKind::Binary,
-            Style::Anime | Style::Pencil => ToolKind::Pencil,
+            Style::Oekaki | Style::Retro => ToolKind::Binary,
+            Style::Anime | Style::Pencil | Style::LineArt => ToolKind::Pencil,
             Style::Watercolor => ToolKind::Water,
             _ => ToolKind::Brush,
         };
@@ -1167,7 +1203,9 @@ impl Painter {
             Style::Watercolor => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Water }, if first { 0.55 } else { 0.75 }),
             Style::Impressionism => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Brush }, 1.0),
             Style::Pointillism => (ToolKind::Pencil, 1.0),
-            Style::Pencil | Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
+            Style::Charcoal => (ToolKind::Pencil, if first { 0.45 } else { 0.7 }),
+            Style::Retro => (ToolKind::Binary, 1.0),
+            Style::Pencil | Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
         };
         let size = if self.opts.style == Style::Pointillism { (r * 1.7).max(1.0) } else { (r * 2.2).max(1.0) };
         Pass { blend: 1.0, step: if first { Step::BlockIn } else { Step::Refine }, kind, size, density, strokes }
