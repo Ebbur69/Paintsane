@@ -256,7 +256,7 @@ const STYLES: [Style; 12] = [Style::Oil, Style::Watercolor, Style::Pencil, Style
 const COLORS: [ColorMode; 3] = [ColorMode::Full, ColorMode::Gray, ColorMode::Sepia];
 const GROUNDS: [Ground; 5] = [Ground::Auto, Ground::None, Ground::White, Ground::Toned, Ground::Dark];
 const HARMONIES: [Harmony; 4] = [Harmony::Original, Harmony::Warm, Harmony::Cool, Harmony::Vivid];
-const PALETTES: [Palette; 5] = [Palette::Free, Palette::Zorn, Palette::Primaries, Palette::Earth, Palette::Impressionist];
+const PALETTES: [Palette; 9] = [Palette::Free, Palette::Zorn, Palette::Primaries, Palette::Earth, Palette::Impressionist, Palette::CGA, Palette::C64, Palette::GameBoy, Palette::EGA];
 
 fn resume_dir() -> Option<std::path::PathBuf> {
     settings::dir().map(|d| d.join("autopaint"))
@@ -332,6 +332,10 @@ fn palette_name(p: Palette) -> &'static str {
         Palette::Primaries => tr("Основные цвета"),
         Palette::Earth => tr("Земли"),
         Palette::Impressionist => tr("Импрессионисты"),
+        Palette::CGA => tr("CGA (4 цвета)"),
+        Palette::C64 => tr("C64 (16 цветов)"),
+        Palette::GameBoy => tr("Game Boy (4 тона)"),
+        Palette::EGA => tr("EGA (16 цветов)"),
     }
 }
 
@@ -1282,6 +1286,8 @@ impl PaintApp {
         let started = Instant::now();
         // with a selection, only inside it: the strokes outside are not painted at all
         let selected = !self.doc.selection.is_empty();
+        let mut batch_keys: Vec<paint_core::tile::Key> = Vec::new();
+        self.doc.gather(true);
         while started.elapsed() < budget {
             if run.pass.as_ref().is_none_or(|p| run.stroke >= p.strokes.len()) {
                 // the next pass, planned against the picture as it is now
@@ -1299,6 +1305,8 @@ impl PaintApp {
                         run.pass = Some(p);
                     }
                     None => {
+                        self.doc.gather(false);
+                        self.invalidate(batch_keys);
                         Self::autopaint_forget();
                         self.show_relief(&run);
                         self.status = trf("Картина готова: {0} мазков", &[&run.strokes_done]);
@@ -1330,14 +1338,12 @@ impl PaintApp {
             for p in &s.points {
                 st.add_point(*p);
             }
-            // the whole painting is one undo step, holding each tile once
-            self.doc.gather(true);
-            let keys = self.doc.live_finish(paint_core::LiveStroke::new(target, st, s.rgb));
-            self.doc.gather(false);
-            self.invalidate(keys);
+            batch_keys.extend(self.doc.live_finish(paint_core::LiveStroke::new(target, st, s.rgb)));
             run.stroke += 1;
             run.strokes_done += 1;
         }
+        self.doc.gather(false);
+        self.invalidate(batch_keys);
         self.dirty = true;
         self.thumbs_later();
         // where it is, now and then, for going on after a restart
@@ -1346,6 +1352,12 @@ impl PaintApp {
             run.saved = Some(Instant::now());
         }
         run.last = Some(Instant::now());
+        // progress: pass N/total, strokes done
+        let total_passes = run.painter.passes();
+        let done_passes = run.painter.done();
+        let _pass_strokes = run.pass.as_ref().map_or(0, |p| p.strokes.len());
+        let pct = if total_passes > 0 { done_passes * 100 / total_passes } else { 0 };
+        self.status = format!("{}% · {}/{} · {} ✦", pct, done_passes, total_passes, run.strokes_done);
         self.autopaint = Some(run);
         ctx.request_repaint();
     }

@@ -96,10 +96,18 @@ pub enum Palette {
     /// Light and clean, no black (as Monet's): cadmium yellow, vermilion, alizarin, cobalt,
     /// viridian, white.
     Impressionist,
+    /// CGA palette 1: black, cyan, magenta, white.
+    CGA,
+    /// C64: the 16 colours of the Commodore 64.
+    C64,
+    /// Game Boy: four shades of green.
+    GameBoy,
+    /// EGA: the 16 standard EGA/VGA colours.
+    EGA,
 }
 
 impl Palette {
-    pub const ALL: [Palette; 5] = [Palette::Free, Palette::Zorn, Palette::Primaries, Palette::Earth, Palette::Impressionist];
+    pub const ALL: [Palette; 9] = [Palette::Free, Palette::Zorn, Palette::Primaries, Palette::Earth, Palette::Impressionist, Palette::CGA, Palette::C64, Palette::GameBoy, Palette::EGA];
 
     /// The paints (sRGB 0..1).
     pub fn paints(self) -> &'static [[f32; 3]] {
@@ -109,6 +117,20 @@ impl Palette {
             Palette::Primaries => &[[0.80, 0.10, 0.12], [0.98, 0.80, 0.06], [0.10, 0.14, 0.58], [0.98, 0.97, 0.94]],
             Palette::Earth => &[[0.80, 0.60, 0.26], [0.56, 0.26, 0.13], [0.30, 0.22, 0.15], [0.07, 0.07, 0.07], [0.98, 0.97, 0.94]],
             Palette::Impressionist => &[[0.98, 0.80, 0.06], [0.86, 0.22, 0.13], [0.55, 0.06, 0.16], [0.13, 0.27, 0.66], [0.05, 0.45, 0.36], [0.98, 0.97, 0.94]],
+            Palette::CGA => &[[0.0, 0.0, 0.0], [0.33, 1.0, 1.0], [1.0, 0.33, 1.0], [1.0, 1.0, 1.0]],
+            Palette::C64 => &[
+                [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], [0.53, 0.14, 0.11], [0.42, 0.78, 0.82],
+                [0.55, 0.18, 0.62], [0.27, 0.56, 0.21], [0.14, 0.11, 0.49], [0.84, 0.86, 0.47],
+                [0.55, 0.30, 0.0], [0.33, 0.20, 0.0], [0.72, 0.36, 0.33], [0.25, 0.25, 0.25],
+                [0.42, 0.42, 0.42], [0.55, 0.84, 0.49], [0.36, 0.33, 0.78], [0.59, 0.59, 0.59],
+            ],
+            Palette::GameBoy => &[[0.06, 0.22, 0.06], [0.19, 0.38, 0.19], [0.55, 0.67, 0.06], [0.61, 0.74, 0.06]],
+            Palette::EGA => &[
+                [0.0, 0.0, 0.0], [0.0, 0.0, 0.67], [0.0, 0.67, 0.0], [0.0, 0.67, 0.67],
+                [0.67, 0.0, 0.0], [0.67, 0.0, 0.67], [0.67, 0.33, 0.0], [0.67, 0.67, 0.67],
+                [0.33, 0.33, 0.33], [0.33, 0.33, 1.0], [0.33, 1.0, 0.33], [0.33, 1.0, 1.0],
+                [1.0, 0.33, 0.33], [1.0, 0.33, 1.0], [1.0, 1.0, 0.33], [1.0, 1.0, 1.0],
+            ],
         }
     }
 }
