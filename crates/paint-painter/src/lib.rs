@@ -1001,7 +1001,8 @@ impl Painter {
             y += grid;
         }
         let kind = match self.opts.style {
-            Style::Oekaki | Style::Retro => ToolKind::Binary,
+            Style::Oekaki => ToolKind::Binary,
+            Style::Retro => ToolKind::PixelPen,
             Style::Anime | Style::Pencil | Style::LineArt => ToolKind::Pencil,
             Style::Watercolor => ToolKind::Water,
             _ => ToolKind::Brush,
@@ -1204,7 +1205,7 @@ impl Painter {
             Style::Impressionism => (if r < 2.5 { ToolKind::Pencil } else { ToolKind::Brush }, 1.0),
             Style::Pointillism => (ToolKind::Pencil, 1.0),
             Style::Charcoal => (ToolKind::Pencil, if first { 0.45 } else { 0.7 }),
-            Style::Retro => (ToolKind::Binary, 1.0),
+            Style::Retro => (if r >= 8.0 { ToolKind::Scatter } else { ToolKind::Binary }, 1.0),
             Style::Pencil | Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
         };
         let size = if self.opts.style == Style::Pointillism { (r * 1.7).max(1.0) } else { (r * 2.2).max(1.0) };
@@ -2080,6 +2081,34 @@ impl Pass {
                 b.params.hardness = 1.0;
                 b.params.min_size = 1.0;
             }
+            (Style::Retro, ToolKind::Scatter) => {
+                // spray can: random hard dots inside the brush circle
+                b.params.min_size = 1.0;
+                b.params.spacing = 0.05;
+                b.params.binary = true;
+                b.params.size_by_pressure = false;
+                if let Some(sc) = b.params.scatter.as_mut() {
+                    sc.scaling = 0.06;
+                    sc.absolute_size = true;
+                    sc.scattering = 1.0;
+                    sc.count = 10;
+                    sc.count_jitter = 0.4;
+                    sc.int_position = true;
+                }
+            }
+            (Style::Retro, ToolKind::PixelPen) => {
+                b.params.size_by_pressure = false;
+                b.params.hardness = 1.0;
+                b.params.min_size = 1.0;
+                b.pixel_perfect = true;
+            }
+            (Style::Retro, _) => {
+                // hard aliased binary pen
+                b.params.size_by_pressure = false;
+                b.params.density_by_pressure = false;
+                b.params.hardness = 1.0;
+                b.params.min_size = 1.0;
+            }
             (Style::Anime | Style::Manga, _) => {
                 // cels: hard edge, even colour, no taper
                 b.params.size_by_pressure = false;
@@ -2174,6 +2203,16 @@ impl Pass {
                 paper: false,
                 by_min_density: false,
                 bristle: Some(paint_core::stroke::Bristle { hairs: hog_hairs(), hair_size: 0.45, hair_min: 0.6, randomize: 0.15, direction: 1 }),
+                tip: None,
+            }));
+        }
+        if style == Style::Retro && self.kind == ToolKind::Binary && matches!(self.step, Step::BlockIn | Step::Refine) {
+            st.set_grain(Some(paint_core::stroke::Grain {
+                blot: None,
+                texture: Some((retro_dither(), 1.0, 50)),
+                paper: false,
+                by_min_density: false,
+                bristle: None,
                 tip: None,
             }));
         }
@@ -2742,6 +2781,25 @@ fn cold_press() -> std::sync::Arc<paint_core::paper::PaperTexture> {
             }
             // mostly the paper's top (white: paint stays), its hollows darker (less paint takes)
             let gray = v.iter().map(|x| ((0.78 + (x - 0.5) * 1.9).clamp(0.0, 1.0) * 255.0) as u8).collect();
+            std::sync::Arc::new(paint_core::paper::PaperTexture { width: N, height: N, gray })
+        })
+        .clone()
+}
+
+/// A Bayer 4×4 ordered dither pattern, tiled, for retro screentone.
+fn retro_dither() -> std::sync::Arc<paint_core::paper::PaperTexture> {
+    static DITHER: std::sync::OnceLock<std::sync::Arc<paint_core::paper::PaperTexture>> = std::sync::OnceLock::new();
+    DITHER
+        .get_or_init(|| {
+            const BAYER: [[u8; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+            const N: usize = 64;
+            let gray: Vec<u8> = (0..N * N)
+                .map(|i| {
+                    let (x, y) = (i % N, i / N);
+                    let threshold = BAYER[y % 4][x % 4];
+                    if threshold < 8 { 255 } else { 0 }
+                })
+                .collect();
             std::sync::Arc::new(paint_core::paper::PaperTexture { width: N, height: N, gray })
         })
         .clone()
