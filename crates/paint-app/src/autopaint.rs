@@ -872,14 +872,28 @@ impl PaintApp {
         let real = d.real && matches!(d.opts.style, Style::Oil | Style::Impressionism);
         let presets = if real && REAL_BRUSHES { paint_brush::real_brushes() } else { Vec::new() };
         let preset = |name: &str| presets.iter().find(|(n, _)| *n == name).map(|(_, b)| b.clone());
+        let retro_brush = |custom_name: &str| -> Option<paint_brush::Brush> {
+            self.brushes.iter().find(|b| b.brush.extra == "Retro" && b.brush.custom.as_deref() == Some(custom_name)).map(|b| b.brush.clone())
+        };
         std::array::from_fn(|k| {
             let own = d.brushes[k].and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone());
-            own.or_else(|| match SLOT_STEPS[k] {
-                Step::BlockIn => preset("Масло: плоская"),
-                Step::Refine => preset("Масло: филберт"),
-                Step::Accents => preset("Масло: круглая"),
-                Step::Soften => preset("Растушёвщик"),
-                _ => None,
+            own.or_else(|| {
+                if d.opts.style == Style::Retro {
+                    return match SLOT_STEPS[k] {
+                        Step::Ground => retro_brush(tr("Баллончик")),
+                        Step::BlockIn => retro_brush(tr("Баллончик")),
+                        Step::Refine => retro_brush(tr("Перо оэкаки")),
+                        Step::Accents => retro_brush(tr("Каллиграфия")),
+                        _ => None,
+                    };
+                }
+                match SLOT_STEPS[k] {
+                    Step::BlockIn => preset("Масло: плоская"),
+                    Step::Refine => preset("Масло: филберт"),
+                    Step::Accents => preset("Масло: круглая"),
+                    Step::Soften => preset("Растушёвщик"),
+                    _ => None,
+                }
             })
         })
     }
