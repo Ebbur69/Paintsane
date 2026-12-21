@@ -1589,7 +1589,7 @@ impl Painter {
             } else if self.opts.style == Style::Pencil {
                 // graphite, or for coloured pencils the colour, deep
                 if self.opts.colors == ColorMode::Full { [base[0] * 0.45, base[1] * 0.42, base[2] * 0.45] } else { [0.22, 0.22, 0.24] }
-            } else if matches!(self.opts.style, Style::Oekaki | Style::Manga) {
+            } else if matches!(self.opts.style, Style::Oekaki | Style::Manga | Style::LineArt) {
                 // a plain black pen
                 [0.06, 0.05, 0.07]
             } else {
@@ -1599,13 +1599,21 @@ impl Painter {
         }
         // the traced bits joined into whole lines, as one pen stroke would draw them
         let paths = join_lines(paths, (w.max(h) as f32 / 250.0).clamp(3.0, 8.0));
+        let line_art = self.opts.style == Style::LineArt;
+        let min_len = if line_art { min_len.max(10) } else { min_len };
         let mut strokes = Vec::new();
         for (path, ink) in paths {
             if path.len() < min_len {
                 continue;
             }
             let pts = smooth_line(&path);
+            let pts = if line_art { smooth_line(&smooth_line(&pts)) } else { pts };
             strokes.push(PlannedStroke { points: pressure_along(&pts, width), rgb: to_rgb(ink) });
+        }
+        // line art: clean, smooth ink lines
+        if line_art {
+            let lw = (w.max(h) as f32 / 500.0).clamp(1.0, 4.0) * self.opts.line_width.clamp(0.1, 5.0);
+            return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: lw, density: 1.0, strokes };
         }
         // oekaki: an even pen of a few pixels, aliased
         let (kind, width) = if self.opts.style == Style::Oekaki { (ToolKind::Binary, (w.max(h) as f32 / 450.0).clamp(2.0, 6.0).round() * self.opts.line_width.clamp(0.3, 4.0)) } else { (ToolKind::Pencil, width) };
