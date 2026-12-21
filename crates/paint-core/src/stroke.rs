@@ -1526,8 +1526,9 @@ impl Stroke {
                         stamp_mix = Some(mixed);
                         lay_rgb = mixed;
                     } else if let Some(base) = stamp_mix {
-                        // tint the shared mix: lighter/darker, warmer/cooler per hair
-                        lay_rgb = [0, 1, 2].map(|c| (base[c] * (0.5 + 0.5 * lay_rgb[c] / own[c].max(0.001))).clamp(0.0, 1.0));
+                        // the shared mix, moved by what this hair has picked up (a difference,
+                        // not a ratio: over a dark channel a ratio turned blue or magenta)
+                        lay_rgb = [0, 1, 2].map(|c| (base[c] + 0.5 * (lay_rgb[c] - own[c])).clamp(0.0, 1.0));
                     }
                     let k = wet_here * pick * if knife { 0.9 } else { 0.25 } * self.moved_now;
                     if knife && blade_empty {

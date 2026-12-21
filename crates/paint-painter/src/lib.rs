@@ -504,6 +504,18 @@ impl Rng {
 }
 
 /// Plans a painting of a reference, pass by pass.
+/// How pixel art shades between two colours of its palette.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Dither {
+    /// Ordered dithering, more of the second colour the nearer it is.
+    #[default]
+    Bayer,
+    /// Flat areas only.
+    None,
+    /// A repeating pattern `w` cells wide: `true` takes the second colour.
+    Pattern { w: usize, on: Vec<bool> },
+}
+
 pub struct Painter {
     reference: Img,
     opts: Options,
@@ -537,6 +549,8 @@ pub struct Painter {
     /// flat at a brush's own size, strokes follow these, as a sky's or a lake's strokes run along
     /// the horizon rather than all in one slant.
     coarse: Vec<[f32; 2]>,
+    /// Pixel art: the pattern two colours are dithered with (`set_dither`).
+    dither: Dither,
     /// The colours the palette can mix (empty: any colour).
     mixes: Vec<[f32; 3]>,
     rng: Rng,
@@ -721,7 +735,12 @@ impl Painter {
         }
         let region_tones = region_tones(&reference, &region, region_size.len());
         let coarse = flow_field(&reference, &region, region_size.len(), slant);
-        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, region_tones, room, focus, coarse, mixes, rng, slant }
+        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, region_tones, room, focus, coarse, dither: Dither::Bayer, mixes, rng, slant }
+    }
+
+    /// Pixel art: how colours are dithered (set before the first pass).
+    pub fn set_dither(&mut self, d: Dither) {
+        self.dither = d;
     }
 
     /// The steps of the painting, pass by pass.
@@ -1688,6 +1707,48 @@ impl Painter {
             }
         }
         idx = out;
+        // soft shades between two colours of the palette are dithered; edges stay clean
+        if self.dither != Dither::None && palette.len() > 1 {
+            const BAYER: [[f32; 4]; 4] = [[0.0, 8.0, 2.0, 10.0], [12.0, 4.0, 14.0, 6.0], [3.0, 11.0, 1.0, 9.0], [15.0, 7.0, 13.0, 5.0]];
+            let flat = idx.clone();
+            for gy in 0..gh {
+                for gx in 0..gw {
+                    let i = gy * gw + gx;
+                    let c = cells[i];
+                    // an outline, or a cell at the edge of a shape
+                    let soft = nearest(&palette, c) == flat[i]
+                        && [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)].iter().all(|(dx, dy)| {
+                            let (nx, ny) = (gx as i32 + dx, gy as i32 + dy);
+                            nx < 0 || ny < 0 || nx as usize >= gw || ny as usize >= gh || dist(cells[ny as usize * gw + nx as usize], c) < 0.09
+                        });
+                    if !soft {
+                        continue;
+                    }
+                    let a = palette[flat[i]];
+                    // the colour on the other side: how far along the way to it the cell lies
+                    let other = (0..palette.len()).filter(|&k| k != flat[i]).filter_map(|k| {
+                        let d = [0, 1, 2].map(|n| palette[k][n] - a[n]);
+                        let len = d.iter().map(|v| v * v).sum::<f32>();
+                        // colours far apart make noise, not a shade
+                        if !(1e-5..0.05).contains(&len) {
+                            return None;
+                        }
+                        let t = (0..3).map(|n| (c[n] - a[n]) * d[n]).sum::<f32>() / len;
+                        let off = dist([0, 1, 2].map(|n| a[n] + d[n] * t), c);
+                        // a colour off to the side would speckle, not shade
+                        (t > 0.12 && off < 0.35 * len.sqrt()).then_some((k, t, off))
+                    });
+                    let Some((k, t, _)) = other.min_by(|p, q| p.2.total_cmp(&q.2)) else { continue };
+                    let on = match &self.dither {
+                        Dither::Pattern { w, on } if *w > 0 && !on.is_empty() => t > 0.2 && on[(gy % (on.len() / w).max(1)) * w + gx % w],
+                        _ => t > (BAYER[gy % 4][gx % 4] + 0.5) / 16.0,
+                    };
+                    if on {
+                        idx[i] = k;
+                    }
+                }
+            }
+        }
         let mut strokes = Vec::new();
         for gy in 0..gh {
             let y = (gy as f32 + 0.5) * cell;

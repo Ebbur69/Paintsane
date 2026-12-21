@@ -78,8 +78,9 @@ fn parse(text: &'static str) -> Table {
 }
 
 fn unescape(s: &'static str) -> &'static str {
-    if s.contains("\\n") {
-        Box::leak(s.replace("\\n", "\n").into_boxed_str())
+    if s.contains('\\') {
+        // `\\` first, so that a backslash before an n stays one
+        Box::leak(s.split("\\\\").map(|p| p.replace("\\n", "\n")).collect::<Vec<_>>().join("\\").into_boxed_str())
     } else {
         s
     }

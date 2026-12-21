@@ -2665,6 +2665,10 @@ app.open_canvas_dialog(d == "resolution")
             }
             self.retro_offered = true;
         }
+        // a retro brush saved while its name was not translated
+        for b in self.brushes.iter_mut().filter(|b| b.brush.custom.as_deref() == Some("Кисть \\")) {
+            b.brush.custom = Some(tr("Кисть \\").to_string());
+        }
         if let Some(h) = s.str("harmony").and_then(|v| v.parse::<u8>().ok()) {
             self.harmony = h.min(5);
         }

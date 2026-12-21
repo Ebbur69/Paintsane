@@ -512,3 +512,30 @@ fn real_brush_file_round_trip() {
     assert!(matches!(&back[0].grain.tex, paint_brush::TexChoice::File(n) if n == "~canvas"));
     assert_eq!(back[0].custom.as_deref(), Some("Min pensel"));
 }
+
+/// A brush with a nearly pure colour dragged through other wet paint lays only colours between
+/// the two: dividing by a channel near zero once threw white, blue and magenta specks.
+#[test]
+fn wet_paint_throws_no_stray_colours() {
+    use paint_core::{Document, InputPoint, LiveStroke};
+    for (name, b) in paint_brush::real_brushes().into_iter().filter(|(n, _)| n.starts_with("Масло")) {
+        let mut doc = Document::new(260, 160);
+        for (rgb, x0) in [([90u8, 130, 230], 20.0f32), ([90, 60, 0], 20.0), ([20, 90, 0], 40.0)] {
+            for row in 0..5 {
+                let mut st = b.stroke(None);
+                st.params.size = 30.0;
+                for i in 0..=30 {
+                    st.add_point(InputPoint { x: x0 + i as f32 * 6.0, y: 25.0 + row as f32 * 25.0, pressure: 0.9 });
+                }
+                doc.live_finish(LiveStroke::new(vec![0], st, rgb));
+            }
+        }
+        // no paint here has more red than 90 or green than 130 (hairs vary by some 15 %)
+        for y in 30..125 {
+            for x in 60..200 {
+                let [r, g, bl, a] = paint_core::pixel::to_rgba8(doc.layers[0].pixels.get(x, y));
+                assert!(a < 60 || r < 125 && g < 170, "{name} at {x},{y}: {r} {g} {bl}");
+            }
+        }
+    }
+}

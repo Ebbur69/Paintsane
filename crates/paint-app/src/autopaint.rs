@@ -80,7 +80,7 @@ const PREVIEW_W: usize = 160;
 /// The stroke for planned stroke `s` of `pass`: with the step's own brush (at the step's size
 /// and density) if it has one, else the style's.
 fn stroke_of(pass: &Pass, s: &paint_painter::PlannedStroke, style: Style, impasto: bool, brushes: &[Option<paint_brush::Brush>; STEPS]) -> paint_core::Stroke {
-    match step_slot(pass.step).and_then(|k| brushes[k].as_ref()) {
+    match step_slot(pass.step).filter(|_| pass.step != Step::Pixels).and_then(|k| brushes[k].as_ref()) {
         Some(b) => {
             let mut b = b.clone();
             b.params.size = pass.size;
@@ -175,26 +175,132 @@ fn find_uid(layers: &[paint_core::Layer], uid: u64, path: &mut Vec<usize>) -> bo
     false
 }
 
-/// The steps whose brush can be chosen.
-const STEPS: usize = 5;
+/// The steps whose brush can be chosen (for `Step::Pixels` the brush's pattern is the dithering).
+const STEPS: usize = 11;
+
+const SLOT_STEPS: [Step; STEPS] =
+    [Step::Ground, Step::Sketch, Step::Values, Step::BlockIn, Step::Refine, Step::Soften, Step::Flat, Step::Tones, Step::Lines, Step::Accents, Step::Pixels];
 
 fn step_slot(s: Step) -> Option<usize> {
-    match s {
-        Step::Ground => Some(0),
-        Step::BlockIn => Some(1),
-        Step::Refine => Some(2),
-        Step::Accents => Some(3),
-        Step::Soften => Some(4),
-        _ => None,
-    }
+    SLOT_STEPS.iter().position(|k| *k == s)
 }
 
-const SLOT_STEPS: [Step; STEPS] = [Step::Ground, Step::BlockIn, Step::Refine, Step::Accents, Step::Soften];
+/// The steps a painting with these settings goes through, as the painter plans them (the ground
+/// also when the picture may turn out not to need one).
+fn steps_with(o: &Options) -> Vec<Step> {
+    let mut v = match o.style {
+        Style::Pixel => return vec![Step::Pixels],
+        Style::LineArt => return vec![Step::Lines],
+        Style::Pencil => vec![Step::BlockIn, Step::Refine],
+        Style::Manga => vec![Step::Flat, Step::Tones],
+        Style::Anime | Style::Oekaki | Style::Retro => vec![Step::Flat, Step::Refine],
+        _ => {
+            let mut v = Vec::new();
+            if o.ground != Ground::None {
+                v.push(Step::Ground);
+            }
+            if o.style != Style::Charcoal {
+                if o.sketch && o.style != Style::Pointillism {
+                    v.push(Step::Sketch);
+                }
+                if o.values && o.style == Style::Oil {
+                    v.push(Step::Values);
+                }
+            }
+            v.extend([Step::BlockIn, Step::Refine]);
+            if o.style != Style::Charcoal && (o.soften || o.style == Style::Oil) {
+                v.push(Step::Soften);
+            }
+            v
+        }
+    };
+    match o.style {
+        Style::Watercolor => v.push(Step::Lines),
+        Style::Pencil | Style::Manga | Style::Anime | Style::Oekaki | Style::Retro if o.edges => v.push(Step::Lines),
+        Style::Oil | Style::Impressionism | Style::Charcoal if o.edges => v.push(Step::Accents),
+        _ => {}
+    }
+    v
+}
 
 /// Brushes that put down or move paint (not erasers, selections or fills).
 fn paints(k: paint_brush::ToolKind) -> bool {
     use paint_brush::ToolKind::*;
     matches!(k, Pencil | AirBrush | Brush | Water | Marker | Binary | Blur | Smudge | Scatter | EffectPen | PixelPen)
+}
+
+/// The real brush (`paint_brush::real_brushes`) that suits a step of the style; `None`: the
+/// style's own brush does it better.
+fn real_name(style: Style, step: Step, real: bool) -> Option<&'static str> {
+    // oil and impressionism only when asked for; the pencils are always the better ones
+    if !real && style != Style::Pencil {
+        return None;
+    }
+    Some(match (style, step) {
+        (Style::Oil | Style::Impressionism, Step::BlockIn) => "Масло: плоская",
+        (Style::Oil | Style::Impressionism, Step::Refine) => "Масло: филберт",
+        (Style::Oil | Style::Impressionism, Step::Accents) => "Масло: круглая",
+        (Style::Oil | Style::Impressionism, Step::Soften) => "Растушёвщик",
+        (Style::Pencil, Step::BlockIn) => "Карандаш: 4B",
+        (Style::Pencil, Step::Refine) => "Карандаш: 2B",
+        (Style::Pencil, Step::Lines) => "Карандаш: HB",
+        _ => return None,
+    })
+}
+
+/// Brushes a step can be painted with: the clone and healing brushes copy the picture instead.
+fn usable(b: &paint_brush::Brush) -> bool {
+    paints(b.kind) && !b.clone
+}
+
+/// The dithering for pixel art: the pattern of the brush chosen for its pixels (none: flat
+/// colours), else ordered dithering.
+fn dither_of(brush: Option<&paint_brush::Brush>) -> paint_painter::Dither {
+    use paint_painter::Dither;
+    let Some(b) = brush else { return Dither::Bayer };
+    let paint_brush::TexChoice::File(name) = &b.grain.tex else { return Dither::None };
+    let Some(t) = paint_core::paper::texture_of("brushtex", name) else { return Dither::None };
+    // the files are black on white: the dark is where the brush paints
+    Dither::Pattern { w: t.width, on: t.gray.iter().map(|&g| g < 128).collect() }
+}
+
+/// What the style paints a step with when no brush is chosen for it.
+fn style_brush(style: Style, step: Step, real: bool) -> &'static str {
+    use paint_brush::ToolKind::*;
+    if let Some(n) = real_name(style, step, real) {
+        return n;
+    }
+    let kind = match (style, step) {
+        (_, Step::Pixels) => return "Дизеринг",
+        (_, Step::Ground | Step::Values) => AirBrush,
+        (_, Step::Soften) => Smudge,
+        (Style::Oekaki, _) => Binary,
+        (Style::Retro, Step::Refine | Step::Lines) => return "Перо оэкаки",
+        (Style::Watercolor, Step::BlockIn | Step::Refine) => Water,
+        (Style::Oil | Style::Impressionism, Step::BlockIn | Step::Refine | Step::Accents) => Brush,
+        _ => Pencil,
+    };
+    kind.label()
+}
+
+/// The brush of each step of the chosen style.
+fn step_brush_rows(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)], retro: &[usize]) {
+    egui::Grid::new("autopaint_brushes").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+        for step in steps_with(&d.opts) {
+            let Some(slot) = step_slot(step) else { continue };
+            ui.label(step_name(step));
+            let own = trf("{0} (стиль)", &[&tr(style_brush(d.opts.style, step, d.real))]);
+            let now = d.brushes[slot].and_then(|i| names.iter().find(|(k, _)| *k == i)).map_or_else(|| own.clone(), |(_, n)| n.clone());
+            egui::ComboBox::from_id_salt(("autopaint_brush", slot)).selected_text(now).width(130.0).show_ui(ui, |ui| {
+                ui.selectable_value(&mut d.brushes[slot], None, &own);
+                // pixel art: only the retro brushes, whose patterns it dithers with
+                for (i, n) in names.iter().filter(|(i, _)| step != Step::Pixels || retro.contains(i)) {
+                    ui.selectable_value(&mut d.brushes[slot], Some(*i), n);
+                }
+            });
+            ui.end_row();
+        }
+    });
 }
 
 /// The painter's options as the window starts them.
@@ -376,7 +482,7 @@ fn speed_name(ms: u32) -> &'static str {
 }
 
 /// The finer choices, under "More settings"; which ones show depends on the style.
-fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
+fn more_settings(ui: &mut egui::Ui, d: &mut Dialog) {
     let o = &mut d.opts;
     let painterly = !matches!(o.style, Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt | Style::Retro);
     egui::Grid::new("autopaint_more").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
@@ -491,27 +597,6 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog, names: &[(usize, String)]) {
         });
         ui.end_row();
     });
-    if painterly {
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(tr("Кисти по шагам")).strong());
-        ui.label(egui::RichText::new(tr("Своя кисть берёт размер и плотность шага, остальное — из её настроек.")).small().weak());
-        egui::Grid::new("autopaint_brushes").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-            for (slot, step) in SLOT_STEPS.iter().enumerate() {
-                if *step == Step::Soften && !o.soften {
-                    continue;
-                }
-                ui.label(step_name(*step));
-                let now = d.brushes[slot].and_then(|i| names.iter().find(|(k, _)| *k == i)).map_or_else(|| tr("Кисть стиля").to_string(), |(_, n)| n.clone());
-                egui::ComboBox::from_id_salt(("autopaint_brush", slot)).selected_text(now).width(180.0).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut d.brushes[slot], None, tr("Кисть стиля"));
-                    for (i, n) in names {
-                        ui.selectable_value(&mut d.brushes[slot], Some(*i), n);
-                    }
-                });
-                ui.end_row();
-            }
-        });
-    }
     if ui.button(tr("Сбросить")).clicked() {
         let keep = (d.opts.style, d.opts.detail, d.opts.seed);
         d.opts = default_opts();
@@ -578,6 +663,12 @@ impl PaintApp {
             ui.add_space(6.0);
             let running = self.autopaint.is_some();
             ui.add_enabled_ui(!running, |ui| {
+                let names: Vec<(usize, String)> = self.brushes.iter().enumerate().filter(|(_, b)| b.enabled && usable(b)).map(|(i, b)| (i, b.title())).collect();
+                let retro: Vec<usize> = names.iter().map(|n| n.0).filter(|&i| {
+                    // those with a pattern to dither with, and the pixel pen (flat colours)
+                    let b = &self.brushes[i].brush;
+                    b.extra == "Retro" && (matches!(b.grain.tex, paint_brush::TexChoice::File(_)) || b.kind == paint_brush::ToolKind::PixelPen)
+                }).collect();
                 egui::Grid::new("autopaint_grid").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
                     ui.label(tr("Образец"));
                     ui.vertical(|ui| {
@@ -661,6 +752,11 @@ impl PaintApp {
                         }
                     });
                     ui.end_row();
+                    {
+                        ui.label(tr("Кисти по шагам")).on_hover_text(tr("Своя кисть берёт размер и плотность шага, остальное — из её настроек."));
+                        step_brush_rows(ui, &mut self.autopaint_ui, &names, &retro);
+                        ui.end_row();
+                    }
                     ui.label(tr("Детали"));
                     ui.add(egui::Slider::new(&mut self.autopaint_ui.opts.detail, 0.0..=1.0).show_value(false));
                     ui.end_row();
@@ -686,8 +782,7 @@ impl PaintApp {
                         ui.end_row();
                     }
                 });
-                let names: Vec<(usize, String)> = self.brushes.iter().enumerate().filter(|(_, b)| b.enabled && paints(b.kind)).map(|(i, b)| (i, b.title())).collect();
-                egui::CollapsingHeader::new(tr("Ещё настройки")).id_salt("autopaint_more_h").show(ui, |ui| more_settings(ui, &mut self.autopaint_ui, &names));
+                egui::CollapsingHeader::new(tr("Ещё настройки")).id_salt("autopaint_more_h").show(ui, |ui| more_settings(ui, &mut self.autopaint_ui));
             });
             ui.add_space(4.0);
             // the centre of interest: chosen by a tap, also while it paints
@@ -877,35 +972,22 @@ impl PaintApp {
         format!("{o:?}|{:?}|{:?}|{}|{}|{}|{:?}|{:?}|{}x{}", d.source, d.style_pic, d.style_strength, d.impasto, d.real, d.focus_pick, d.brushes, self.doc.width, self.doc.height)
     }
 
-    /// The brush of each step: the one chosen for it, else (with real brushes on, for oil and
-    /// impressionism) a real brush that suits the step, else the style's own (`None`).
+    /// The brush of each step: the one chosen for it, else (oil and impressionism with real brushes
+    /// on; pencil always; retro) a brush of the list that suits it, else the style's own (`None`).
     fn step_brushes(&self) -> [Option<paint_brush::Brush>; STEPS] {
         let d = &self.autopaint_ui;
-        let real = d.real && matches!(d.opts.style, Style::Oil | Style::Impressionism);
-        let presets = if real && REAL_BRUSHES { paint_brush::real_brushes() } else { Vec::new() };
+        let presets = if (d.real || d.opts.style == Style::Pencil) && REAL_BRUSHES { paint_brush::real_brushes() } else { Vec::new() };
         let preset = |name: &str| presets.iter().find(|(n, _)| *n == name).map(|(_, b)| b.clone());
         let retro_brush = |custom_name: &str| -> Option<paint_brush::Brush> {
             self.brushes.iter().find(|b| b.brush.extra == "Retro" && b.brush.custom.as_deref() == Some(custom_name)).map(|b| b.brush.clone())
         };
         std::array::from_fn(|k| {
-            let own = d.brushes[k].and_then(|i| self.brushes.get(i)).filter(|b| paints(b.kind)).map(|b| b.brush.clone());
+            let own = d.brushes[k].and_then(|i| self.brushes.get(i)).filter(|b| usable(b)).map(|b| b.brush.clone());
             own.or_else(|| {
-                if d.opts.style == Style::Retro {
-                    return match SLOT_STEPS[k] {
-                        Step::Ground => retro_brush(tr("Баллончик")),
-                        Step::BlockIn => retro_brush(tr("Баллончик")),
-                        Step::Refine => retro_brush(tr("Перо оэкаки")),
-                        Step::Accents => retro_brush(tr("Каллиграфия")),
-                        _ => None,
-                    };
+                if d.opts.style == Style::Retro && matches!(SLOT_STEPS[k], Step::Refine | Step::Lines) {
+                    return retro_brush(tr("Перо оэкаки"));
                 }
-                match SLOT_STEPS[k] {
-                    Step::BlockIn => preset("Масло: плоская"),
-                    Step::Refine => preset("Масло: филберт"),
-                    Step::Accents => preset("Масло: круглая"),
-                    Step::Soften => preset("Растушёвщик"),
-                    _ => None,
-                }
+                real_name(d.opts.style, SLOT_STEPS[k], d.real).and_then(preset)
             })
         })
     }
@@ -928,9 +1010,10 @@ impl PaintApp {
         if impasto {
             doc.layers[0].effect = Some(paint_core::effects::Effect::Impasto { depth: 45, light: 135 });
         }
-        d.preview = Some(Preview { painter, style, impasto, pass: None, stroke: 0, doc, done: false, texture: None, shown: None, key, brushes: [None, None, None, None, None] });
+        d.preview = Some(Preview { painter, style, impasto, pass: None, stroke: 0, doc, done: false, texture: None, shown: None, key, brushes: Default::default() });
         let brushes = self.step_brushes();
         if let Some(pv) = self.autopaint_ui.preview.as_mut() {
+            pv.painter.set_dither(dither_of(step_slot(Step::Pixels).and_then(|k| brushes[k].as_ref())));
             pv.brushes = brushes;
         }
     }
@@ -989,7 +1072,7 @@ impl PaintApp {
         // each painting a new variant
         d.opts.seed = d.opts.seed.wrapping_add(1);
         let painter_style = opts.style;
-        let painter = Painter::new(&rgba, rw, rh, w, h, opts);
+        let mut painter = Painter::new(&rgba, rw, rh, w, h, opts);
         // the steps' layers, in order from below; steps that share a layer share it
         let mut kinds: Vec<Sheet> = Vec::new();
         for s in painter.steps() {
@@ -1049,6 +1132,7 @@ impl PaintApp {
         self.after_structure(Vec::new());
         self.thumbs.clear();
         let brushes = self.step_brushes();
+        painter.set_dither(dither_of(step_slot(Step::Pixels).and_then(|k| brushes[k].as_ref())));
         let d = &self.autopaint_ui;
         let run = Run { painter, style: opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: 0, brushes, impasto: d.impasto, skip: 0, skip_strokes: 0, saved: None, opts, layered: d.layered, real: d.real };
         // the picture to paint kept, so that the painting can go on after a restart
@@ -1146,7 +1230,7 @@ impl PaintApp {
             return;
         };
         let (w, h) = (self.doc.width as usize, self.doc.height as usize);
-        let painter = Painter::new(&rgba, rw, rh, w, h, r.opts);
+        let mut painter = Painter::new(&rgba, rw, rh, w, h, r.opts);
         let mut kinds: Vec<Sheet> = Vec::new();
         for s in painter.steps() {
             let k = if r.layered { sheet_of(s) } else { Sheet::Paint };
@@ -1166,6 +1250,7 @@ impl PaintApp {
         d.impasto = r.impasto;
         d.real = r.real;
         let brushes = self.step_brushes();
+        painter.set_dither(dither_of(step_slot(Step::Pixels).and_then(|k| brushes[k].as_ref())));
         let run = Run { painter, style: r.opts.style, pass: None, stroke: 0, sheets, mine, paused: false, last: None, strokes_done: r.strokes_done, brushes, impasto: r.impasto, skip: r.passes, skip_strokes: r.stroke, saved: Some(Instant::now()), opts: r.opts, layered: r.layered, real: r.real };
         self.hide_relief(&run);
         self.autopaint = Some(run);
@@ -1401,6 +1486,74 @@ mod tests {
         opts_to_kv(&o, &mut kv);
         let back = opts_from_kv(&paint_brush::Kv::from_text(&kv.to_text()));
         assert_eq!(format!("{o:?}"), format!("{back:?}"));
+    }
+
+    /// The brush list shows the steps the painter really plans, for every style.
+    #[test]
+    fn brush_steps_match_the_plan() {
+        let pic = bench_reference(64);
+        for style in STYLES {
+            let mut kinds = Painter::new(&pic, 64, 64, 256, 256, Options { style, soften: true, sketch: true, values: true, ..Options::default() });
+            while let Some(p) = kinds.next_pass(&vec![255; 256 * 256 * 4]) {
+                let named = style_brush(style, p.step, true);
+                assert!(real_name(style, p.step, true).is_some() || p.step == Step::Pixels || style == Style::Retro || named == p.kind.label() || p.strokes.is_empty(), "{style:?} {:?}: {named}, painted with {:?}", p.step, p.kind);
+            }
+            // each setting off alone, and all on
+            for bits in [15, 14, 13, 11, 7, 0] {
+                let on = |b: i32| bits >> b & 1 == 1;
+                let o = Options { style, edges: on(0), soften: on(1), sketch: on(2), values: on(3), ..Options::default() };
+                let plan = Painter::new(&pic, 64, 64, 256, 256, o).steps();
+                let list = steps_with(&o);
+                for s in &plan {
+                    assert!(list.contains(s), "{style:?} {bits}: {s:?} missing");
+                }
+                for s in list.iter().filter(|s| **s != Step::Ground) {
+                    assert!(plan.contains(s), "{style:?} {bits}: {s:?} not planned");
+                }
+            }
+        }
+    }
+
+    /// Every style with a real brush, painted without and with it, side by side:
+    /// `AP_OUT=<folder> cargo test --release look_real -- --ignored`
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn look_real() {
+        let out = std::path::PathBuf::from(std::env::var("AP_OUT").unwrap_or_else(|_| ".".into()));
+        let n = 480;
+        let pic = bench_reference(n);
+        let presets = paint_brush::real_brushes();
+        let paint = |style: Style, real: bool| {
+            let o = Options { style, ..default_opts() };
+            let brushes: [Option<paint_brush::Brush>; STEPS] = std::array::from_fn(|k| {
+                real_name(style, SLOT_STEPS[k], real).map(|name| presets.iter().find(|(n, _)| *n == name).unwrap_or_else(|| panic!("{name}")).1.clone())
+            });
+            let mut painter = Painter::new(&pic, n, n, n, n, o);
+            // pixel art: ordered dithering against a checkerboard pattern
+            if real {
+                painter.set_dither(paint_painter::Dither::Pattern { w: 2, on: vec![true, false, false, true] });
+            }
+            let mut doc = paint_core::Document::new(n as u32, n as u32);
+            while let Some(pass) = painter.next_pass(&doc.flatten()) {
+                for s in &pass.strokes {
+                    let mut st = stroke_of(&pass, s, style, false, &brushes);
+                    s.points.iter().for_each(|p| st.add_point(*p));
+                    doc.live_finish(paint_core::LiveStroke::new(vec![0], st, s.rgb));
+                }
+                doc.clear_history();
+            }
+            doc.flatten()
+        };
+        std::thread::scope(|sc| {
+            for style in [Style::Oil, Style::Impressionism, Style::Pencil, Style::Pixel] {
+                let (paint, out) = (&paint, &out);
+                sc.spawn(move || {
+                    for real in [false, true] {
+                        paint_core::io::save_png(&out.join(format!("look-{style:?}-{real}.png")), n as u32, n as u32, &paint(style, real)).unwrap();
+                    }
+                });
+            }
+        });
     }
 
     /// A picture to paint: sky, sun, hills, a figure and fine stripes (for detail).
