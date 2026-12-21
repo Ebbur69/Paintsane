@@ -678,7 +678,7 @@ fn filter_result(f: &FilterDialog, w: u32, h: u32, color: Color32) -> paint_core
         FilterKind::Pencil => paint_core::filters::pencil_drawing(&f.original, w, h, f.pencil, &amount),
         FilterKind::Artistic => paint_core::filters::artistic(&f.original, w, h, f.artistic, &amount),
         FilterKind::Distort(_) => paint_core::filters::distort(&f.original, w, h, &f.distort, &amount),
-        FilterKind::ContentAwareFill => paint_core::filters::content_aware_fill(&f.original, w, h, &amount),
+        FilterKind::ContentAwareFill => paint_core::inpaint::content_aware_fill(&f.original, w, h, &amount),
     }
 }
 
@@ -1871,6 +1871,9 @@ struct PaintApp {
     text_vertical: bool,
     /// Text bent along a circle, degrees (Text tool → Bend).
     text_arc: f32,
+    text_para: paint_formats::sai2_text::Para,
+    /// The user's own fonts (settings/fonts) are read.
+    fonts_ready: bool,
     /// Прокрутить список шрифтов к выбранному (при показе панели текста).
     font_scroll: bool,
     text_edit: Option<TextEditing>,
@@ -2106,6 +2109,8 @@ struct PaintApp {
     tl_job: Option<timelapse::GifJob>,
     /// The canvas is shown in grey to check light and dark (the picture itself is unchanged).
     gray_view: bool,
+    /// Print preview (CMYK): the canvas is shown as four-colour print would look.
+    proof_view: Option<paint_core::proof::Proof>,
     /// Где открыта палитра по правому щелчку (точка экрана) и в каком кадре.
     popup_at: Option<Pos2>,
     popup_frame: u64,
@@ -2278,6 +2283,8 @@ impl PaintApp {
             text_italic: false,
             text_vertical: false,
             text_arc: 0.0,
+            text_para: Default::default(),
+            fonts_ready: false,
             font_scroll: true,
             text_edit: None,
             font_filter: String::new(),
@@ -2419,6 +2426,7 @@ impl PaintApp {
             tl_on: true,
             tl_job: None,
             gray_view: false,
+            proof_view: None,
             popup_at: None,
             popup_frame: 0,
             symmetry: 0,
@@ -3474,6 +3482,15 @@ app.open_canvas_dialog(d == "resolution")
                         act = Some((g, 21));
                         ui.close_menu();
                     }
+                    for (name, hint, code) in [
+                        (tr("Добавить лечащую кисть"), tr("Как штамп, но свет и цвет берутся вокруг мазка: заплатка не видна."), 25),
+                        (tr("Добавить точечную лечащую кисть"), tr("Закрасьте пятно или лишнюю деталь — место заполнится тем, что вокруг. Источник не нужен."), 26),
+                    ] {
+                        if ui.button(name).on_hover_text(hint).clicked() {
+                            act = Some((g, code));
+                            ui.close_menu();
+                        }
+                    }
                     if ui.button(tr("Добавить ленточные кисти")).on_hover_text(tr("Плоское каллиграфическое перо: лента поворачивается вместе с мазком.")).clicked() {
                         act = Some((g, 22));
                         ui.close_menu();
@@ -3538,20 +3555,30 @@ app.open_canvas_dialog(d == "resolution")
                 self.status = tr("Ленточные кисти добавлены").to_string();
             }
             Some((g, 23)) => self.brush_from_selection(g),
-            Some((g, 21)) => {
+            Some((g, code @ (21 | 25 | 26))) => {
                 let mut b = ToolKind::Smudge.new_brush();
                 b.clone = true;
-                b.custom = Some(tr("Штамп").to_string());
+                b.heal = code.saturating_sub(24);
+                b.custom = Some([tr("Штамп"), tr("Лечащая кисть"), tr("Точечная лечащая кисть")][b.heal as usize].to_string());
                 b.params.size = 40.0;
                 b.params.hardness = 0.5;
                 b.params.density = 1.0;
                 b.params.min_size = 0.6;
+                if b.heal > 0 {
+                    // a light touch must not leave half of the blot
+                    b.params.hardness = 0.8;
+                    b.params.density_by_pressure = false;
+                }
                 self.brushes.push(BrushTool { brush: b, key: None, reserved: None, before_restore: None, group: g, lib_id: None });
                 self.brush = self.brushes.len() - 1;
                 self.tool_group = g;
                 self.tool = Tool::Brush;
-                self.clone_pick = true;
-                self.status = tr("Штамп добавлен: коснитесь (или Alt+щелчок) места, откуда копировать, затем рисуйте").to_string();
+                self.clone_pick = code != 26;
+                self.status = if code == 26 {
+                    tr("Лечащая кисть добавлена: закрасьте то, что нужно убрать").to_string()
+                } else {
+                    tr("Штамп добавлен: коснитесь (или Alt+щелчок) места, откуда копировать, затем рисуйте").to_string()
+                };
             }
             Some((k, 10)) => {
                 // готовая группа SAI 2: «Ver.1» или «Artistic»
@@ -3773,11 +3800,59 @@ app.open_canvas_dialog(d == "resolution")
         painter.ctx().request_repaint_after(std::time::Duration::from_millis(250));
     }
 
+    /// Once: the fonts the user has added; without system fonts (the browser) also the app's own.
+    fn load_own_fonts(&mut self) {
+        if std::mem::replace(&mut self.fonts_ready, true) {
+            return;
+        }
+        if cfg!(target_arch = "wasm32") || paint_formats::sai2_text::system_fonts().is_empty() {
+            for (_, d) in egui::FontDefinitions::default().font_data.iter().filter(|(n, _)| !n.contains("moji") && !n.contains("icon")) {
+                paint_formats::sai2_text::add_font(&d.font);
+            }
+        }
+        let Some(dir) = settings::dir() else { return };
+        let Ok(rd) = paint_core::fs::read_dir(dir.join("fonts")) else { return };
+        for e in rd.flatten() {
+            if let Ok(d) = paint_core::fs::read(e.path()) {
+                paint_formats::sai2_text::add_font(&d);
+            }
+        }
+    }
+
+    /// A font file chosen for the text tool: used at once and kept with the settings.
+    fn add_font_file(&mut self, p: &std::path::Path) {
+        let data = match paint_core::fs::read(p) {
+            Ok(d) => d,
+            Err(e) => {
+                self.status = trf("Шрифт не прочитан: {0}", &[&e]);
+                return;
+            }
+        };
+        let names = paint_formats::sai2_text::add_font(&data);
+        let Some(first) = names.first().cloned() else {
+            self.status = trf("Шрифт не прочитан: {0}", &[&p.file_name().unwrap_or_default().to_string_lossy()]);
+            return;
+        };
+        self.status = trf("Шрифт добавлен: {0}", &[&names.join(", ")]);
+        if let (Some(dir), Some(name)) = (settings::dir().map(|d| d.join("fonts")), p.file_name()) {
+            let _ = paint_core::fs::create_dir_all(&dir);
+            if let Err(e) = paint_core::fs::write(dir.join(name), &data) {
+                self.status = trf("Шрифт не сохранён: {0}", &[&e]);
+            }
+        }
+        self.text_font = first;
+        self.font_scroll = true;
+        if self.text_edit.is_some() {
+            self.text_changed();
+        }
+    }
+
     /// Шрифт по умолчанию — первый из привычных, что есть в системе.
     fn ensure_text_font(&mut self) {
+        self.load_own_fonts();
         if self.text_font.is_empty() {
             let fonts = paint_formats::sai2_text::system_fonts();
-            self.text_font = ["Noto Sans", "DejaVu Sans", "Segoe UI", "Arial"]
+            self.text_font = ["Noto Sans", "DejaVu Sans", "Segoe UI", "Arial", "Ubuntu", "Ubuntu Light"]
                 .iter()
                 .find(|f| fonts.iter().any(|n| n == *f))
                 .map(|f| f.to_string())
@@ -3817,6 +3892,7 @@ app.open_canvas_dialog(d == "resolution")
             }
             self.text_vertical = t.flags[0] & sai2_text::FLAG_VERTICAL != 0;
             self.text_arc = t.arc;
+            self.text_para = t.para;
             let text = t.text();
             self.text_edit = Some(TextEditing { path: self.selected.clone(), x: t.x, y: t.y, caret: text.chars().count(), text, created: false, orig: Some(orig), base: Some(t), changed: false });
             return;
@@ -3840,13 +3916,14 @@ app.open_canvas_dialog(d == "resolution")
         let vflag = if self.text_vertical { sai2_text::FLAG_VERTICAL } else { 0 };
         // без изменений — слой как был (в том числе по отрезкам)
         let same = !e.changed
-            && e.base.as_ref().is_some_and(|b| b.arc == self.text_arc)
+            && e.base.as_ref().is_some_and(|b| b.arc == self.text_arc && b.para == self.text_para)
             && e.base.as_ref().is_some_and(|b| b.text() == e.text && b.flags[0] & sai2_text::FLAG_VERTICAL == vflag && b.runs.first().is_some_and(|r| r.font == run.font && r.size == run.size && r.style == style && r.color == run.color));
         if !same {
             layer.runs = vec![run];
             layer.flags[0] = (layer.flags[0] & !sai2_text::FLAG_VERTICAL) | vflag;
         }
         layer.arc = self.text_arc;
+        layer.para = self.text_para;
         layer
     }
 
@@ -3884,6 +3961,8 @@ app.open_canvas_dialog(d == "resolution")
         }
         let layer = self.text_now(&e);
         let keep = commit && !e.text.is_empty() && (e.created || e.changed);
+        // a style given while typing stays with the new layer
+        let styles = self.doc.layer(&e.path).and_then(|l| l.styles.clone());
         if e.created {
             let (_, keys) = self.doc.remove_layer_quiet(&e.path);
             self.invalidate(keys);
@@ -3899,6 +3978,7 @@ app.open_canvas_dialog(d == "resolution")
                 let mut l = Layer::new(tr("Текст"));
                 l.vector = Some(vector);
                 l.pixels = pixels;
+                l.styles = styles;
                 let keys = self.doc.insert_layer(&e.path, l);
                 self.selected = e.path.clone();
                 self.after_structure(keys);
@@ -4026,6 +4106,36 @@ app.open_canvas_dialog(d == "resolution")
             ch |= ui.checkbox(&mut self.text_bold, tr("Жирный")).changed();
             ch |= ui.checkbox(&mut self.text_italic, tr("Курсив")).changed();
         });
+        {
+            use sai2_text::Align;
+            let p = &mut self.text_para;
+            sai_ui::row(ui, tr("Выравнивание"), lw, true, |ui| {
+                use egui_phosphor::regular as icon;
+                for (a, i, name) in [(Align::Left, icon::TEXT_ALIGN_LEFT, tr("По левому краю")), (Align::Center, icon::TEXT_ALIGN_CENTER, tr("По центру")), (Align::Right, icon::TEXT_ALIGN_RIGHT, tr("По правому краю"))] {
+                    ch |= ui.selectable_value(&mut p.align, a, i).on_hover_text(name).changed();
+                }
+            });
+            sai_ui::row(ui, tr("Между букв"), lw, true, |ui| {
+                ch |= ui.add(egui::DragValue::new(&mut p.tracking).range(-50.0..=300.0).speed(0.5).suffix(" %")).changed();
+                ch |= ui.checkbox(&mut p.kerning, tr("Кернинг")).on_hover_text(tr("Сдвигает пары вроде «АУ» ближе, как задано в шрифте")).changed();
+            });
+            sai_ui::row(ui, tr("Между строк"), lw, true, |ui| {
+                ch |= ui.add(egui::DragValue::new(&mut p.leading).range(30.0..=400.0).speed(1.0).suffix(" %")).changed();
+            });
+        }
+        let mut load = false;
+        sai_ui::row(ui, "", lw, true, |ui| {
+            if ui.button(tr("Стиль…")).on_hover_text(tr("Обводка, тень, свечение и цвет поверх надписи; текст остаётся текстом")).clicked() {
+                self.show_style = true;
+            }
+        });
+        sai_ui::row(ui, "", lw, true, |ui| {
+            load = ui.button(tr("Загрузить шрифт…")).on_hover_text(tr("Файл TTF или OTF; шрифт сохранится в программе")).clicked();
+        });
+        if load {
+            let dir = paint_core::fs::current_dir().unwrap_or_default().join("x");
+            self.native_dialog(files::Ask::Font, &dir);
+        }
         sai_ui::row(ui, tr("Шрифт"), lw, true, |ui| {
             ui.add(egui::TextEdit::singleline(&mut self.font_filter).hint_text(tr("Поиск")).desired_width(ui.available_width() - 4.0));
         });
@@ -6780,6 +6890,7 @@ app.open_canvas_dialog(d == "resolution")
                 Err(e) => self.status = trf("Картинка не открылась: {0}", &[&e]),
             },
             (files::Answer::Path(p), files::Ask::Audio) => self.load_audio(&p),
+            (files::Answer::Path(p), files::Ask::Font) => self.add_font_file(&p),
             (files::Answer::Path(p), files::Ask::Lut) => {
                 let lut = paint_core::fs::read_to_string(&p).map_err(|e| e.to_string()).and_then(|t| paint_core::filters::Lut3d::parse_cube(&t));
                 match (lut, self.filter.as_mut()) {
@@ -6805,7 +6916,7 @@ app.open_canvas_dialog(d == "resolution")
                 self.status = tr("Отмена").to_string();
             }
             (files::Answer::Unavailable, files::Ask::Tip) => self.status = String::from(tr("Перетащите картинку в окно с Shift — она станет отпечатком кисти")),
-            (files::Answer::Cancelled, _) | (_, files::Ask::SavePlugin) | (_, files::Ask::OpenWasm) | (_, files::Ask::Watermark) | (_, files::Ask::Lut) | (_, files::Ask::Audio) | (_, files::Ask::Trace) | (_, files::Ask::Palette) | (_, files::Ask::PalettePicture) => {}
+            (files::Answer::Cancelled, _) | (_, files::Ask::SavePlugin) | (_, files::Ask::OpenWasm) | (_, files::Ask::Watermark) | (_, files::Ask::Lut) | (_, files::Ask::Font) | (_, files::Ask::Audio) | (_, files::Ask::Trace) | (_, files::Ask::Palette) | (_, files::Ask::PalettePicture) => {}
         }
     }
 
@@ -6904,6 +7015,15 @@ app.open_canvas_dialog(d == "resolution")
     /// Grayscale view on or off: every canvas tile is shown again.
     fn toggle_gray_view(&mut self) {
         self.gray_view = !self.gray_view;
+        self.show_all_again();
+    }
+
+    fn set_proof_view(&mut self, proof: Option<paint_core::proof::Proof>) {
+        self.proof_view = proof;
+        self.show_all_again();
+    }
+
+    fn show_all_again(&mut self) {
         let (tw, th) = ((self.doc.width as i32 + TILE - 1) / TILE, (self.doc.height as i32 + TILE - 1) / TILE);
         let keys: Vec<Key> = (0..th).flat_map(|y| (0..tw).map(move |x| (x, y))).collect();
         self.invalidate(keys);
@@ -7185,6 +7305,25 @@ app.open_canvas_dialog(d == "resolution")
                             eprintln!("paint: поток сведения плиток упал: {e:?}");
                             failed[n] = true;
                         }
+                    }
+                });
+            }
+            // print preview: the same, the document is not changed
+            if let Some(proof) = self.proof_view {
+                paint_core::par::scope(|scope| {
+                    for part in self.tile_pixels[..need].chunks_mut(chunk * TILE_LEN) {
+                        scope.spawn(move || {
+                            // neighbours are often the same colour
+                            let mut last = (Color32::TRANSPARENT, Color32::TRANSPARENT);
+                            for c in part.iter_mut().filter(|c| c.a() > 0) {
+                                if last.0 != *c {
+                                    let [r, g, b, a] = if c.a() == 255 { c.to_array() } else { c.to_srgba_unmultiplied() };
+                                    let q = proof.apply([r, g, b]);
+                                    last = (*c, Color32::from_rgba_unmultiplied(q[0], q[1], q[2], a));
+                                }
+                                *c = last.1;
+                            }
+                        });
                     }
                 });
             }
@@ -7648,7 +7787,8 @@ app.open_canvas_dialog(d == "resolution")
             return;
         }
         let cloning = !eraser_end && self.brushes.get(self.brush).is_some_and(|b| b.clone);
-        if cloning {
+        let heal = self.brushes.get(self.brush).map_or(0, |b| b.heal);
+        if cloning && heal != 2 {
             let alt = self.ctx.as_ref().is_some_and(|c| c.input(|i| i.modifiers.alt));
             if alt || self.clone_pick {
                 self.clone_src = Some((p.x, p.y));
@@ -7692,7 +7832,12 @@ app.open_canvas_dialog(d == "resolution")
         }
         let mut stroke = Stroke::new(params);
         stroke.pixel_perfect = self.brushes.get(if eraser_end { self.eraser_index() } else { self.brush }).is_some_and(|b| b.kind == ToolKind::PixelPen && b.pixel_perfect);
-        if cloning {
+        if cloning && heal == 2 {
+            stroke.clone_from = Some((0, 0));
+            stroke.heal = 2;
+            stroke.params.erase = false;
+        } else if cloning {
+            stroke.heal = heal;
             if let Some(src) = self.clone_src {
                 // aligned, like Procreate: the offset of the first stroke stays for the next ones
                 let off = *self.clone_off.get_or_insert(((src.0 - p.x).round() as i32, (src.1 - p.y).round() as i32));
@@ -9313,6 +9458,10 @@ app.open_canvas_dialog(d == "resolution")
             self.status = String::from(tr("Фильтр применяется к обычному слою без запрета рисования"));
             return;
         }
+        if kind == FilterKind::ContentAwareFill && self.doc.selection.is_empty() {
+            self.status = String::from(tr("Сначала выделите то, что нужно заполнить"));
+            return;
+        }
         self.filter = Some(FilterDialog {
             kind,
             hs: Default::default(),
@@ -10758,7 +10907,7 @@ app.open_canvas_dialog(d == "resolution")
                     }
                 });
                 ui.separator();
-                if ui.add(menu_icons::button(tr("Заливка с учётом содержимого"))).clicked() {
+                if ui.add(menu_icons::button("Заливка с учётом содержимого")).clicked() {
                     self.open_filter(FilterKind::ContentAwareFill);
                     ui.close_menu();
                 }
@@ -10854,6 +11003,19 @@ app.open_canvas_dialog(d == "resolution")
                 if sai_ui::menu_checkbox(ui, &mut gray, tr("Вид в оттенках серого")).on_hover_text(tr("Показывает холст в сером, чтобы проверить свет и тень; картинка не меняется")).clicked() {
                     self.toggle_gray_view();
                     ui.close_menu();
+                }
+                let mut proof = self.proof_view.is_some();
+                if sai_ui::menu_checkbox(ui, &mut proof, tr("Вид для печати (CMYK)")).on_hover_text(tr("Показывает, какими цвета выйдут при печати четырьмя красками на мелованной бумаге (приближённо, без профиля ICC); картинка не меняется")).clicked() {
+                    self.set_proof_view(proof.then(Default::default));
+                    ui.close_menu();
+                }
+                if let Some(mut p) = self.proof_view {
+                    let mut ch = sai_ui::menu_checkbox(ui, &mut p.paper, tr("Печать: цвет бумаги и краски")).clicked();
+                    ch |= sai_ui::menu_checkbox(ui, &mut p.warn, tr("Печать: непечатаемые цвета — серым")).clicked();
+                    if ch {
+                        self.set_proof_view(Some(p));
+                        ui.close_menu();
+                    }
                 }
                 // открытые холсты внизу меню, как в SAI: «1 Имя (масштаб)»
                 ui.separator();
@@ -11231,6 +11393,10 @@ app.open_canvas_dialog(d == "resolution")
             }
             if ui.selectable_label(self.gray_view, "B/W").on_hover_text(tr("Вид в сером: проверить свет и тень (картинка не меняется)")).clicked() {
                 self.toggle_gray_view();
+            }
+            if ui.selectable_label(self.proof_view.is_some(), "CMYK").on_hover_text(tr("Показывает, какими цвета выйдут при печати четырьмя красками на мелованной бумаге (приближённо, без профиля ICC); картинка не меняется")).clicked() {
+                let p = if self.proof_view.is_some() { None } else { Some(Default::default()) };
+                self.set_proof_view(p);
             }
             // what was used last: colours, then brushes
             if !self.recent_colors.is_empty() {
@@ -11968,7 +12134,7 @@ app.open_canvas_dialog(d == "resolution")
         let mut size_range = self.size_range as usize;
         let tool = &mut self.brushes[self.brush];
         let tool = &mut tool.brush;
-        if tool.clone {
+        if tool.clone && tool.heal != 2 {
             let picking = self.clone_pick;
             sai_ui::row(ui, "Source", lw, true, |ui| {
                 if ui.selectable_label(picking, tr("Задать источник")).on_hover_text(tr("Затем коснитесь холста там, откуда копировать. С клавиатурой: Alt+щелчок")).clicked() {
@@ -14687,7 +14853,7 @@ app.open_canvas_dialog(d == "resolution")
         let pen_hover: Option<Pos2> = None;
         if let Some(pos) = pointer.filter(|p| rect.contains(*p) && response.contains_pointer()).or(pen_hover.filter(|p| rect.contains(*p))) {
             // clone tool: a cross where the pixels are taken from
-            if self.tool == Tool::Brush && self.brushes.get(self.brush).is_some_and(|b| b.clone) {
+            if self.tool == Tool::Brush && self.brushes.get(self.brush).is_some_and(|b| b.clone && b.heal != 2) {
                 let vx = ViewXf::new(rect, self.zoom, self.offset, vang, vflip);
                 let src = match (self.clone_off, self.clone_src) {
                     (Some(o), _) => {

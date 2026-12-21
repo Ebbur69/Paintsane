@@ -32,7 +32,7 @@ pub enum Step {
     Fill,
 }
 
-pub(crate) const FILTERS: [FilterKind; 33] = [
+pub(crate) const FILTERS: [FilterKind; 34] = [
     FilterKind::HueSaturation,
     FilterKind::BrightnessContrast,
     FilterKind::GaussianBlur,
@@ -66,6 +66,7 @@ pub(crate) const FILTERS: [FilterKind; 33] = [
     FilterKind::Levels,
     FilterKind::Curves,
     FilterKind::Median,
+    FilterKind::ContentAwareFill,
 ];
 
 const LAYER_ACTIONS: [LayerAction; 7] = [LayerAction::Duplicate, LayerAction::Delete, LayerAction::Clear, LayerAction::Merge, LayerAction::Transfer, LayerAction::Up, LayerAction::Down];

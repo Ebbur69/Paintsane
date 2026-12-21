@@ -19,6 +19,9 @@ pub(crate) fn adjust_name(a: &Adjust) -> &'static str {
         Adjust::Invert => tr("Инверсия"),
         Adjust::Posterize(_) => tr("Постеризация"),
         Adjust::Threshold(_) => tr("Порог"),
+        Adjust::Curves(_) => tr("Кривые"),
+        Adjust::ColorBalance(_) => tr("Цветовой баланс"),
+        Adjust::Vibrance(_) => tr("Сочность"),
     }
 }
 
@@ -152,11 +155,32 @@ impl PaintApp {
                     Adjust::Posterize(n) => changed |= ui.add(egui::Slider::new(n, 2..=64).text(tr("уровней"))).changed(),
                     Adjust::Threshold(t) => changed |= ui.add(egui::Slider::new(t, 1..=255).text(tr("порог"))).changed(),
                     Adjust::Invert => {}
+                    Adjust::Curves(c) => {
+                        let size = ui.available_width().min(220.0);
+                        changed |= crate::sai_ui::curve_editor(ui, c, size);
+                        if ui.button(tr("Сбросить")).clicked() {
+                            *c = Default::default();
+                            changed = true;
+                        }
+                    }
+                    Adjust::ColorBalance(b) => {
+                        for (range, v) in [tr("Тени"), tr("Средние тона"), tr("Света")].into_iter().zip(b.iter_mut()) {
+                            ui.label(range);
+                            for (name, x) in [tr("голубой — красный"), tr("пурпурный — зелёный"), tr("жёлтый — синий")].into_iter().zip(v.iter_mut()) {
+                                changed |= ui.add(egui::Slider::new(x, -100..=100).text(name)).changed();
+                            }
+                        }
+                        if ui.button(tr("Сбросить")).clicked() {
+                            *b = [[0; 3]; 3];
+                            changed = true;
+                        }
+                    }
+                    Adjust::Vibrance(v) => changed |= ui.add(egui::Slider::new(v, -100..=100).text(tr("сочность"))).changed(),
                 }
                 ui.label(egui::RichText::new(tr("Действует на всё ниже в своей папке; с обтравкой — только на слой под собой. Непрозрачность, режим и маска — как у слоя.")).small());
                 return;
             }
-            if layer.children.is_some() || layer.vector.is_some() || layer.scene3d.is_some() {
+            if layer.children.is_some() || layer.vector.as_ref().is_some_and(|v| &v.kind != b"text") || layer.scene3d.is_some() {
                 ui.label(tr("Стили — только у обычных слоёв"));
                 return;
             }
@@ -245,5 +269,8 @@ pub(crate) fn kinds() -> Vec<Adjust> {
         Adjust::Invert,
         Adjust::Posterize(4),
         Adjust::Threshold(128),
+        Adjust::Curves(Default::default()),
+        Adjust::ColorBalance([[0; 3]; 3]),
+        Adjust::Vibrance(30),
     ]
 }

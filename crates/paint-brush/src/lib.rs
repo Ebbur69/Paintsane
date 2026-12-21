@@ -106,6 +106,8 @@ pub struct Brush {
     pub line_tool: u8,
     /// Clone tool (Procreate Clone / Photoshop stamp): a smudge-kind tool that copies from a source point.
     pub clone: bool,
+    /// With `clone`: 1 — healing brush, 2 — spot healing (no source).
+    pub heal: u8,
 }
 
 /// Вид инструмента сетки — как в меню SAI 2017 по правому щелчку на пустой ячейке.
@@ -484,7 +486,7 @@ impl ToolKind {
                 BrushParams { size_by_pressure: false, density_by_pressure: true, sharpness: 0.5, mix: Some(MixParams { blur: true, blur_only: true, ..MixParams::new(0.0, 0.0, 0.5) }), ..b(50.0, 0.0, 1.0) },
             ),
         };
-        Brush { kind: self, name, icon, params, enabled: true, grain: GrainSettings::default(), custom: None, extra: String::new(), dynamics: Vec::new(), dyn_plugin: None, anti_hook: 0.0, argb_pick: false, pixel_perfect: false, line_tool: 0, clone: false }
+        Brush { kind: self, name, icon, params, enabled: true, grain: GrainSettings::default(), custom: None, extra: String::new(), dynamics: Vec::new(), dyn_plugin: None, anti_hook: 0.0, argb_pick: false, pixel_perfect: false, line_tool: 0, clone: false, heal: 0 }
     }
 }
 
@@ -563,6 +565,9 @@ pub fn read(b: &mut Brush, s: &Kv, prefix: &str) {
     s.read_bool(&k("argb_pick"), &mut b.argb_pick);
     s.read_bool(&k("pixel_perfect"), &mut b.pixel_perfect);
     s.read_bool(&k("clone"), &mut b.clone);
+    let mut heal = b.heal as f32;
+    s.read_f32(&k("heal"), &mut heal);
+    b.heal = (heal as u8).min(2);
     let mut line_tool = b.line_tool as f32;
     s.read_f32(&k("line_tool"), &mut line_tool);
     b.line_tool = line_tool as u8;
@@ -673,6 +678,7 @@ pub fn write(b: &Brush, s: &mut Kv, prefix: &str) {
     s.set(&k("argb_pick"), b.argb_pick as u8);
     s.set(&k("pixel_perfect"), b.pixel_perfect as u8);
     s.set(&k("clone"), b.clone as u8);
+    s.set(&k("heal"), b.heal);
     s.set(&k("line_tool"), b.line_tool);
     let p = &b.params;
     s.set(&k("size"), p.size);

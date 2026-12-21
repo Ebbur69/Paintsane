@@ -1934,3 +1934,35 @@ fn impasto_height_from_pressure() {
     doc.redo();
     assert!(matches!(doc.layers[0].effect, Some(paint_core::effects::Effect::Impasto { .. })), "redo did not bring it back");
 }
+
+/// Spot healing removes a blot and healing copies without a seam; each is one undo step.
+#[test]
+fn healing_strokes_fix_the_picture_and_undo_in_one_step() {
+    use paint_core::document::LiveStroke;
+    for heal in [1u8, 2] {
+        let mut doc = Document::new(256, 128);
+        doc.layers = vec![Layer::new("a")];
+        for y in 0..128 {
+            for x in 0..256 {
+                let v = 80 + x / 4;
+                let c = if (x - 180) * (x - 180) + (y - 64) * (y - 64) < 36 { [255, 0, 0, 255] } else { [v as u8, v as u8, v as u8, 255] };
+                doc.layers[0].pixels.set(x, y, paint_core::pixel::from_rgba8(c));
+            }
+        }
+        let before = doc.layers[0].pixels.clone();
+        let mut stroke = Stroke::new(BrushParams { size: 30.0, hardness: 1.0, density: 1.0, min_size: 1.0, ..Default::default() });
+        stroke.clone_from = Some(if heal == 1 { (-120, 0) } else { (0, 0) });
+        stroke.heal = heal;
+        let mut live = LiveStroke::new(vec![0], stroke, [0; 3]);
+        for i in 0..8 {
+            live.stroke.add_point(InputPoint { x: 177.0 + i as f32, y: 64.0, pressure: 1.0 });
+            doc.live_update(&mut live);
+        }
+        doc.live_finish(live);
+        let p = paint_core::pixel::to_rgba8(doc.layers[0].pixels.get(180, 64));
+        assert!(p[0].abs_diff(125) < 12 && p[1].abs_diff(125) < 12, "heal {heal}: {p:?}");
+        assert_eq!(doc.layers[0].pixels.get(20, 20), before.get(20, 20));
+        doc.undo();
+        assert!((0..128).all(|y| (0..256).all(|x| doc.layers[0].pixels.get(x, y) == before.get(x, y))), "undo {heal}");
+    }
+}

@@ -47,11 +47,40 @@ pub struct TextLayer {
     /// Paintsane: the line bent along a circle, in degrees of the whole line (+ arches up,
     /// − sags down); 0 — straight. Stored in its own block only when not 0.
     pub arc: f32,
+    /// Paintsane: spacing, alignment and kerning; in a block of their own only when changed.
+    pub para: Para,
+}
+
+/// Line settings beyond SAI's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Para {
+    /// Extra space after each letter, percent of the font size.
+    pub tracking: f32,
+    /// Distance between lines, percent of the font's own.
+    pub leading: f32,
+    pub align: Align,
+    /// Pairs like "AV" closer together, as the font says.
+    pub kerning: bool,
+}
+
+impl Default for Para {
+    fn default() -> Self {
+        Self { tracking: 0.0, leading: 100.0, align: Align::Left, kerning: false }
+    }
+}
+
+/// Where the lines stand to the text's own point.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Align {
+    #[default]
+    Left,
+    Center,
+    Right,
 }
 
 impl TextLayer {
     pub fn new(x: f64, y: f64, run: TextRun) -> Self {
-        Self { x, y, flags: [0, 0], matrix: [1.0, 0.0, 0.0, 1.0], runs: vec![run], arc: 0.0 }
+        Self { x, y, flags: [0, 0], matrix: [1.0, 0.0, 0.0, 1.0], runs: vec![run], arc: 0.0, para: Para::default() }
     }
 
     /// Весь текст (для правки).
@@ -86,11 +115,24 @@ pub fn parse(raw: &[u8]) -> Option<TextLayer> {
         return None;
     }
     let (x, y) = (f64_at(raw, 4)?, f64_at(raw, 12)?);
-    let mut layer = TextLayer { x, y, flags: [*raw.get(20)?, *raw.get(21)?], matrix: [1.0, 0.0, 0.0, 1.0], runs: Vec::new(), arc: 0.0 };
+    let mut layer = TextLayer { x, y, flags: [*raw.get(20)?, *raw.get(21)?], matrix: [1.0, 0.0, 0.0, 1.0], runs: Vec::new(), arc: 0.0, para: Para::default() };
     for (tag, body) in sub_blocks(raw, 24) {
         match &tag {
             b"tarc" if body.len() >= 4 => {
                 layer.arc = f32::from_le_bytes(body[0..4].try_into().ok()?);
+            }
+            b"tpar" if body.len() >= 10 => {
+                let f = |o: usize| body.get(o..o + 4).and_then(|v| v.try_into().ok()).map(f32::from_le_bytes).filter(|v| v.is_finite());
+                layer.para = Para {
+                    tracking: f(0)?.clamp(-100.0, 500.0),
+                    leading: f(4)?.clamp(10.0, 1000.0),
+                    align: match body[8] {
+                        1 => Align::Center,
+                        2 => Align::Right,
+                        _ => Align::Left,
+                    },
+                    kerning: body[9] != 0,
+                };
             }
             b"tvec" if body.len() >= 32 => {
                 layer.matrix = [f64_at(body, 0)?, f64_at(body, 8)?, f64_at(body, 16)?, f64_at(body, 24)?];
@@ -153,6 +195,13 @@ pub fn to_bytes(layer: &TextLayer) -> Vec<u8> {
         out.extend(b"tarc");
         out.extend(4u32.to_le_bytes());
         out.extend(layer.arc.to_le_bytes());
+    }
+    if layer.para != Para::default() {
+        out.extend(b"tpar");
+        out.extend(12u32.to_le_bytes());
+        out.extend(layer.para.tracking.to_le_bytes());
+        out.extend(layer.para.leading.to_le_bytes());
+        out.extend([layer.para.align as u8, layer.para.kerning as u8, 0, 0]);
     }
     let mut data = Vec::new();
     if layer.runs.iter().any(|r| !r.text.is_empty()) {
@@ -228,16 +277,96 @@ pub fn translated(raw: &[u8], dx: i32, dy: i32) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A font and its number in the file (collections hold several).
+struct Loaded {
+    font: FontVec,
+    index: u32,
+}
+
+impl std::ops::Deref for Loaded {
+    type Target = FontVec;
+    fn deref(&self) -> &FontVec {
+        &self.font
+    }
+}
+
+impl Loaded {
+    fn new(data: Vec<u8>, index: u32) -> Option<Self> {
+        Some(Self { font: FontVec::try_from_vec_and_index(data, index).ok()?, index })
+    }
+
+    /// How much closer (negative) `b` stands after `a`, in the font's units: from the GPOS table,
+    /// where today's fonts keep it, else from the old `kern` table.
+    fn kerning(&self, face: &ttf_parser::Face, a: char, b: char) -> f32 {
+        use ttf_parser::{gpos::{PairAdjustment, PositioningSubtable}, Tag};
+        let (ga, gb) = (self.font.glyph_id(a), self.font.glyph_id(b));
+        let (first, second) = (ttf_parser::GlyphId(ga.0), ttf_parser::GlyphId(gb.0));
+        let script = match a {
+            '\u{370}'..='\u{3ff}' => b"grek",
+            '\u{400}'..='\u{52f}' => b"cyrl",
+            _ => b"latn",
+        };
+        let kern = Tag::from_bytes(b"kern");
+        let lookups = face.tables().gpos.and_then(|t| {
+            [script, b"DFLT", b"latn"].iter().find_map(|s| {
+                let lang = t.scripts.find(Tag::from_bytes(s))?.default_language?;
+                lang.feature_indices.into_iter().filter_map(|i| t.features.get(i)).find(|f| f.tag == kern)
+            }).map(|f| (t.lookups, f.lookup_indices))
+        });
+        let Some((list, indices)) = lookups else { return self.font.kern_unscaled(ga, gb) };
+        let mut sum = 0.0;
+        for lookup in indices.into_iter().filter_map(|i| list.get(i)) {
+            for sub in lookup.subtables.into_iter::<PositioningSubtable>() {
+                let PositioningSubtable::Pair(pair) = sub else { continue };
+                let Some(at) = pair.coverage().get(first) else { continue };
+                let found = match pair {
+                    PairAdjustment::Format1 { sets, .. } => sets.get(at).and_then(|s| s.get(second)),
+                    PairAdjustment::Format2 { classes, matrix, .. } => matrix.get((classes.0.get(first), classes.1.get(second))),
+                };
+                // the first subtable that knows the pair decides
+                if let Some((v, _)) = found {
+                    sum += v.x_advance as f32;
+                    break;
+                }
+            }
+        }
+        sum
+    }
+}
+
+/// Fonts added by the user or built into the app (the browser has no font files of its own).
+fn added() -> &'static Mutex<Vec<(String, Arc<Loaded>)>> {
+    static ADDED: OnceLock<Mutex<Vec<(String, Arc<Loaded>)>>> = OnceLock::new();
+    ADDED.get_or_init(Default::default)
+}
+
+/// Adds a TrueType or OpenType font (every face of a collection); returns the names it got.
+pub fn add_font(data: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    for i in 0..ttf_parser::fonts_in_collection(data).unwrap_or(1).min(64) {
+        let Some(name) = ttf_parser::Face::parse(data, i).ok().and_then(|f| gdi_family(&f)) else { continue };
+        let Some(f) = Loaded::new(data.to_vec(), i) else { continue };
+        let mut list = added().lock().unwrap();
+        list.retain(|(n, _)| *n != name);
+        list.push((name.clone(), Arc::new(f)));
+        names.push(name);
+    }
+    names
+}
+
 /// Шрифт по имени семейства (с начертанием, как в SAI: «Noto Sans Mono Black»).
-fn font(name: &str) -> Option<Arc<FontVec>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<FontVec>>>>> = OnceLock::new();
+fn font(name: &str) -> Option<Arc<Loaded>> {
+    if let Some((_, f)) = added().lock().unwrap().iter().find(|(n, _)| n == name) {
+        return Some(f.clone());
+    }
+    static CACHE: OnceLock<Mutex<HashMap<String, Option<Arc<Loaded>>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(f) = cache.lock().unwrap().get(name) {
         return f.clone();
     }
     let found = find_font_file(name).and_then(|(path, index)| {
         let data = paint_core::fs::read(path).ok()?;
-        FontVec::try_from_vec_and_index(data, index).ok().map(Arc::new)
+        Loaded::new(data, index).map(Arc::new)
     });
     cache.lock().unwrap().insert(name.to_string(), found.clone());
     found
@@ -356,12 +485,9 @@ fn fc_match(_name: &str) -> Option<(std::path::PathBuf, u32)> {
 }
 
 /// Запасной шрифт для символов, которых нет в выбранном (как делает система у SAI).
-fn fallback() -> Option<Arc<FontVec>> {
-    if cfg!(windows) {
-        font("Segoe UI").or_else(|| font("Arial"))
-    } else {
-        font("sans-serif")
-    }
+fn fallback() -> Option<Arc<Loaded>> {
+    let system = if cfg!(windows) { font("Segoe UI").or_else(|| font("Arial")) } else { font("sans-serif") };
+    system.or_else(|| added().lock().unwrap().first().map(|(_, f)| f.clone()))
 }
 
 /// Курсор перед каждым знаком надписи и после последнего (`text().chars().count() + 1`
@@ -374,30 +500,79 @@ pub fn caret_positions(layer: &TextLayer) -> Vec<[[f64; 2]; 2]> {
         let (u, v) = if vertical { (-(v as f64), u as f64) } else { (u as f64, v as f64) };
         [layer.x + a * u + c * v, layer.y + b * u + d * v]
     };
-    let (mut pen_x, mut line_y) = (0.0f32, 0.0f32);
-    let mut line = 0.0f32;
-    let mut out = Vec::new();
-    for run in &layer.runs {
+    let (chars, end) = layout(layer, &fb);
+    chars.iter().map(|c| (c.x, c.top, c.line)).chain([end]).map(|(x, y, line)| [map(x, y), map(x, y + line)]).collect()
+}
+
+/// One letter in its place, before the layer's matrix and bend.
+struct Placed {
+    font: Arc<Loaded>,
+    ch: char,
+    run: usize,
+    x: f32,
+    /// Top of its line and the line's own height.
+    top: f32,
+    line: f32,
+    ascent: f32,
+    /// The pen after it.
+    next: f32,
+}
+
+/// Every letter of the text (line breaks too), and the place after the last: x, top, line height.
+fn layout(layer: &TextLayer, fb: &Option<Arc<Loaded>>) -> (Vec<Placed>, (f32, f32, f32)) {
+    let para = layer.para;
+    let mut out: Vec<Placed> = Vec::new();
+    // each line: its first letter and its width without the space after the last letter
+    let mut lines = vec![(0usize, 0.0f32)];
+    let (mut pen, mut top, mut line) = (0.0f32, 0.0f32, 0.0f32);
+    for (n, run) in layer.runs.iter().enumerate() {
         let Some(main) = font(&run.font).or_else(|| fb.clone()) else { continue };
         let scale = PxScale::from(run.size);
         line = main.as_scaled(scale).height() + main.as_scaled(scale).line_gap();
+        let ascent = main.as_scaled(scale).ascent();
         let strength = if run.style & STYLE_BOLD != 0 { run.size / 12.0 } else { 0.0 };
+        let face = para.kerning.then(|| ttf_parser::Face::parse(main.as_slice(), main.index).ok()).flatten();
+        let gap = run.size * para.tracking / 100.0;
         for ch in run.text.chars() {
-            out.push([map(pen_x, line_y), map(pen_x, line_y + line)]);
             if ch == '\n' {
-                pen_x = 0.0;
-                line_y += line;
+                out.push(Placed { font: main.clone(), ch, run: n, x: pen, top, line, ascent, next: pen });
+                pen = 0.0;
+                top += line * para.leading / 100.0;
+                lines.push((out.len(), 0.0));
                 continue;
             }
             let f = if main.glyph_id(ch).0 == 0 { fb.as_ref().unwrap_or(&main) } else { &main };
-            pen_x += f.as_scaled(scale).h_advance(f.glyph_id(ch)) + strength;
+            let sf = f.as_scaled(scale);
+            if let Some(face) = face.as_ref().filter(|_| Arc::ptr_eq(f, &main) && out.len() > lines[lines.len() - 1].0) {
+                if let Some(p) = out.last().filter(|p| Arc::ptr_eq(&p.font, f)) {
+                    pen += f.kerning(face, p.ch, ch) * run.size / f.height_unscaled();
+                }
+            }
+            let next = pen + sf.h_advance(f.glyph_id(ch)) + strength;
+            lines.last_mut().unwrap().1 = next;
+            out.push(Placed { font: f.clone(), ch, run: n, x: pen, top, line, ascent, next });
+            pen = next + gap;
         }
     }
     if line == 0.0 {
         line = layer.runs.first().map_or(20.0, |r| r.size * 1.2);
     }
-    out.push([map(pen_x, line_y), map(pen_x, line_y + line)]);
-    out
+    let side = match para.align {
+        Align::Left => 0.0,
+        Align::Center => -0.5,
+        Align::Right => -1.0,
+    };
+    if side != 0.0 {
+        for (k, &(from, width)) in lines.iter().enumerate() {
+            let to = lines.get(k + 1).map_or(out.len(), |l| l.0);
+            for p in &mut out[from..to] {
+                p.x += side * width;
+                p.next += side * width;
+            }
+        }
+        pen += side * lines[lines.len() - 1].1;
+    }
+    (out, (pen, top, line))
 }
 
 /// Нарисовать текстовый слой в `pixels` (предумноженные, `pixel::ONE` = 1).
@@ -406,114 +581,88 @@ pub fn render(layer: &TextLayer, pixels: &mut ColorMap) {
     let [a, b, c, d] = layer.matrix;
     // вертикальный текст: строка повёрнута на 90° по часовой, верх букв смотрит вправо
     let vertical = layer.flags[0] & FLAG_VERTICAL != 0;
+    let (chars, _) = layout(layer, &fb);
     // bent text: the widest line and the first baseline set the circle
     let bend = (layer.arc != 0.0).then(|| {
-        let (mut w, mut x, mut base) = (0.0f32, 0.0f32, None);
-        for run in &layer.runs {
-            let Some(main) = font(&run.font).or_else(|| fb.clone()) else { continue };
-            let scale = PxScale::from(run.size);
-            base.get_or_insert(main.as_scaled(scale).ascent());
-            let strength = if run.style & STYLE_BOLD != 0 { run.size / 12.0 } else { 0.0 };
-            for ch in run.text.chars() {
-                if ch == '\n' {
-                    x = 0.0;
-                    continue;
-                }
-                let f = if main.glyph_id(ch).0 == 0 { fb.as_ref().unwrap_or(&main) } else { &main };
-                x += f.as_scaled(scale).h_advance(f.glyph_id(ch)) + strength;
-                w = w.max(x);
-            }
-        }
+        let letters = || chars.iter().filter(|c| c.ch != '\n');
+        let left = letters().map(|c| c.x).fold(f32::INFINITY, f32::min);
+        let right = letters().map(|c| c.next).fold(f32::NEG_INFINITY, f32::max);
+        let (left, w) = if right > left { (left, right - left) } else { (0.0, 0.0) };
         let radius = w.max(1.0) as f64 / (layer.arc.clamp(-359.0, 359.0) as f64).to_radians();
-        (w as f64 / 2.0, base.unwrap_or(0.0) as f64, radius)
+        (left as f64 + w as f64 / 2.0, chars.first().map_or(0.0, |c| c.ascent) as f64, radius)
     });
     // one glyph's coverage after bending, the strongest sample per pixel (no holes)
     let mut warped: std::collections::HashMap<(i32, i32), f32> = std::collections::HashMap::new();
-    let (mut pen_x, mut line_y) = (0.0f32, 0.0f32);
-    for run in &layer.runs {
-        let Some(main) = font(&run.font).or_else(|| fb.clone()) else { continue };
-        let scale = PxScale::from(run.size);
-        let ascent = main.as_scaled(scale).ascent();
-        let line = main.as_scaled(scale).height() + main.as_scaled(scale).line_gap();
+    for p in chars.iter().filter(|p| p.ch != '\n') {
+        let run = &layer.runs[p.run];
         // стиль: 4 — жирный, 8 — курсив (по образцу пользователя). Как у SAI под Wine: курсив —
         // наклон 0,209, жирный — буквы не толще, но шаг шире на размер/12 (подобрано по ширине
         // надписей образца: 98–356 px против 98–355)
         let italic = run.style & STYLE_ITALIC != 0;
-        let strength = if run.style & STYLE_BOLD != 0 { run.size / 12.0 } else { 0.0 };
         let rgb = run.color.map(|v| v as u32);
-        for ch in run.text.chars() {
-            if ch == '\n' {
-                pen_x = 0.0;
-                line_y += line;
-                continue;
+        let baseline = p.top + p.ascent;
+        let g = p.font.glyph_id(p.ch).with_scale_and_position(PxScale::from(run.size), ab_glyph::point(p.x, baseline));
+        let Some(outline) = p.font.outline_glyph(g) else { continue };
+        let bb = outline.px_bounds();
+        let (w, h) = (bb.width() as i32, bb.height() as i32);
+        let mut buf = vec![0f32; (w * h).max(0) as usize];
+        outline.draw(|gx, gy, cov| {
+            if (gx as i32) < w && (gy as i32) < h {
+                buf[(gy as i32 * w + gx as i32) as usize] = cov.min(1.0);
             }
-            let f = if main.glyph_id(ch).0 == 0 { fb.as_ref().unwrap_or(&main) } else { &main };
-            let sf = f.as_scaled(scale);
-            let baseline = line_y + ascent;
-            let g = f.glyph_id(ch).with_scale_and_position(scale, ab_glyph::point(pen_x, baseline));
-            pen_x += sf.h_advance(g.id) + strength;
-            let Some(outline) = f.outline_glyph(g) else { continue };
-            let bb = outline.px_bounds();
-            let (w, h) = (bb.width() as i32, bb.height() as i32);
-            let mut buf = vec![0f32; (w * h).max(0) as usize];
-            outline.draw(|gx, gy, cov| {
-                if (gx as i32) < w && (gy as i32) < h {
-                    buf[(gy as i32 * w + gx as i32) as usize] = cov.min(1.0);
-                }
-            });
-            let one = paint_core::pixel::ONE;
-            let put = |ix: i32, iy: i32, cov: f32, pixels: &mut ColorMap| {
-                let k = (cov * one as f32).round() as u32;
-                let old = pixels.get(ix, iy);
-                let add = [rgb[0] * k / 255, rgb[1] * k / 255, rgb[2] * k / 255, k];
-                let px = std::array::from_fn(|i| (add[i] + old[i] as u32 * (one - k) / one).min(one) as u16);
-                pixels.set(ix, iy, px);
-            };
-            if let Some((cx, base, radius)) = bend {
-                // 3×3 samples per source pixel, so the outer side of the bend has no gaps
-                warped.clear();
-                for gy in 0..h {
-                    for gx in 0..w {
-                        let cov = buf[(gy * w + gx) as usize];
-                        if cov <= 0.0 {
-                            continue;
-                        }
-                        for s in 0..9 {
-                            let mut u = bb.min.x as f64 + gx as f64 + (s % 3) as f64 / 3.0 + 1.0 / 6.0;
-                            let v = bb.min.y as f64 + gy as f64 + (s / 3) as f64 / 3.0 + 1.0 / 6.0;
-                            if italic {
-                                u += (baseline as f64 - v) * 0.209;
-                            }
-                            let th = (u - cx) / radius;
-                            let r = radius + (base - v);
-                            let (u, v) = (cx + r * th.sin(), base + radius - r * th.cos());
-                            let (u, v) = if vertical { (-v, u) } else { (u, v) };
-                            let (px, py) = (layer.x + a * u + c * v, layer.y + b * u + d * v);
-                            let e = warped.entry((px.floor() as i32, py.floor() as i32)).or_insert(0.0);
-                            *e = e.max(cov);
-                        }
-                    }
-                }
-                for (&(ix, iy), &cov) in &warped {
-                    put(ix, iy, cov, pixels);
-                }
-                continue;
-            }
+        });
+        let one = paint_core::pixel::ONE;
+        let put = |ix: i32, iy: i32, cov: f32, pixels: &mut ColorMap| {
+            let k = (cov * one as f32).round() as u32;
+            let old = pixels.get(ix, iy);
+            let add = [rgb[0] * k / 255, rgb[1] * k / 255, rgb[2] * k / 255, k];
+            let px = std::array::from_fn(|i| (add[i] + old[i] as u32 * (one - k) / one).min(one) as u16);
+            pixels.set(ix, iy, px);
+        };
+        if let Some((cx, base, radius)) = bend {
+            // 3×3 samples per source pixel, so the outer side of the bend has no gaps
+            warped.clear();
             for gy in 0..h {
                 for gx in 0..w {
                     let cov = buf[(gy * w + gx) as usize];
                     if cov <= 0.0 {
                         continue;
                     }
-                    let mut u = bb.min.x as f64 + gx as f64 + 0.5;
-                    let v = bb.min.y as f64 + gy as f64 + 0.5;
-                    if italic {
-                        u += (baseline as f64 - v) * 0.209;
+                    for s in 0..9 {
+                        let mut u = bb.min.x as f64 + gx as f64 + (s % 3) as f64 / 3.0 + 1.0 / 6.0;
+                        let v = bb.min.y as f64 + gy as f64 + (s / 3) as f64 / 3.0 + 1.0 / 6.0;
+                        if italic {
+                            u += (baseline as f64 - v) * 0.209;
+                        }
+                        let th = (u - cx) / radius;
+                        let r = radius + (base - v);
+                        let (u, v) = (cx + r * th.sin(), base + radius - r * th.cos());
+                        let (u, v) = if vertical { (-v, u) } else { (u, v) };
+                        let (px, py) = (layer.x + a * u + c * v, layer.y + b * u + d * v);
+                        let e = warped.entry((px.floor() as i32, py.floor() as i32)).or_insert(0.0);
+                        *e = e.max(cov);
                     }
-                    let (u, v) = if vertical { (-v, u) } else { (u, v) };
-                    let (px, py) = (layer.x + a * u + c * v, layer.y + b * u + d * v);
-                    put(px.floor() as i32, py.floor() as i32, cov, pixels);
                 }
+            }
+            for (&(ix, iy), &cov) in &warped {
+                put(ix, iy, cov, pixels);
+            }
+            continue;
+        }
+        for gy in 0..h {
+            for gx in 0..w {
+                let cov = buf[(gy * w + gx) as usize];
+                if cov <= 0.0 {
+                    continue;
+                }
+                let mut u = bb.min.x as f64 + gx as f64 + 0.5;
+                let v = bb.min.y as f64 + gy as f64 + 0.5;
+                if italic {
+                    u += (baseline as f64 - v) * 0.209;
+                }
+                let (u, v) = if vertical { (-v, u) } else { (u, v) };
+                let (px, py) = (layer.x + a * u + c * v, layer.y + b * u + d * v);
+                put(px.floor() as i32, py.floor() as i32, cov, pixels);
             }
         }
     }
@@ -523,11 +672,69 @@ pub fn render(layer: &TextLayer, pixels: &mut ColorMap) {
 /// нет в списке SAI, SAI открыть не может («Внутренняя ошибка»), поэтому список — тот же.
 pub fn system_fonts() -> Vec<String> {
     static LIST: OnceLock<Vec<String>> = OnceLock::new();
-    LIST.get_or_init(|| {
+    let system = LIST.get_or_init(|| {
         let mut out: Vec<String> = font_index().iter().map(|(n, _, _)| n.clone()).collect();
         out.sort_by_key(|n| n.to_lowercase());
         out.dedup();
         out
-    })
-    .clone()
+    });
+    // added fonts first: the user has just chosen them
+    let mut out: Vec<String> = added().lock().unwrap().iter().map(|(n, _)| n.clone()).collect();
+    out.reverse();
+    let own = out.len();
+    out.extend(system.iter().filter(|n| !out[..own].contains(n)).cloned().collect::<Vec<_>>());
+    out
+}
+
+#[cfg(test)]
+mod para_tests {
+    use super::*;
+
+    fn layer(text: &str, para: Para) -> TextLayer {
+        let run = TextRun { font: "Arial".into(), size: 40.0, color: [0, 0, 0], style: 0, text: text.into() };
+        TextLayer { para, ..TextLayer::new(300.0, 50.0, run) }
+    }
+
+    #[test]
+    fn settings_survive_the_file_and_plain_text_stays_as_in_sai() {
+        let para = Para { tracking: 12.5, leading: 140.0, align: Align::Right, kerning: true };
+        let l = layer("AV\nx", para);
+        assert_eq!(parse(&to_bytes(&l)), Some(l));
+        let plain = to_bytes(&layer("AV", Para::default()));
+        assert!(!plain.windows(4).any(|w| w == b"tpar"));
+    }
+
+    #[test]
+    fn kerning_brings_pairs_closer() {
+        // Windows' own fonts; elsewhere the test has nothing to look at
+        for name in ["Arial", "Segoe UI", "Calibri"] {
+            let Some(_) = font(name) else { continue };
+            let width = |text: &str, kerning: bool| {
+                let mut l = layer(text, Para { kerning, ..Para::default() });
+                l.runs[0].font = name.into();
+                caret_positions(&l).last().unwrap()[0][0]
+            };
+            assert!(width("AV", true) < width("AV", false) - 0.5, "{name}");
+            assert!((width("HH", true) - width("HH", false)).abs() < 0.01, "{name}");
+        }
+    }
+
+    #[test]
+    fn spacing_and_alignment_move_the_letters() {
+        if fallback().is_none() {
+            return;
+        }
+        let x = |l: &TextLayer| caret_positions(l).iter().map(|c| c[0]).collect::<Vec<_>>();
+        let plain = x(&layer("abc\nabcdef", Para::default()));
+        let wide = x(&layer("abc\nabcdef", Para { tracking: 50.0, ..Para::default() }));
+        assert!((wide[1][0] - plain[1][0] - 20.0).abs() < 0.01);
+        let tall = x(&layer("abc\nabcdef", Para { leading: 200.0, ..Para::default() }));
+        assert!((tall[5][1] - 50.0 - 2.0 * (plain[5][1] - 50.0)).abs() < 0.01);
+        let right = x(&layer("abc\nabcdef", Para { align: Align::Right, ..Para::default() }));
+        assert!((right[3][0] - 300.0).abs() < 0.01 && (right[10][0] - 300.0).abs() < 0.01);
+        let mid = x(&layer("abc\nabcdef", Para { align: Align::Center, ..Para::default() }));
+        assert!((mid[0][0] + mid[3][0] - 600.0).abs() < 0.01);
+        // an empty last line: the caret stands at the text's point
+        assert!((x(&layer("ab\n", Para { align: Align::Center, ..Para::default() }))[3][0] - 300.0).abs() < 0.01);
+    }
 }

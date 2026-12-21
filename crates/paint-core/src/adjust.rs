@@ -2,6 +2,7 @@
 //! что ниже в своей папке (с обтравкой — только слой под собой). Цвет — прямой (не
 //! предумноженный), альфа не меняется; маска, непрозрачность и режим — как у обычного слоя.
 
+use crate::curve::PressureCurve;
 use crate::filters::{BrightnessContrast, HueSaturation, Levels};
 use crate::pixel::Px;
 
@@ -25,6 +26,12 @@ pub enum Adjust {
     Posterize(u8),
     /// Порог (двоичный): яркость выше — белое, ниже — чёрное (1–255).
     Threshold(u8),
+    /// Curve of all three channels.
+    Curves(PressureCurve),
+    /// Colour balance: cyan–red, magenta–green, yellow–blue (−100…100) in shadows, midtones, highlights.
+    ColorBalance([[i32; 3]; 3]),
+    /// Vibrance (−100…100): saturation, dull colours first.
+    Vibrance(i32),
 }
 
 impl Adjust {
@@ -92,6 +99,24 @@ impl Adjust {
                 let v = if luma * 255.0 >= *t as f32 { 1.0 } else { 0.0 };
                 pack([v; 3], a)
             }
+            Adjust::Curves(c) => crate::filters::curves(c, p),
+            Adjust::ColorBalance(b) => {
+                let (c, a) = straight(p);
+                let luma = |c: [f32; 3]| c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+                let l = luma(c).clamp(0.0, 1.0);
+                let w = [(1.0 - l) * (1.0 - l), 2.0 * l * (1.0 - l), l * l];
+                let moved: [f32; 3] = std::array::from_fn(|i| c[i] + (0..3).map(|k| b[k][i] as f32 / 100.0 * w[k]).sum::<f32>() * 0.5);
+                // the colour changes, the lightness does not
+                let d = luma(c) - luma(moved);
+                pack(moved.map(|v| v + d), a)
+            }
+            Adjust::Vibrance(v) => {
+                let (c, a) = straight(p);
+                let l = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+                let sat = c[0].max(c[1]).max(c[2]) - c[0].min(c[1]).min(c[2]);
+                let k = 1.0 + *v as f32 / 100.0 * if *v > 0 { 1.5 * (1.0 - sat) } else { 1.0 };
+                pack(c.map(|v| l + (v - l) * k), a)
+            }
         }
     }
 
@@ -111,6 +136,9 @@ impl Adjust {
             Adjust::Invert => "invert".into(),
             Adjust::Posterize(n) => format!("posterize {n}"),
             Adjust::Threshold(t) => format!("threshold {t}"),
+            Adjust::Curves(c) => format!("curves {} {} {} {}", c.points[0][0], c.points[0][1], c.points[1][0], c.points[1][1]),
+            Adjust::ColorBalance(b) => format!("balance {}", b.iter().flatten().map(|v| v.to_string()).collect::<Vec<_>>().join(" ")),
+            Adjust::Vibrance(v) => format!("vibrance {v}"),
         }
     }
 
@@ -138,6 +166,18 @@ impl Adjust {
             "invert" => Adjust::Invert,
             "posterize" => Adjust::Posterize(u8_at(0)?.clamp(2, 64)),
             "threshold" => Adjust::Threshold(u8_at(0)?.max(1)),
+            "curves" => {
+                let at = |i: usize| nums.get(i).map(|v| v.clamp(0.0, 1.0) as f32);
+                Adjust::Curves(PressureCurve { points: [[at(0)?, at(1)?], [at(2)?, at(3)?]] })
+            }
+            "balance" => {
+                let mut b = [[0; 3]; 3];
+                for (i, v) in b.iter_mut().flatten().enumerate() {
+                    *v = i32_at(i, 100)?;
+                }
+                Adjust::ColorBalance(b)
+            }
+            "vibrance" => Adjust::Vibrance(i32_at(0, 100)?),
             _ => return None,
         })
     }
@@ -166,10 +206,16 @@ mod tests {
         assert_eq!((w[0], w[1], w[2], w[3]), (half as u16, half as u16, 0, half as u16));
         let k = g.apply([0, 0, 0, ONE as u16]);
         assert_eq!((k[0], k[2]), (0, ONE as u16));
-        for a in [g, Adjust::Levels(Levels { in_black: 10, in_white: 200, gamma: 1.5, out_black: 5, out_white: 250 }), Adjust::Invert, Adjust::Posterize(4), Adjust::Threshold(128), Adjust::HueSaturation(HueSaturation { hue: 30, saturation: -20, luminance: 5, colorize: true }), Adjust::BrightnessContrast(BrightnessContrast { brightness: 10, contrast: -5, depth: 0 })] {
+        for a in [Adjust::Curves(PressureCurve { points: [[0.25, 0.1], [0.75, 0.9]] }), Adjust::ColorBalance([[1, -2, 3], [40, 0, -100], [7, 8, 9]]), Adjust::Vibrance(-35), g, Adjust::Levels(Levels { in_black: 10, in_white: 200, gamma: 1.5, out_black: 5, out_white: 250 }), Adjust::Invert, Adjust::Posterize(4), Adjust::Threshold(128), Adjust::HueSaturation(HueSaturation { hue: 30, saturation: -20, luminance: 5, colorize: true }), Adjust::BrightnessContrast(BrightnessContrast { brightness: 10, contrast: -5, depth: 0 })] {
             assert_eq!(Adjust::from_text(&a.to_text()), Some(a));
         }
         assert_eq!(Adjust::from_text("levels 1 2"), None);
+        // balance: neutral settings change nothing; red in the midtones warms grey, half alpha stays
+        let grey = [half as u16 / 2, half as u16 / 2, half as u16 / 2, half as u16];
+        assert_eq!(Adjust::ColorBalance([[0; 3]; 3]).apply(grey), grey);
+        assert_eq!(Adjust::Vibrance(80).apply(grey), grey);
+        let warm = Adjust::ColorBalance([[0; 3], [100, 0, 0], [0; 3]]).apply(grey);
+        assert!(warm[0] > grey[0] + 1000 && warm[2] < grey[2] && warm[3] == grey[3]);
         assert_eq!(Adjust::from_text("что-то"), None);
     }
 }

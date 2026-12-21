@@ -538,10 +538,54 @@ impl Document {
         keys
     }
 
+    /// A healing stroke is done: the marked pixels get their final look (`inpaint::heal_stroke`).
+    fn live_heal(&mut self, live: &mut LiveStroke) {
+        let (w, h) = (self.width, self.height);
+        let Some(layer) = self.layer_mut(&live.path) else { return };
+        let cover = &live.stroke.heal_cover;
+        let mut b = [i32::MAX, i32::MAX, i32::MIN, i32::MIN];
+        for (k, t) in &cover.tiles {
+            for (i, _) in t.0.iter().enumerate().filter(|(_, v)| **v > 0) {
+                let (x, y) = (k.0 * TILE + i as i32 % TILE, k.1 * TILE + i as i32 / TILE);
+                b = [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)];
+            }
+        }
+        if b[0] > b[2] {
+            return;
+        }
+        let (pixels, originals) = (&layer.pixels, &live.originals);
+        let before = |x: i32, y: i32| match originals.get(&crate::tile::key_of(x, y)) {
+            Some(t) => t.as_ref().map_or(Px::default(), |t| t.0[crate::tile::index_of(x, y)]),
+            None => pixels.get(x, y),
+        };
+        let off = if live.stroke.heal == 1 { live.stroke.clone_from } else { None };
+        let out = crate::inpaint::heal_stroke(&before, &|x, y| cover.get(x, y) as f32 / ONE as f32, b, off, w, h);
+        let preserve = layer.preserve_opacity;
+        let old: Vec<Px> = if preserve { out.iter().map(|&(x, y, _)| before(x, y)).collect() } else { Vec::new() };
+        for (n, (x, y, mut p)) in out.into_iter().enumerate() {
+            if preserve {
+                let a = old[n][3];
+                for c in 0..3 {
+                    p[c] = (p[c] as u32 * a as u32 / (p[3] as u32).max(1)).min(a as u32) as u16;
+                }
+                p[3] = a;
+            }
+            let key = crate::tile::key_of(x, y);
+            live.originals.entry(key).or_insert_with(|| layer.pixels.tiles.get(&key).cloned());
+            layer.pixels.set(x, y, p);
+        }
+    }
+
     /// Перо поднято: записывает штрих в историю.
     pub fn live_finish(&mut self, mut live: LiveStroke) -> Vec<Key> {
         live.stroke.taper_end();
         let mut keys = self.live_paint(&mut live, true);
+        if live.stroke.heal > 0 {
+            self.live_heal(&mut live);
+            keys.extend(live.originals.keys().copied());
+            keys.sort_unstable();
+            keys.dedup();
+        }
         // impasto: the paint's thickness along the stroke (an eraser scrapes it off)
         let mut height = Vec::new();
         let mut effect_before = None;
@@ -1833,6 +1877,8 @@ impl Document {
         }
         let mut layer = self.layer(path).cloned().unwrap_or_else(|| Layer::new(""));
         layer.styles = None;
+        // a caption with its style baked in is a picture: no longer text to edit
+        layer.vector = None;
         for (k, t) in tiles {
             match t {
                 Some(t) => {

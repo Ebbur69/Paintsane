@@ -306,6 +306,8 @@ fn web_cjk(lang: &str) -> Option<(Vec<u8>, u32)> {
         .await;
         match got {
             Some(data) => {
+                // the text tool can use it too
+                paint_formats::sai2_text::add_font(&data);
                 FONT.with(|f| *f.borrow_mut() = Some((lang.clone(), data)));
                 // the language may have changed again while the font came
                 if code() == lang {
@@ -396,7 +398,9 @@ mod tests {
                 }
             }
             for k in t.keys() {
-                if !keys.iter().any(|x| unescape(Box::leak(x.clone().into_boxed_str())) == *k) {
+                // names without Cyrillic (集中線, PC-98 空) are not among `keys_in_code`
+                let cyrillic = k.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c));
+                if cyrillic && !keys.iter().any(|x| unescape(Box::leak(x.clone().into_boxed_str())) == *k) {
                     problems.push(format!("{code}: лишний ключ «{k}»"));
                 }
             }

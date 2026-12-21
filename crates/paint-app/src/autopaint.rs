@@ -775,14 +775,6 @@ impl PaintApp {
                 self.status = String::from(tr("Перетащите картинку в окно с Ctrl"));
             }
         }
-        if let Some((rw, rh)) = fit_canvas {
-            let cw = self.doc.width;
-            let new_h = (cw as f64 * rh as f64 / rw.max(1) as f64).round() as u32;
-            let new_h = new_h.max(1).min(16384);
-            if new_h != self.doc.height {
-                self.canvas_op(|d| d.resize_canvas(cw, new_h, (1, 1)));
-            }
-        }
         // a reference just opened becomes the picture to paint (or the style picture, when that
         // was asked for); with only a tracing image, that
         if self.refs.len() > self.autopaint_ui.known_refs {
@@ -799,7 +791,9 @@ impl PaintApp {
                     let ch = self.doc.height as usize;
                     let aspect_ref = rw as f64 / rh.max(1) as f64;
                     let aspect_can = cw as f64 / ch.max(1) as f64;
-                    if (aspect_ref - aspect_can).abs() > 0.05 {
+                    // only an empty canvas: a picture already begun must not be cropped
+                    let empty = self.doc.layers.iter().all(|l| l.children.is_none() && l.pixels.tiles.is_empty());
+                    if empty && (aspect_ref - aspect_can).abs() > 0.05 {
                         fit_canvas = Some((rw, rh));
                     }
                 }
@@ -815,6 +809,14 @@ impl PaintApp {
                 o.stroke_length = h.stroke_length;
                 o.color_jitter = h.color_jitter;
                 o.freedom = h.freedom;
+            }
+        }
+        if let Some((rw, rh)) = fit_canvas {
+            let cw = self.doc.width;
+            let new_h = (cw as f64 * rh as f64 / rw.max(1) as f64).round() as u32;
+            let new_h = new_h.max(1).min(16384);
+            if new_h != self.doc.height {
+                self.canvas_op(|d| d.resize_canvas(cw, new_h, (1, 1)));
             }
         }
         self.autopaint_ui.known_refs = self.refs.len();

@@ -702,6 +702,11 @@ pub struct Stroke {
     /// Clone tool (Procreate Clone, Photoshop stamp): pixels come from this offset (source −
     /// destination, canvas px) of the layer as it was before the stroke.
     pub clone_from: Option<(i32, i32)>,
+    /// Healing (with `clone_from`): 1 — the copy takes on the light and colour around the stroke
+    /// when the pen is lifted, 2 — the stroke is filled from its surroundings, without a source.
+    pub heal: u8,
+    /// How much of each pixel a healing stroke has covered.
+    pub heal_cover: MaskMap,
     /// Pixel perfect (as in Aseprite): a 1 px binary pen leaves no L-shaped corner pixels;
     /// the last pixels laid down, to find them.
     pub pixel_perfect: bool,
@@ -737,6 +742,8 @@ impl Stroke {
             mixer: None,
             smudge: None,
             clone_from: None,
+            heal: 0,
+            heal_cover: MaskMap::new(),
             pixel_perfect: false,
             pp: Vec::new(),
             grain: None,
@@ -1811,6 +1818,16 @@ impl Stroke {
                     };
                     let old = pixels.get(x, y);
                     let mut out: Px = std::array::from_fn(|c| (old[c] as f32 + (src[c] as f32 - old[c] as f32) * m).round().clamp(0.0, one) as u16);
+                    if self.heal > 0 {
+                        let c = self.heal_cover.get(x, y) as f32;
+                        let c = c + (one - c) * m;
+                        self.heal_cover.set(x, y, c.round() as u16);
+                        if self.heal == 2 {
+                            // until the pen is lifted the marked place is only darkened
+                            let k = 1.0 - 0.45 * c / one;
+                            out = [(src[0] as f32 * k) as u16, (src[1] as f32 * k) as u16, (src[2] as f32 * k) as u16, src[3]];
+                        }
+                    }
                     if preserve_opacity {
                         let a = old[3] as f32;
                         let na = (out[3] as f32).max(1.0);
