@@ -2049,3 +2049,4 @@ OpenGL (наименьшая задержка пера) = OpenGL (minst pennför
 Новый cel посередине до следующего рисунка: оба рисунка, сдвинутые к середине и смешанные, полупрозрачно — обведите его = En ny cel mitt emellan nästa teckning: båda teckningarna flyttade mot mitten och blandade, halvgenomskinligt — rita över den
 Промежуточный кадр: обведите его и поднимите непрозрачность (или рисуйте поверх) = Mellanteckning: rita över den och höj opaciteten (eller rita ovanpå)
 Повторять = Upprepa
+Подогнать холст = Anpassa duk

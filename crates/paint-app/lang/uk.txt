@@ -2048,3 +2048,4 @@ ZX Spectrum = ZX Spectrum
 Text-TV = Телетекст
 Apple II = Apple II
 MSX = MSX
+Подогнать холст = Підігнати полотно

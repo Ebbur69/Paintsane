@@ -2049,3 +2049,4 @@ ZX Spectrum = ZX Spectrum
 Text-TV = Telegazeta
 Apple II = Apple II
 MSX = MSX
+Подогнать холст = Dopasuj płótno

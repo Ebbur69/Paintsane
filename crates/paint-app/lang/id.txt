@@ -2049,3 +2049,4 @@ ZX Spectrum = ZX Spectrum
 Text-TV = Teleteks
 Apple II = Apple II
 MSX = MSX
+Подогнать холст = Sesuaikan kanvas

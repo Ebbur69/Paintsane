@@ -2048,3 +2048,4 @@ ZX Spectrum = ZX Spectrum
 Text-TV = Télétexte
 Apple II = Apple II
 MSX = MSX
+Подогнать холст = Ajuster le canevas

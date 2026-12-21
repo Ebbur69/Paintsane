@@ -2048,3 +2048,4 @@ ZX Spectrum = ZX Spectrum
 Text-TV = 图文电视
 Apple II = Apple II
 MSX = MSX
+Подогнать холст = 适应画布
