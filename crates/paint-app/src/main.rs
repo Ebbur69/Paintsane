@@ -508,6 +508,8 @@ enum FilterKind {
     /// Gradient Map applied to the layer (brightness → colour), and Procreate-style fractal noise.
     GradientMap,
     FractalNoise,
+    /// Content-Aware Fill: fills the selection with surrounding texture (PatchMatch).
+    ContentAwareFill,
 }
 
 /// Название фильтра на языке интерфейса.
@@ -533,6 +535,7 @@ fn filter_title(k: FilterKind) -> &'static str {
         FilterKind::Halftone => tr("Растр"),
         FilterKind::GradientMap => tr("Карта градиента"),
         FilterKind::FractalNoise => tr("Шум (облака, клубы, гребни)"),
+        FilterKind::ContentAwareFill => tr("Заливка с учётом содержимого"),
         FilterKind::Aberration => tr("Хроматическая аберрация"),
         FilterKind::Noise => tr("Шум"),
         FilterKind::Mosaic => tr("Мозаика"),
@@ -675,6 +678,7 @@ fn filter_result(f: &FilterDialog, w: u32, h: u32, color: Color32) -> paint_core
         FilterKind::Pencil => paint_core::filters::pencil_drawing(&f.original, w, h, f.pencil, &amount),
         FilterKind::Artistic => paint_core::filters::artistic(&f.original, w, h, f.artistic, &amount),
         FilterKind::Distort(_) => paint_core::filters::distort(&f.original, w, h, &f.distort, &amount),
+        FilterKind::ContentAwareFill => paint_core::filters::content_aware_fill(&f.original, w, h, &amount),
     }
 }
 
@@ -10753,6 +10757,12 @@ app.open_canvas_dialog(d == "resolution")
                         }
                     }
                 });
+                ui.separator();
+                if ui.add(menu_icons::button(tr("Заливка с учётом содержимого"))).clicked() {
+                    self.open_filter(FilterKind::ContentAwareFill);
+                    ui.close_menu();
+                }
+                ui.separator();
                 crate::touch::sub_menu(ui, menu_icons::label("Резкость"), |ui| {
                     for (item, kind) in [("Резкость", FilterKind::Sharpen), ("Сильная резкость", FilterKind::SharpenMore), ("Нерезкая маска…", FilterKind::Unsharp)] {
                         if ui.add(menu_icons::button(item)).clicked() {
@@ -15295,6 +15305,12 @@ impl PaintApp {
                         }
                         FilterKind::Sharpen | FilterKind::SharpenMore => {
                             ui.label(tr("Без настроек — OK применяет."));
+                            ui.end_row();
+                        }
+                        FilterKind::ContentAwareFill => {
+                            ui.label(tr("Заполняет выделенную область текстурой окружения."));
+                            ui.end_row();
+                            ui.label(tr("Нажмите OK чтобы применить."));
                             ui.end_row();
                         }
                         FilterKind::Aberration => {

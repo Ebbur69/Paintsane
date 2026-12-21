@@ -2085,3 +2085,7 @@ seed = frö
    Ширина =    Bredd
    Эффект =    Effekt
 Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок. = Olja, akryl, gouache, akvarell, pastell, kol, blyerts och tusch: färgen tar slut mot penseldrags slut, varje hårstrå har sin nyans, duk och papper fångar färgen. Allt gjort här, utan andras bilder.
+
+Заливка с учётом содержимого = Innehållsmedveten fyllning
+Заполняет выделенную область текстурой окружения. = Fyller det markerade området med omgivande textur.
+Нажмите OK чтобы применить. = Klicka OK för att tillämpa.

@@ -2056,3 +2056,7 @@ EGA (16 цветов) = EGA (16 kolorów)
 Game Boy (4 тона) = Game Boy (4 tony)
 seed = ziarno
 Изменить размер холста, чтобы пропорции совпали с образцом. = Zmień rozmiar płótna, aby proporcje pasowały do wzoru.
+
+Заливка с учётом содержимого = Wypełnianie z uwzględnieniem zawartości
+Заполняет выделенную область текстурой окружения. = Wypełnia zaznaczony obszar otaczającą teksturą.
+Нажмите OK чтобы применить. = Naciśnij OK, aby zastosować.

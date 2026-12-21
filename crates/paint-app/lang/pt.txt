@@ -2055,3 +2055,7 @@ EGA (16 цветов) = EGA (16 cores)
 Game Boy (4 тона) = Game Boy (4 tons)
 seed = semente
 Изменить размер холста, чтобы пропорции совпали с образцом. = Redimensionar a tela para que as proporções coincidam com a referência.
+
+Заливка с учётом содержимого = Preenchimento sensível ao conteúdo
+Заполняет выделенную область текстурой окружения. = Preenche a área selecionada com a textura ao redor.
+Нажмите OK чтобы применить. = Pressione OK para aplicar.

@@ -2056,3 +2056,7 @@ EGA (16 цветов) = EGA (16 renk)
 Game Boy (4 тона) = Game Boy (4 ton)
 seed = tohum
 Изменить размер холста, чтобы пропорции совпали с образцом. = Tuvalin boyutunu referansın oranlarına uyacak şekilde değiştirin.
+
+Заливка с учётом содержимого = İçeriğe Duyarlı Dolgu
+Заполняет выделенную область текстурой окружения. = Seçili alanı çevredeki dokuyla doldurur.
+Нажмите OK чтобы применить. = Uygulamak için Tamam'a basın.

@@ -2085,3 +2085,7 @@ seed = seed
    Ширина =    Width
    Эффект =    Effect
 Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок. = Oil, acrylic, gouache, watercolor, pastel, charcoal, pencil and ink: paint runs out toward the end of the stroke, each hair has its own tint, canvas and paper catch the paint. All made here, no borrowed images.
+
+Заливка с учётом содержимого = Content-Aware Fill
+Заполняет выделенную область текстурой окружения. = Fills the selected area with surrounding texture.
+Нажмите OK чтобы применить. = Press OK to apply.

@@ -2056,3 +2056,7 @@ EGA (16 цветов) = EGA (16 warna)
 Game Boy (4 тона) = Game Boy (4 nada)
 seed = benih
 Изменить размер холста, чтобы пропорции совпали с образцом. = Ubah ukuran kanvas agar proporsi sesuai dengan referensi.
+
+Заливка с учётом содержимого = Isi Sadar-Konten
+Заполняет выделенную область текстурой окружения. = Mengisi area yang dipilih dengan tekstur sekitarnya.
+Нажмите OK чтобы применить. = Tekan OK untuk menerapkan.

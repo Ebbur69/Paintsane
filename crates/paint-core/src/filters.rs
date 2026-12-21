@@ -2484,3 +2484,339 @@ mod procreate_effects_tests {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Content-Aware Fill — multi-scale PatchMatch inpainting (SIGGRAPH 2009).
+// Builds a Gaussian pyramid, solves coarse-to-fine, each level runs
+// PatchMatch (propagate + random search) with EM voting to blend patches.
+// ---------------------------------------------------------------------------
+
+fn xorshift(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+fn downscale_2x(img: &[[f64; 4]], hole: &[bool], w: usize, h: usize) -> (Vec<[f64; 4]>, Vec<bool>, usize, usize) {
+    let nw = w / 2;
+    let nh = h / 2;
+    let mut out = vec![[0.0; 4]; nw * nh];
+    let mut oh = vec![false; nw * nh];
+    for y in 0..nh {
+        for x in 0..nw {
+            let mut sum = [0.0f64; 4];
+            let mut cnt = 0.0;
+            let mut holes = 0;
+            for dy in 0..2usize {
+                for dx in 0..2usize {
+                    let sx = x * 2 + dx;
+                    let sy = y * 2 + dy;
+                    let si = sy * w + sx;
+                    if hole[si] {
+                        holes += 1;
+                    } else {
+                        let p = img[si];
+                        sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2]; sum[3] += p[3];
+                        cnt += 1.0;
+                    }
+                }
+            }
+            let di = y * nw + x;
+            if holes >= 3 {
+                oh[di] = true;
+            } else if cnt > 0.0 {
+                out[di] = [sum[0] / cnt, sum[1] / cnt, sum[2] / cnt, sum[3] / cnt];
+            }
+        }
+    }
+    (out, oh, nw, nh)
+}
+
+fn upscale_2x(small: &[[f64; 4]], sw: usize, sh: usize, bw: usize, bh: usize) -> Vec<[f64; 4]> {
+    let mut out = vec![[0.0; 4]; bw * bh];
+    for y in 0..bh {
+        for x in 0..bw {
+            let sx = (x / 2).min(sw.saturating_sub(1));
+            let sy = (y / 2).min(sh.saturating_sub(1));
+            out[y * bw + x] = small[sy * sw + sx];
+        }
+    }
+    out
+}
+
+struct PmLevel {
+    img: Vec<[f64; 4]>,
+    hole: Vec<bool>,
+    w: usize,
+    h: usize,
+}
+
+fn patchmatch_solve(level: &mut PmLevel, patch_r: i32, em_iters: usize, pm_iters: usize, seed: u64) {
+    let w = level.w;
+    let h = level.h;
+    let w_i = w as i32;
+    let h_i = h as i32;
+    let img = &mut level.img;
+    let hole = &level.hole;
+    let n_hole = hole.iter().filter(|&&v| v).count();
+    if n_hole == 0 { return; }
+
+    // onion-peel initialization for any remaining unfilled hole pixels
+    let mut unfilled = hole.clone();
+    for _ in 0..(w.max(h) as i32) {
+        let mut any = false;
+        let prev = img.clone();
+        for y in 0..h_i {
+            for x in 0..w_i {
+                let idx = y as usize * w + x as usize;
+                if !unfilled[idx] { continue; }
+                let mut sum = [0.0f64; 4];
+                let mut cnt = 0.0;
+                for dy in -1..=1i32 {
+                    for dx in -1..=1i32 {
+                        let nx = x + dx;
+                        let ny = y + dy;
+                        if nx < 0 || ny < 0 || nx >= w_i || ny >= h_i { continue; }
+                        let ni = ny as usize * w + nx as usize;
+                        if !unfilled[ni] {
+                            let p = prev[ni];
+                            sum[0] += p[0]; sum[1] += p[1]; sum[2] += p[2]; sum[3] += p[3];
+                            cnt += 1.0;
+                        }
+                    }
+                }
+                if cnt > 0.0 {
+                    img[idx] = [sum[0] / cnt, sum[1] / cnt, sum[2] / cnt, sum[3] / cnt];
+                    unfilled[idx] = false;
+                    any = true;
+                }
+            }
+        }
+        if !any { break; }
+    }
+
+    // collect non-hole source positions for random init
+    let sources: Vec<usize> = (0..w * h).filter(|&i| !hole[i]).collect();
+    if sources.is_empty() { return; }
+
+    let mut rng = seed;
+
+    // init NNF: random source for each hole pixel
+    let mut nnf: Vec<(i32, i32)> = (0..w * h)
+        .map(|i| {
+            if !hole[i] {
+                ((i % w) as i32, (i / w) as i32)
+            } else {
+                let si = sources[xorshift(&mut rng) as usize % sources.len()];
+                ((si % w) as i32, (si / w) as i32)
+            }
+        })
+        .collect();
+
+    let patch_dist = |img: &[[f64; 4]], ax: i32, ay: i32, bx: i32, by: i32| -> f64 {
+        let mut sum = 0.0;
+        let mut cnt = 0;
+        for dy in -patch_r..=patch_r {
+            for dx in -patch_r..=patch_r {
+                let (px, py) = (ax + dx, ay + dy);
+                let (qx, qy) = (bx + dx, by + dy);
+                if px < 0 || py < 0 || px >= w_i || py >= h_i { continue; }
+                if qx < 0 || qy < 0 || qx >= w_i || qy >= h_i { continue; }
+                let a = img[py as usize * w + px as usize];
+                let b = img[qy as usize * w + qx as usize];
+                sum += (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2);
+                cnt += 1;
+            }
+        }
+        if cnt == 0 { f64::MAX } else { sum / cnt as f64 }
+    };
+
+    for _em in 0..em_iters {
+        for _pm in 0..pm_iters {
+            // forward pass
+            for y in 0..h_i {
+                for x in 0..w_i {
+                    let idx = y as usize * w + x as usize;
+                    if !hole[idx] { continue; }
+                    let (mut bx, mut by) = nnf[idx];
+                    let mut best = patch_dist(img, x, y, bx, by);
+                    if x > 0 {
+                        let (sx, sy) = nnf[idx - 1];
+                        let (cx, cy) = (sx + 1, sy);
+                        if cx >= 0 && cx < w_i && cy >= 0 && cy < h_i && !hole[cy as usize * w + cx as usize] {
+                            let d = patch_dist(img, x, y, cx, cy);
+                            if d < best { best = d; bx = cx; by = cy; }
+                        }
+                    }
+                    if y > 0 {
+                        let (sx, sy) = nnf[idx - w];
+                        let (cx, cy) = (sx, sy + 1);
+                        if cx >= 0 && cx < w_i && cy >= 0 && cy < h_i && !hole[cy as usize * w + cx as usize] {
+                            let d = patch_dist(img, x, y, cx, cy);
+                            if d < best { best = d; bx = cx; by = cy; }
+                        }
+                    }
+                    let mut radius = w.max(h) as i32;
+                    while radius > 0 {
+                        let rx = bx + (xorshift(&mut rng) as i32).rem_euclid(2 * radius + 1) - radius;
+                        let ry = by + (xorshift(&mut rng) as i32).rem_euclid(2 * radius + 1) - radius;
+                        if rx >= 0 && ry >= 0 && rx < w_i && ry < h_i && !hole[ry as usize * w + rx as usize] {
+                            let d = patch_dist(img, x, y, rx, ry);
+                            if d < best { best = d; bx = rx; by = ry; }
+                        }
+                        radius /= 2;
+                    }
+                    nnf[idx] = (bx, by);
+                }
+            }
+            // reverse pass
+            for y in (0..h_i).rev() {
+                for x in (0..w_i).rev() {
+                    let idx = y as usize * w + x as usize;
+                    if !hole[idx] { continue; }
+                    let (mut bx, mut by) = nnf[idx];
+                    let mut best = patch_dist(img, x, y, bx, by);
+                    if (x + 1) < w_i {
+                        let (sx, sy) = nnf[idx + 1];
+                        let (cx, cy) = (sx - 1, sy);
+                        if cx >= 0 && cx < w_i && cy >= 0 && cy < h_i && !hole[cy as usize * w + cx as usize] {
+                            let d = patch_dist(img, x, y, cx, cy);
+                            if d < best { best = d; bx = cx; by = cy; }
+                        }
+                    }
+                    if (y + 1) < h_i {
+                        let (sx, sy) = nnf[idx + w];
+                        let (cx, cy) = (sx, sy - 1);
+                        if cx >= 0 && cx < w_i && cy >= 0 && cy < h_i && !hole[cy as usize * w + cx as usize] {
+                            let d = patch_dist(img, x, y, cx, cy);
+                            if d < best { best = d; bx = cx; by = cy; }
+                        }
+                    }
+                    let mut radius = w.max(h) as i32;
+                    while radius > 0 {
+                        let rx = bx + (xorshift(&mut rng) as i32).rem_euclid(2 * radius + 1) - radius;
+                        let ry = by + (xorshift(&mut rng) as i32).rem_euclid(2 * radius + 1) - radius;
+                        if rx >= 0 && ry >= 0 && rx < w_i && ry < h_i && !hole[ry as usize * w + rx as usize] {
+                            let d = patch_dist(img, x, y, rx, ry);
+                            if d < best { best = d; bx = rx; by = ry; }
+                        }
+                        radius /= 2;
+                    }
+                    nnf[idx] = (bx, by);
+                }
+            }
+        }
+        // vote: weighted average from overlapping patch matches
+        let mut accum = vec![[0.0f64; 4]; w * h];
+        let mut wt = vec![0.0f64; w * h];
+        for y in 0..h_i {
+            for x in 0..w_i {
+                let idx = y as usize * w + x as usize;
+                if !hole[idx] { continue; }
+                let (bx, by) = nnf[idx];
+                let cost = patch_dist(img, x, y, bx, by).max(1e-12);
+                let base_w = 1.0 / (1.0 + cost * 100.0);
+                for dy in -patch_r..=patch_r {
+                    for dx in -patch_r..=patch_r {
+                        let (tx, ty) = (x + dx, y + dy);
+                        let (sx, sy) = (bx + dx, by + dy);
+                        if tx < 0 || ty < 0 || tx >= w_i || ty >= h_i { continue; }
+                        if sx < 0 || sy < 0 || sx >= w_i || sy >= h_i { continue; }
+                        let ti = ty as usize * w + tx as usize;
+                        if !hole[ti] { continue; }
+                        let si = sy as usize * w + sx as usize;
+                        let p = img[si];
+                        accum[ti][0] += p[0] * base_w;
+                        accum[ti][1] += p[1] * base_w;
+                        accum[ti][2] += p[2] * base_w;
+                        accum[ti][3] += p[3] * base_w;
+                        wt[ti] += base_w;
+                    }
+                }
+            }
+        }
+        for i in 0..w * h {
+            if hole[i] && wt[i] > 0.0 {
+                let iw = 1.0 / wt[i];
+                img[i] = [accum[i][0] * iw, accum[i][1] * iw, accum[i][2] * iw, accum[i][3] * iw];
+            }
+        }
+    }
+}
+
+pub fn content_aware_fill(
+    src: &ColorMap,
+    w: u32,
+    h: u32,
+    sel: &(dyn Fn(i32, i32) -> u32 + Sync),
+) -> ColorMap {
+    let kf = 1.0 / ONE as f64;
+    let w = w as usize;
+    let h = h as usize;
+    if w == 0 || h == 0 {
+        return src.clone();
+    }
+    let img: Vec<[f64; 4]> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| {
+            let p = src.get(x as i32, y as i32);
+            [p[0] as f64 * kf, p[1] as f64 * kf, p[2] as f64 * kf, p[3] as f64 * kf]
+        }))
+        .collect();
+    let hole: Vec<bool> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| sel(x as i32, y as i32) > ONE / 2))
+        .collect();
+    let n_hole = hole.iter().filter(|&&v| v).count();
+    if n_hole == 0 || n_hole == w * h {
+        return src.clone();
+    }
+
+    // Build Gaussian pyramid (coarse-to-fine)
+    let mut pyramid: Vec<PmLevel> = Vec::new();
+    pyramid.push(PmLevel { img: img.clone(), hole: hole.clone(), w, h });
+    loop {
+        let top = pyramid.last().unwrap();
+        if top.w < 16 || top.h < 16 { break; }
+        let (si, sh, sw, shh) = downscale_2x(&top.img, &top.hole, top.w, top.h);
+        if sw < 8 || shh < 8 { break; }
+        pyramid.push(PmLevel { img: si, hole: sh, w: sw, h: shh });
+    }
+
+    // Solve from coarsest to finest
+    let n_levels = pyramid.len();
+    for li in (0..n_levels).rev() {
+        let patch_r = if li + 1 == n_levels { 4 } else { 3 };
+        let em = if li + 1 == n_levels { 12 } else { (8 - li).max(3) };
+        let pm = 2;
+        patchmatch_solve(&mut pyramid[li], patch_r, em, pm, 0x12345678 ^ (li as u64) << 16);
+
+        // upscale result into the next finer level's hole pixels
+        if li > 0 {
+            let (left, right) = pyramid.split_at_mut(li);
+            let fine = &mut left[li - 1];
+            let coarse = &right[0];
+            let up = upscale_2x(&coarse.img, coarse.w, coarse.h, fine.w, fine.h);
+            for i in 0..fine.w * fine.h {
+                if fine.hole[i] {
+                    fine.img[i] = up[i];
+                }
+            }
+        }
+    }
+
+    // Write finest level back to ColorMap
+    let result = &pyramid[0].img;
+    let mut out = src.clone();
+    for y in 0..h as i32 {
+        for x in 0..w as i32 {
+            let idx = y as usize * w + x as usize;
+            if !hole[idx] { continue; }
+            let p = result[idx];
+            let qa = (p[3] * ONE as f64 + 0.5) as u16;
+            let a = if qa == 0 { 1.0 } else { p[3] };
+            let q = |v: f64| (v.clamp(0.0, 1.0) * a * ONE as f64 + 0.5) as u16;
+            out.set(x, y, [q(p[0]), q(p[1]), q(p[2]), qa]);
+        }
+    }
+    out
+}
