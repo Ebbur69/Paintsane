@@ -792,6 +792,16 @@ impl PaintApp {
                     style_chosen = true;
                 } else {
                     self.autopaint_ui.source = Source::Ref(r.id);
+                    // auto-fit canvas to match reference aspect ratio
+                    let rw = r.size[0];
+                    let rh = r.size[1];
+                    let cw = self.doc.width as usize;
+                    let ch = self.doc.height as usize;
+                    let aspect_ref = rw as f64 / rh.max(1) as f64;
+                    let aspect_can = cw as f64 / ch.max(1) as f64;
+                    if (aspect_ref - aspect_can).abs() > 0.05 {
+                        fit_canvas = Some((rw, rh));
+                    }
                 }
             }
             self.autopaint_ui.picking_style = false;

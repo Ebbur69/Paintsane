@@ -1607,8 +1607,17 @@ impl Painter {
                 continue;
             }
             let pts = smooth_line(&path);
-            let pts = if line_art { smooth_line(&smooth_line(&pts)) } else { pts };
-            strokes.push(PlannedStroke { points: pressure_along(&pts, width), rgb: to_rgb(ink) });
+            let pts = if line_art {
+                smooth_bezier(&pts, 1.5)
+            } else {
+                pts
+            };
+            let points = if line_art {
+                pressure_curvature(&pts, width)
+            } else {
+                pressure_along(&pts, width)
+            };
+            strokes.push(PlannedStroke { points, rgb: to_rgb(ink) });
         }
         // line art: clean, smooth ink lines
         if line_art {
@@ -2941,6 +2950,80 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
         out.push(*l);
     }
     out
+}
+
+fn smooth_bezier(path: &[(f32, f32)], spacing: f32) -> Vec<(f32, f32)> {
+    if path.len() < 3 {
+        return path.to_vec();
+    }
+    let avg = smooth_line(path);
+    if avg.len() < 3 {
+        return avg;
+    }
+    let n = avg.len();
+    let mut out = vec![avg[0]];
+    for i in 0..n - 1 {
+        let p0 = avg[i];
+        let p3 = avg[(i + 1).min(n - 1)];
+        let t0 = if i == 0 {
+            (avg[1].0 - avg[0].0, avg[1].1 - avg[0].1)
+        } else {
+            ((avg[i + 1].0 - avg[i - 1].0) * 0.5, (avg[i + 1].1 - avg[i - 1].1) * 0.5)
+        };
+        let j = i + 1;
+        let t1 = if j >= n - 1 {
+            (avg[n - 1].0 - avg[n - 2].0, avg[n - 1].1 - avg[n - 2].1)
+        } else {
+            ((avg[j + 1].0 - avg[j - 1].0) * 0.5, (avg[j + 1].1 - avg[j - 1].1) * 0.5)
+        };
+        let seg_len = ((p3.0 - p0.0).powi(2) + (p3.1 - p0.1).powi(2)).sqrt();
+        let steps = (seg_len / spacing).ceil().max(2.0) as usize;
+        for s in 1..=steps {
+            let t = s as f32 / steps as f32;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+            let h10 = t3 - 2.0 * t2 + t;
+            let h01 = -2.0 * t3 + 3.0 * t2;
+            let h11 = t3 - t2;
+            let x = h00 * p0.0 + h10 * t0.0 + h01 * p3.0 + h11 * t1.0;
+            let y = h00 * p0.1 + h10 * t0.1 + h01 * p3.1 + h11 * t1.1;
+            out.push((x, y));
+        }
+    }
+    out
+}
+
+fn pressure_curvature(pts: &[(f32, f32)], _r: f32) -> Vec<InputPoint> {
+    if pts.len() < 2 {
+        return pts.iter().map(|&(x, y)| InputPoint { x, y, pressure: 0.7 }).collect();
+    }
+    let n = pts.len();
+    let mut curvatures = vec![0.0f32; n];
+    for i in 1..n - 1 {
+        let (ax, ay) = (pts[i].0 - pts[i - 1].0, pts[i].1 - pts[i - 1].1);
+        let (bx, by) = (pts[i + 1].0 - pts[i].0, pts[i + 1].1 - pts[i].1);
+        let cross = (ax * by - ay * bx).abs();
+        let la = (ax * ax + ay * ay).sqrt().max(0.001);
+        let lb = (bx * bx + by * by).sqrt().max(0.001);
+        curvatures[i] = cross / (la * lb);
+    }
+    // smooth curvatures
+    let mut smooth = curvatures.clone();
+    for i in 2..n.saturating_sub(2) {
+        smooth[i] = (curvatures[i - 2] + curvatures[i - 1] + curvatures[i] + curvatures[i + 1] + curvatures[i + 2]) / 5.0;
+    }
+    let total = n.max(2) as f32 - 1.0;
+    pts.iter()
+        .enumerate()
+        .map(|(i, &(x, y))| {
+            let t = i as f32 / total;
+            let taper = (t * std::f32::consts::PI).sin();
+            let curv_boost = (smooth[i] * 3.0).min(0.3);
+            let pressure = (0.45 + 0.35 * taper + curv_boost).clamp(0.15, 1.0);
+            InputPoint { x, y, pressure }
+        })
+        .collect()
 }
 
 /// The picture's areas, as a painter sees them: colours found by k-means on the softened
