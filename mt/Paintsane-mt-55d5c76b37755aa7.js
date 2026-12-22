@@ -1996,7 +1996,7 @@ async function __wbg_init(module_or_path, memory) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('Paintsane-mt-bb86bf9905798217_bg.wasm', import.meta.url);
+        module_or_path = new URL('Paintsane-mt-55d5c76b37755aa7_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports(memory);
 
