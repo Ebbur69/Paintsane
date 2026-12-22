@@ -1026,7 +1026,7 @@ function __wbg_get_imports(memory) {
                     const a = state0.a;
                     state0.a = 0;
                     try {
-                        return __wasm_bindgen_func_elem_4774(a, state0.b, arg0, arg1);
+                        return __wasm_bindgen_func_elem_4775(a, state0.b, arg0, arg1);
                     } finally {
                         state0.a = a;
                     }
@@ -1525,7 +1525,7 @@ function __wbg_get_imports(memory) {
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [Externref], shim_idx: 174, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_4464);
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_4465);
             return addHeapObject(ret);
         },
         __wbindgen_generic_0000000000000002: function(arg0, arg1) {
@@ -1555,12 +1555,12 @@ function __wbg_get_imports(memory) {
         },
         __wbindgen_generic_0000000000000007: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 186, ret: Result(Unit), inner_ret: Some(Result(Unit)) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_3239);
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_3240);
             return addHeapObject(ret);
         },
         __wbindgen_generic_0000000000000008: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 79, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_7575);
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_7579);
             return addHeapObject(ret);
         },
         __wbindgen_generic_0000000000000009: function(arg0) {
@@ -1607,8 +1607,8 @@ function __wbg_get_imports(memory) {
     };
 }
 
-function __wasm_bindgen_func_elem_7575(arg0, arg1) {
-    wasm.__wasm_bindgen_func_elem_7575(arg0, arg1);
+function __wasm_bindgen_func_elem_7579(arg0, arg1) {
+    wasm.__wasm_bindgen_func_elem_7579(arg0, arg1);
 }
 
 function __wasm_bindgen_func_elem_1153(arg0, arg1, arg2) {
@@ -1631,10 +1631,10 @@ function __wasm_bindgen_func_elem_1153_8(arg0, arg1, arg2) {
     wasm.__wasm_bindgen_func_elem_1153_8(arg0, arg1, addHeapObject(arg2));
 }
 
-function __wasm_bindgen_func_elem_3239(arg0, arg1) {
+function __wasm_bindgen_func_elem_3240(arg0, arg1) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-        wasm.__wasm_bindgen_func_elem_3239(retptr, arg0, arg1);
+        wasm.__wasm_bindgen_func_elem_3240(retptr, arg0, arg1);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         if (r1) {
@@ -1645,14 +1645,14 @@ function __wasm_bindgen_func_elem_3239(arg0, arg1) {
     }
 }
 
-function __wasm_bindgen_func_elem_4774(arg0, arg1, arg2, arg3) {
-    wasm.__wasm_bindgen_func_elem_4774(arg0, arg1, addHeapObject(arg2), addHeapObject(arg3));
+function __wasm_bindgen_func_elem_4775(arg0, arg1, arg2, arg3) {
+    wasm.__wasm_bindgen_func_elem_4775(arg0, arg1, addHeapObject(arg2), addHeapObject(arg3));
 }
 
-function __wasm_bindgen_func_elem_4464(arg0, arg1, arg2) {
+function __wasm_bindgen_func_elem_4465(arg0, arg1, arg2) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
-        wasm.__wasm_bindgen_func_elem_4464(retptr, arg0, arg1, addHeapObject(arg2));
+        wasm.__wasm_bindgen_func_elem_4465(retptr, arg0, arg1, addHeapObject(arg2));
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         if (r1) {
@@ -1996,7 +1996,7 @@ async function __wbg_init(module_or_path, memory) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('Paintsane-mt-55d5c76b37755aa7_bg.wasm', import.meta.url);
+        module_or_path = new URL('Paintsane-mt-60d68f0648206b9d_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports(memory);
 
