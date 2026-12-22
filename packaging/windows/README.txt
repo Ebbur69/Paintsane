@@ -29,4 +29,11 @@ Added in this version:
 - Real brushes: oil, painting knives, gouache, watercolour, pastel,
   charcoal and wax crayon, with wet paint and impasto from pen pressure
 
+New in 1.2:
+- Paint from a reference in 12 styles, among them anime, oil and pixel art
+- Content-Aware Fill, healing brushes, CMYK print preview, curves, colour
+  balance and vibrance as adjustment layers, own fonts and better text
+- Ink, pencil and acrylic real brushes, and a Retro tab with over 40 brushes
+- Animation: frame strip, keyed motion, in-betweens and a sound track
+
 Problems or ideas: https://github.com/Ebbur69/Paintsane/issues

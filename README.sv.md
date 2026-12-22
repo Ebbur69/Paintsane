@@ -14,12 +14,37 @@ Paintsane är en **ändrad version av [GrazySAI](https://github.com/grazyping/Gr
 
 - **Webbläsare / iPad:** öppna https://ebbur69.github.io/Paintsane/. Välj *Dela → Lägg till på hemskärmen* på iPad, så startar det i helskärm som en app och fungerar utan internet.
 - **Windows:** ladda ner `Paintsane-windows.zip` under [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), packa upp den och starta `Paintsane.exe`. Med följer två extra program: **Paintsane-Studio** (penselverkstad: redigera en pensel, prova den på en testremsa och skicka den direkt till Paintsane) och **Paintsane-Convert** (konverterar många bilder eller 3D-modeller på en gång).
+- **Android:** ladda ner `Paintsane-android.apk` från samma sida och installera den.
 
-## Det nya i Paintsane
+## Nytt i 1.2
+
+**Måla av referens** (*Filter → Måla av referens…*): ge Paintsane en bild, så målar programmet av den på duken, drag för drag, med sina egna penslar. Det finns 12 stilar. Du kan välja pensel för varje steg, se en förhandsvisning och få varje steg på eget lager.
+
+![Samma två bilder målade av Paintsane i olika stilar](docs/whats-new-styles.jpg)
+
+**Animestil målad som riktig anime:** först platta färger med rena kanter, sedan skuggor och dagrar, konturer och till sist fina detaljer.
+
+![Animestilen steg för steg: platt färg, skuggor och dagrar, konturer, färdig](docs/whats-new-anime-steps.jpg)
+
+**Innehållsmedveten fyllning:** markera det du vill få bort, så fylls hålet med hjälp av bilden runt omkring. Det finns också två penslar för mindre fläckar: **Läkpensel** och **Fläckborttagning**.
+
+![En segelbåt markeras och tas bort, och vattnet fylls i](docs/whats-new-fill.jpg)
+
+**Fler riktiga penslar:** tusch, blyerts och akryl.
+
+![Drag med 21 riktiga penslar](docs/whats-new-real-brushes.jpg)
+
+**Dessutom:**
+- **Retro-flik** med över 40 penslar: Paintbrush, MacPaint, Kid Pix, PC-98, mangaraster med mera.
+- **Animering:** MP4 i webbläsaren och på iPad, bildremsa, rörelse med nycklar, mellanbilder och ljudspår.
+- **Tryckförhandsvisning (CMYK)**, bättre text med egna typsnitt och nya justeringslager.
+- **Snabbare i webbläsaren:** stora penslar använder alla processorkärnor från andra besöket.
+
+## Det här skiljer Paintsane från GrazySAI
 
 - Körs i webbläsaren och på iPad, med tryck och lutning från Apple Pencil. Fungerar utan internet.
 - Timelapse med ett tryck (GIF/MP4 på PC, GIF i webbläsaren).
-- **Riktiga penslar** (ny verktygsgrupp): olja med borst, palettknivar, gouache, akvarell, pastell, kol och vaxkrita. Färgen tar slut längs draget, våt färg blandas, tjock färg reser sig i relief efter pennans tryck, och akvarell flyter ut och torkar med mörka kanter.
+- **Riktiga penslar:** olja med borst, palettknivar, gouache, akryl, akvarell, pastell, kol, vaxkrita, tusch och blyerts. Färgen tar slut längs draget, våt färg blandas, tjock färg reser sig i relief efter pennans tryck, och akvarell flyter ut och torkar med mörka kanter.
 - Från GrazySAI 1.5.0: återställning efter krasch, säkrare sparande, snabbare verktyg och spritesheet-export.
 - Gråskalevy, pixelpenna med pixel perfect, penslar från en markering, text längs en båge och fyllning av en hel form.
 - En rad med dina senaste färger och penslar.

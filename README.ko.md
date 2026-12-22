@@ -15,6 +15,18 @@ Paintsane은 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10(MIT 라이
 - **브라우저 / iPad:** https://ebbur69.github.io/Paintsane/ 을 엽니다. iPad에서는 「공유 → 홈 화면에 추가」를 누르면 앱처럼 전체 화면으로 실행되고 오프라인에서도 쓸 수 있습니다.
 - **Windows:** [Releases](https://github.com/Ebbur69/Paintsane/releases/latest)에서 `Paintsane-windows.zip`을 내려받아 압축을 풀고 `Paintsane.exe`를 실행합니다.
 
+## 1.2의 새 기능
+
+**참고 이미지로 그리기**(필터 메뉴): Paintsane이 자체 브러시로 그림을 한 획씩 그립니다. 애니메이션, 유화, 수채화, 만화, 픽셀 아트 등 12가지 스타일이 있고, 단계마다 레이어를 나눌 수 있습니다.
+
+![Paintsane 1.2](docs/whats-new-styles.jpg)
+
+**내용 인식 채우기**과 복구 브러시: 지울 부분을 선택하면 주변 그림을 바탕으로 채웁니다.
+
+![내용 인식 채우기](docs/whats-new-fill.jpg)
+
+그 밖에: 리얼 브러시에 잉크·연필·아크릴 추가, 40가지가 넘는 레트로 브러시, 브라우저와 iPad에서 애니메이션 MP4 내보내기와 소리, CMYK 인쇄 미리보기, 내 글꼴 사용, 브라우저에서 더 빨라진 큰 브러시.
+
 ## Paintsane의 새 기능
 
 - 브라우저와 iPad에서 실행(Apple Pencil 필압·기울기 지원). 오프라인에서도 사용 가능.

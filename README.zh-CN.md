@@ -15,6 +15,18 @@ Paintsane 是 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MIT 许
 - **浏览器 / iPad：** 打开 https://ebbur69.github.io/Paintsane/。在 iPad 上点击「分享 → 添加到主屏幕」，即可像应用一样全屏启动，并可离线使用。
 - **Windows：** 从 [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) 下载 `Paintsane-windows.zip`，解压后运行 `Paintsane.exe`。
 
+## 1.2 版新功能
+
+**照参考图绘画**（滤镜菜单）：Paintsane 用自己的笔刷一笔一笔地画出图片，共 12 种风格，包括动漫、油画、水彩、漫画和像素画。每个步骤都可以放在单独的图层上。
+
+![Paintsane 1.2](docs/whats-new-styles.jpg)
+
+**内容感知填充** 和修复画笔：选中不想要的内容，空缺处会根据周围画面填补。
+
+![内容感知填充](docs/whats-new-fill.jpg)
+
+此外：真实笔刷新增墨水、铅笔和丙烯；40 多种复古笔刷；在浏览器和 iPad 上导出 MP4 动画并支持声音；CMYK 印刷预览；可使用自己的字体；浏览器中的大笔刷更快。
+
 ## Paintsane 的新功能
 
 - 可在浏览器和 iPad 上运行（支持 Apple Pencil 压感和倾斜），可离线使用。

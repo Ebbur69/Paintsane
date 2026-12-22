@@ -103,23 +103,28 @@ impl Cels {
         // shadow (1) and shine (2) shapes on the flat areas
         let mut kind = vec![0u32; w * h];
         for (i, &a) in area.iter().enumerate() {
+            kind[i] = a * 3;
             if parts[a as usize] > 1 {
                 continue;
             }
             let d = luma(clean.px[i]) - middle[a as usize];
-            kind[i] = a * 3 + if d < -0.05 { 1 } else if d > 0.07 { 2 } else { 0 };
+            kind[i] += if d < -0.05 { 1 } else if d > 0.07 { 2 } else { 0 };
         }
         let kind = without_specks(&kind, w, h, least * 2);
         let (ids, shapes) = components(&kind, w, h);
+        // (tidied up, a shape may reach a pixel into the area beside: that pixel is not its own)
+        let own = |i: usize| kind[i] / 3 == area[i];
         let mut acc = vec![([0.0f32; 3], 0.0f32); shapes];
         let mut crisp = vec![(0.0f32, 0.0f32); shapes];
         let reach = (2.0 * s).round().max(1.0) as usize;
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
-                let e = &mut acc[ids[i] as usize];
-                (0..3).for_each(|c| e.0[c] += clean.px[i][c]);
-                e.1 += 1.0;
+                if own(i) {
+                    let e = &mut acc[ids[i] as usize];
+                    (0..3).for_each(|c| e.0[c] += clean.px[i][c]);
+                    e.1 += 1.0;
+                }
                 for (j, a, b) in [(i + 1, (x.saturating_sub(reach), y), ((x + 1 + reach).min(w - 1), y)), (i + w, (x, y.saturating_sub(reach)), (x, (y + 1 + reach).min(h - 1)))] {
                     if (j == i + 1 && x + 1 >= w) || j >= w * h || ids[j] == ids[i] || area[j] != area[i] {
                         continue;
@@ -136,7 +141,7 @@ impl Cels {
         let mut lit = vec![([0.0f32; 3], 0.0f32); count];
         let mut of = vec![(0u32, 0u32); shapes];
         for (i, &id) in ids.iter().enumerate() {
-            of[id as usize] = (area[i], kind[i] % 3);
+            of[id as usize] = (kind[i] / 3, kind[i] % 3);
         }
         for (id, e) in acc.iter().enumerate() {
             let (a, t) = of[id];
@@ -155,14 +160,14 @@ impl Cels {
         for id in 0..shapes {
             let (a, t) = of[id];
             let edge = crisp[id].0 / crisp[id].1.max(1.0);
-            if t == 0 || flat[a as usize].is_none() || edge < 0.035 {
+            if t == 0 || acc[id].1 == 0.0 || flat[a as usize].is_none() || edge < 0.035 {
                 continue;
             }
             shade.push(acc[id].0.map(|v| v / acc[id].1.max(1.0)));
             shade_size.push(acc[id].1 as usize);
             place[id] = shade.len() as u32;
         }
-        let shape: Vec<u32> = ids.iter().map(|&i| place[i as usize]).collect();
+        let shape: Vec<u32> = ids.iter().enumerate().map(|(i, &id)| if own(i) { place[id as usize] } else { 0 }).collect();
         let room = room(&area, w, h);
         Cels { w, h, reference, clean, line, area, flat, size, shape, shade, shade_size, room, radii: radii(w, h, opts.brush_scale), s }
     }
@@ -1182,5 +1187,37 @@ mod tests {
         let long = strokes.iter().max_by_key(|s| s.points.len()).unwrap();
         let (a, b) = (&long.points[0], &long.points[long.points.len() - 1]);
         assert!((a.x - b.x).hypot(a.y - b.y) < 3.0 && a.pressure > 0.3);
+    }
+
+    /// Small shapes beside bright ones keep their own colour: an eye with its shine.
+    #[test]
+    fn areas_have_the_colour_most_of_them_has() {
+        let (w, h) = (1100usize, 1400usize);
+        let within = |i: usize, x: f32, y: f32, a: f32, b: f32| (((i % w) as f32 - x) / a).powi(2) + (((i / w) as f32 - y) / b).powi(2) < 1.0;
+        let eyes: Vec<(f32, f32)> = (0..12).map(|k| (150.0 + (k % 4) as f32 * 260.3, 200.0 + (k / 4) as f32 * 420.7)).collect();
+        let at = |i: usize| {
+            for (k, &(x, y)) in eyes.iter().enumerate() {
+                let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+                if within(i, x + side * 18.6, y - 30.4, 16.3 + k as f32 * 0.4, 21.0) {
+                    return [1.0; 3];
+                }
+                if within(i, x, y, 19.8 + k as f32 * 0.3, 31.5) {
+                    return [0.11, 0.05, 0.19];
+                }
+                if within(i, x, y, 49.0, 67.7) {
+                    let t = ((i / w) as f32 - y) / 135.0 + 0.5;
+                    return [0.23 + 0.7 * t, 0.12 + 0.54 * t, 0.36 + 0.5 * t];
+                }
+            }
+            [1.0, 0.89, 0.82]
+        };
+        // edges as a drawn picture has them: half and half
+        let px: Vec<[f32; 3]> = (0..w * h).map(|i| { let (a, b) = (at(i), at(if i % w + 1 < w { i + 1 } else { i })); [0, 1, 2].map(|c| (a[c] + b[c]) * 0.5) }).collect();
+        let c = Cels::new(Img { w, h, px }, &Options { style: crate::Style::Anime, ..Options::default() });
+        for (x, y) in eyes {
+            let i = (y + 12.0) as usize * w + x as usize;
+            let flat = c.flat[c.area[i] as usize].expect("a pupil is no gradient");
+            assert!(dist(flat, [0.11, 0.05, 0.19]) < 0.12, "{flat:?}");
+        }
     }
 }

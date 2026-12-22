@@ -7,6 +7,56 @@ Här står allt som Paintsane lägger till eller ändrar. Allt som GrazySAI reda
 penslarna som känns som SAI, lager, markeringar, linjaler, 3D-referens, insticksprogram och mer.
 Det står i [GrazySAI:s README](README.grazysai.md).
 
+## Nytt i 1.2
+
+![Samma bilder målade i olika stilar](docs/whats-new-styles.jpg)
+
+**Måla av referens** (*Filter → Måla av referens…*)
+- Målar av en bild på din duk, drag för drag, med programmets egna penslar. Du kan titta på, pausa, stoppa och ångra allt i ett steg.
+- **12 stilar:** olja, impressionism, akvarell, pointillism, blyerts, anime, oekaki, manga, pixelkonst, linjegrafik, kol och retro.
+- **Anime** målas som i en animefilm: platta färger med rena kanter, skuggor och dagrar som egna former, lite airbrush där bilden är mjuk, konturer längs mitten av de tecknade linjerna och fina detaljer sist. Målningen följer bilden noga: ett foto blir inte anime.
+- **Välj pensel för varje steg**, även riktiga penslar och retropenslar. Varje stil börjar med penslar som passar den.
+- **Förhandsvisning** målar en liten version först.
+- **Varje steg på eget lager**, så att du kan måla vidare mellan dem.
+- **Stil från bild**, fokuspunkt, färgharmoni och retropaletter (CGA, EGA, C64, Game Boy).
+- En tom duk får samma form som bilden.
+- Den sparar var den är och erbjuder sig att fortsätta efter en omstart.
+
+**Retuschering**
+- **Innehållsmedveten fyllning** (Filter-menyn): fyller markeringen med hjälp av bilden runt omkring.
+- **Läkpensel** (tar struktur från en plats du väljer) och **Fläckborttagning** (hittar den själv). Lägg till dem från menyn på en verktygsflik.
+
+**Riktiga penslar**
+- Nya: tusch (penna och pensel), blyerts (HB, 2B, 4B och färgpenna), rund och platt gouache och akryl.
+- Drag kan börja och sluta i en spets. Pennans tryck pressar ner borsten i stället för att ändra penselns storlek.
+- Tvätten efter varje drag går att stänga av, så att färgen stannar i penseln. Du kan också visa vilken färg som fortfarande är våt.
+- Välj underlag: duk, linne eller papper. Spara en pensel med dina inställningar som din egen.
+- Fliken finns med från början.
+
+**Retro-fliken** (finns med från början), med över 40 penslar
+- Former från Paintbrush, mönster från MacPaint, stämplar från Kid Pix, sprayburkar, oekakipenna och pixelpenna.
+- Rastertoner, dithering och linjemönster, fartlinjer och sandkorn från manga.
+- Mönster efter PC-98, MSX, C64, ZX Spectrum, CGA, text-tv och Apple II.
+
+**Animering**
+- **MP4-video i webbläsaren och på iPad**, med ljud. Inget extra program behövs.
+- En **bildremsa** under duken att bläddra i med fingret eller pennan.
+- **Rörelse med nycklar** för en hel teckning: läge, storlek, vridning och opacitet, med mjuk start och slut.
+- Loop, fram och tillbaka eller spela en gång. Håll en teckning i flera bildrutor.
+- **Ljudspår** för läppsynk, med vågen i tidslinjen (spelas upp i webbläsaren och på iPad).
+- Bakgrund och förgrund som syns i varje bildruta, och förslag på **mellanbilder**.
+
+**Färg, text och lager**
+- **Tryckförhandsvisning (CMYK)** med pappers- och bläckfärg, och varning för färger som inte går att trycka.
+- **Text:** justering, avstånd mellan bokstäver och rader, kerning, lagerstilar och egna typsnitt (TTF/OTF).
+- **Nya justeringslager:** kurvor, färgbalans och livfullhet.
+
+**Fart**
+- I webbläsaren använder stora penslar alla processorkärnor från andra besöket. Ett oljedrag på 1000 px gick från 1,7 till 0,6 sekunder på vår testdator.
+- Ångra fyller inte längre minnet på stora dukar i webbläsaren.
+- Alla mätpunkter från Apple Pencil används, inte bara en per skärmbild: jämnare snabba linjer.
+- Med mus beter sig penslarna som i SAI igen.
+
 ## Webbläsare och iPad
 
 - **Hela programmet körs i webbläsaren** (WebAssembly och WebGL), på
@@ -51,7 +101,7 @@ Det står i [GrazySAI:s README](README.grazysai.md).
 
 ## Riktiga penslar
 
-En ny verktygsgrupp, *Riktiga penslar* (högerklicka på en verktygsgrupps flik för att lägga till den). Bara de här penslarna har färgfysiken nedan. Allt annat målar som förut.
+En egen verktygsflik, *Riktiga penslar*. Bara de här penslarna har färgfysiken nedan. Allt annat målar som förut.
 
 - **Olja** med borst: rund, platt, filbert, kratta, solfjäder och torr pensel, plus en blandpensel och **gouache**. Penseln rymmer en mängd färg som tar slut längs draget, varje borststrå lämnar sitt eget spår, och förtunnad färg blir mer genomskinlig och plattare.
 - **Palettknivar:** slät, oljig, torr, kornig och fläck, plus en **skrapa**. Kniven skjuter färgen åt sidorna och till slutet av draget i stället för att bara släta ut den.

@@ -7,6 +7,69 @@ This page lists everything Paintsane adds or changes. Everything GrazySAI alread
 brushes, layers, selections, rulers, 3D reference, plugins and so on) is still there. See the
 [GrazySAI README](README.grazysai.md) for that.
 
+## New in 1.2
+
+![The same pictures painted in different styles](docs/whats-new-styles.jpg)
+
+**Paint from a reference** (*Filter → Paint from a reference…*)
+- Paints a picture on your canvas, stroke by stroke, with the program's own brushes. You can
+  watch, pause, stop, and undo it all in one step.
+- **12 styles:** oil, impressionism, watercolour, pointillism, pencil, anime, oekaki, manga,
+  pixel art, line art, charcoal and retro.
+- **Anime** is painted as cels: flat colours with clean edges, shadows and highlights as shapes
+  of their own, a little airbrush where the picture is soft, line art along the middle of the
+  drawn lines, and fine details last. It stays close to the picture: a photo does not turn into
+  anime.
+- **Choose the brush of every step**, also real brushes and retro brushes. Each style starts with
+  brushes that suit it.
+- **Preview** paints a small version first.
+- **Each step on its own layer**, so you can paint on between them.
+- **Style from a picture**, focus point, colour harmony, and retro palettes (CGA, EGA, C64, Game
+  Boy).
+- An empty canvas takes the shape of the picture.
+- It saves where it is, and offers to go on after a restart.
+
+**Retouching**
+- **Content-Aware Fill** (Filter menu): fills the selection from the picture around it.
+- **Healing brush** (takes texture from a place you choose) and **spot healing brush** (finds it
+  itself). Add them from the menu of a tool tab.
+
+**Real brushes**
+- New: ink (pen and brush), pencils (HB, 2B, 4B and coloured), round and flat gouache and acrylic.
+- Strokes can start and end in a point (*Soft ends*). Pen pressure presses the bristles down
+  instead of changing the brush size.
+- *Wash after each stroke* can be turned off, so that the paint stays in the brush. *Show wet
+  paint* shows what is still wet.
+- *Surface*: canvas, linen or paper. *Save as my own brush* keeps your settings.
+- The tab is there from the start.
+
+**Retro tab** (there from the start), with over 40 brushes
+- Paintbrush shapes, MacPaint patterns, Kid Pix stamps, spray cans, oekaki pen and pixel pen.
+- Screentones, dithering and line patterns, manga speed lines and sand grain.
+- Patterns after the PC-98, MSX, C64, ZX Spectrum, CGA, Teletext and Apple II.
+
+**Animation**
+- **MP4 video in the browser and on iPad**, with sound. No extra program is needed.
+- A **frame strip** under the canvas to flip through the frames with a finger or the pencil.
+- **Keyed motion** for a whole drawing: position, size, turn and opacity, with easing.
+- Loop, ping-pong or play once. Hold a drawing for several frames.
+- **Sound track** for lip sync, with its wave in the timeline (it plays in the browser and on
+  iPad).
+- Background and foreground drawings that show in every frame, and suggested **in-betweens**.
+
+**Colour, text and layers**
+- **Print preview (CMYK)** with paper and ink colour, and a warning for colours that cannot be
+  printed.
+- **Text:** alignment, letter and line spacing, kerning, layer styles and your own TTF/OTF fonts.
+- **New adjustment layers:** curves, colour balance and vibrance.
+
+**Speed**
+- In the browser, big brushes use all processor cores from the second visit on. A 1000 px oil
+  stroke went from 1.7 to 0.6 seconds on our test computer.
+- Undo no longer fills the memory on big canvases in the browser.
+- The Apple Pencil's every sample is used, not one per screen frame: smoother fast lines.
+- With a mouse the brushes behave as in SAI again.
+
 ## Browser and iPad
 
 - **The whole program runs in the browser** (WebAssembly and WebGL), at
@@ -51,7 +114,7 @@ brushes, layers, selections, rulers, 3D reference, plugins and so on) is still t
 
 ## Real brushes
 
-A new tool group, *Real brushes* (right-click a tool group tab to add it). Only these brushes
+A tool tab of its own, *Real brushes*. Only these brushes
 have the paint physics below. Everything else paints as before.
 
 - **Oil** with bristles: round, flat, filbert, rake, fan and dry brush, plus a blender and

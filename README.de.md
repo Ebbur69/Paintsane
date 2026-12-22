@@ -15,6 +15,18 @@ Paintsane ist eine **veränderte Version von [GrazySAI](https://github.com/grazy
 - **Browser / iPad:** öffne https://ebbur69.github.io/Paintsane/. Auf dem iPad *Teilen → Zum Home-Bildschirm*, dann startet es wie eine App im Vollbild und läuft auch offline.
 - **Windows:** lade `Paintsane-windows.zip` unter [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) herunter, entpacke es und starte `Paintsane.exe`.
 
+## Neu in 1.2
+
+**Nach Vorlage malen** (Menü *Filter*): Paintsane malt ein Bild Strich für Strich mit den eigenen Pinseln nach, in 12 Stilen, etwa Anime, Öl, Aquarell, Manga und Pixel-Art. Jeder Schritt kann auf einer eigenen Ebene liegen.
+
+![Paintsane 1.2](docs/whats-new-styles.jpg)
+
+**Inhaltsbasiertes Füllen** und Reparaturpinsel: Störendes auswählen, und die Lücke wird aus der Umgebung gefüllt.
+
+![Inhaltsbasiertes Füllen](docs/whats-new-fill.jpg)
+
+Außerdem: Tusche, Bleistifte und Acryl bei den echten Pinseln, ein Retro-Tab mit über 40 Pinseln, MP4-Export und Ton für Animationen im Browser und auf dem iPad, CMYK-Druckvorschau, eigene Schriften und schnellere große Pinsel im Browser.
+
 ## Neu in Paintsane
 
 - Läuft im Browser und auf dem iPad, mit Druck und Neigung des Apple Pencil. Funktioniert offline.

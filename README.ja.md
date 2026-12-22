@@ -15,6 +15,18 @@ Paintsane は [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MITラ�
 - **ブラウザ / iPad：** https://ebbur69.github.io/Paintsane/ を開きます。iPad では「共有 → ホーム画面に追加」で、アプリのように全画面で起動し、オフラインでも使えます。
 - **Windows：** [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) から `Paintsane-windows.zip` をダウンロードして展開し、`Paintsane.exe` を起動します。
 
+## 1.2 の新機能
+
+**参照から描く**（フィルタメニュー）：画像を Paintsane 自身のブラシで一筆ずつ描きます。アニメ、油彩、水彩、漫画、ドット絵など 12 種類のスタイルがあり、工程ごとにレイヤーを分けられます。
+
+![Paintsane 1.2](docs/whats-new-styles.jpg)
+
+**コンテンツに応じた塗りつぶし** と修復ブラシ：消したいものを選択すると、周りの絵をもとに埋めます。
+
+![コンテンツに応じた塗りつぶし](docs/whats-new-fill.jpg)
+
+そのほか：リアルブラシにインク・鉛筆・アクリルを追加、40 種類以上のレトロブラシ、ブラウザと iPad でのアニメーションの MP4 書き出しと音声、CMYK 印刷プレビュー、好きなフォントの読み込み、ブラウザでの大きなブラシの高速化。
+
 ## Paintsane の新機能
 
 - ブラウザと iPad で動作（Apple Pencil の筆圧と傾き）。オフラインでも使えます。

@@ -16253,7 +16253,7 @@ impl PaintApp {
         if self.show_about {
             let mut open = true;
             egui::Window::new(tr("О программе")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-                ui.label(trf("Paintsane {0} — изменённая версия GrazySAI от grazyping.", &[&env!("CARGO_PKG_VERSION")]));
+                ui.label(trf("Paintsane {0} — изменённая версия GrazySAI от grazyping.", &[&PAINTSANE_VERSION]));
                 ui.horizontal(|ui| {
                     ui.label(tr("Исходный код:"));
                     if ui.link("github.com/grazyping/GrazySAI").clicked() {
@@ -18219,6 +18219,9 @@ fn menu_item(label: &'static str, shortcut: &str) -> egui::Button<'static> {
 /// with this false their tab, menu entry and the autopaint option are gone, and tools made
 /// from them are taken out of the saved set.
 pub(crate) const REAL_BRUSHES: bool = true;
+
+/// Paintsane's own version, as its releases are named (Cargo's is that of the GrazySAI it follows).
+const PAINTSANE_VERSION: &str = "1.2";
 
 fn default_history_mb() -> u32 {
     match total_ram_mb() {

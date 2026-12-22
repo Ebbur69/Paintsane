@@ -26,7 +26,41 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 - **Android:** download `Paintsane-android.apk` from the same
   [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) page and install it.
 
-[![Paintsane in the browser: a painting with the brush, colour wheel, layers and tools](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+[![Paintsane in the browser: an anime portrait painted from a reference, with each step on its own layer](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
+
+## New in 1.2
+
+**Paint from a reference** (*Filter → Paint from a reference…*): give Paintsane a picture and it
+paints it on your canvas, stroke by stroke, with the program's own brushes. There are 12 styles.
+You can choose the brush of every step, preview the result first, and get each step on its own
+layer to paint on yourself.
+
+![The same two pictures painted by Paintsane in different styles: anime, oil, impressionism, pencil, manga, line art, pixel art, retro and watercolour](docs/whats-new-styles.jpg)
+
+**Anime style, painted the way anime is made:** flat colours with clean edges, then shadows and
+highlights as shapes of their own, a little airbrush, line art on top and fine details last.
+
+![The anime style step by step: flat colour, shadows and highlights, line art, finished](docs/whats-new-anime-steps.jpg)
+
+**Content-Aware Fill:** select something you want gone and the hole is filled from the picture
+around it. There are also two **healing brushes** for painting away smaller marks.
+
+![A sailing boat is selected and removed; the water behind it is filled in](docs/whats-new-fill.jpg)
+
+**More real brushes:** ink, pencils and acrylics join the oils, watercolours, gouache, pastel,
+charcoal and crayon.
+
+![Strokes of 21 real brushes, from oil and watercolour to ink, pencil and acrylic](docs/whats-new-real-brushes.jpg)
+
+**Also new**
+- **Retro tab** with over 40 brushes: Paintbrush and MacPaint patterns, Kid Pix stamps, PC-98
+  dithering, manga screentones and more.
+- **Animation:** MP4 export in the browser and on iPad, a frame strip to flip through, keyed
+  motion with easing, loop and ping-pong, in-betweens and a sound track for lip sync.
+- **Print preview (CMYK)** with a warning for colours that cannot be printed.
+- **Text:** alignment, letter and line spacing, layer styles and your own TTF/OTF fonts.
+- **Adjustment layers:** curves, colour balance and vibrance.
+- **Faster in the browser:** big brushes use all processor cores from the second visit.
 
 ## What Paintsane adds to GrazySAI
 
@@ -56,8 +90,7 @@ The highlights are below. **Everything that is new is listed in [CHANGES.md](CHA
 
 **Real brushes**
 
-A tool group of brushes that behave like real paint (right-click a tool group tab →
-*Real brushes*). The other brushes are not changed.
+A tool tab of brushes that behave like real paint, next to *Basic* and *Binary*. The other brushes are not changed.
 - **Oil** with bristles (round, flat, filbert, rake, fan, dry brush), a blender and **gouache**.
   The brush holds a load of paint that runs out along the stroke, and each bristle leaves its
   own track.
@@ -70,6 +103,7 @@ A tool group of brushes that behave like real paint (right-click a tool group ta
   paint. *Dry the layer* dries it all at once.
 - **Watercolour** (round, granulating): water carries the pigment and bleeds into wet paint
   nearby, dark edges form where it dries last, and pigment settles in the paper's grain.
+- **Acrylic, ink and pencils** (HB, 2B, 4B and coloured).
 - **Pastel, charcoal and wax crayon** that catch on the paper's grain and smudge.
 - Sliders for paint load, drying time, thinners, paint push, dark edge, granulation and flow.
 
@@ -88,6 +122,7 @@ A tool group of brushes that behave like real paint (right-click a tool group ta
 - PC: one tap gives a GIF or MP4 of how the picture was drawn. It can also record
   every drawing automatically.
 - Browser and iPad: a timelapse is kept while you draw and saved as a GIF with one tap.
+  Animations can be saved as MP4 there too.
 
 **Files**
 - Opens **`.procreate`** pictures with their layers, plus PSD, PNG, JPEG and TIFF. That is

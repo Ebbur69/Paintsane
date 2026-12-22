@@ -15,6 +15,18 @@ Paintsane es una **versión modificada de [GrazySAI](https://github.com/grazypin
 - **Navegador / iPad:** abre https://ebbur69.github.io/Paintsane/. En el iPad, toca *Compartir → Añadir a pantalla de inicio* y se abrirá a pantalla completa como una app, también sin conexión.
 - **Windows:** descarga `Paintsane-windows.zip` en [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), descomprímelo y abre `Paintsane.exe`.
 
+## Novedades de la versión 1.2
+
+**Pintar desde una referencia** (menú *Filtro*): Paintsane pinta una imagen trazo a trazo con sus propios pinceles, en 12 estilos, como anime, óleo, acuarela, manga y pixel art. Cada paso puede ir en su propia capa.
+
+![Paintsane 1.2](docs/whats-new-styles.jpg)
+
+**Relleno según contenido** y pinceles correctores: selecciona lo que sobra y el hueco se rellena con lo que hay alrededor.
+
+![Relleno según contenido](docs/whats-new-fill.jpg)
+
+Además: tinta, lápices y acrílico entre los pinceles reales, una pestaña retro con más de 40 pinceles, exportación MP4 y sonido para animaciones en el navegador y el iPad, vista previa de impresión CMYK, fuentes propias y pinceles grandes más rápidos en el navegador.
+
 ## Lo nuevo de Paintsane
 
 - Funciona en el navegador y en el iPad, con presión e inclinación del Apple Pencil. Funciona sin conexión.
