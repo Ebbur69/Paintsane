@@ -612,8 +612,8 @@ impl Painter {
         }
         adjust(&mut reference, &opts);
         // faces and fine drawing, seen before the picture is simplified
-        // (anime is taken apart into cels instead, and needs none of what follows)
-        let cels = opts.style == Style::Anime;
+        // (anime and manga are taken apart into cels instead, and need none of what follows)
+        let cels = matches!(opts.style, Style::Anime | Style::Manga);
         let (fine, focus) = if cels { (Vec::new(), Vec::new()) } else { (fine_map(&reference), focus_map(&reference, opts.focus.clamp(0.0, 1.0), opts.focus_point)) };
         if opts.style.painterly() && opts.style != Style::Pencil {
             simplify(&mut reference, opts.simplify.clamp(0.0, 1.0));
@@ -665,13 +665,11 @@ impl Painter {
             }
             Style::Manga => {
                 // the blacks filled, then the tones, then the ink on top
-                let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
-                if p.is_empty() {
-                    p.push(Stage::Flat(0));
-                }
-                p.push(Stage::Tones);
+                let (sw, sh, _) = cel::small(cw.max(1), ch.max(1));
+                let mut p: Vec<Stage> = (0..cel::radii(sw, sh, opts.brush_scale).len()).map(Stage::Cel).collect();
+                p.extend([Stage::Edges, Stage::Tones]);
                 if opts.edges {
-                    p.push(Stage::Lines);
+                    p.push(Stage::Ink);
                 }
                 p
             }
@@ -764,12 +762,7 @@ impl Painter {
                 p
             }
         };
-        let (poster, poster_fine) = match matches!(opts.style, Style::Oekaki | Style::Manga | Style::Retro).then(|| {
-            if opts.style == Style::Manga {
-                // the lines follow the colours' borders, though only black and white are painted
-                let colour = posterize(&reference, detail, 0).0;
-                return (manga_blacks(&reference, detail), colour);
-            }
+        let (poster, poster_fine) = match matches!(opts.style, Style::Oekaki | Style::Retro).then(|| {
             // oekaki: the few colours of a drawing board's palette
             let colours = if matches!(opts.style, Style::Oekaki | Style::Retro) && opts.palette == 0 { (9.0 + detail * 9.0) as usize } else { opts.palette };
             posterize(&reference, detail, colours)
@@ -826,7 +819,7 @@ impl Painter {
                 Stage::Cel(_) => Step::Flat,
                 Stage::Shade(_) => Step::Shade,
                 Stage::Glow(_) => Step::Glow,
-                Stage::Edges => Step::Shade,
+                Stage::Edges => self.edge_step(),
                 Stage::Touch(_) => Step::Accents,
                 Stage::Ink => Step::Lines,
                 Stage::Hatch(0) => Step::BlockIn,
@@ -835,10 +828,15 @@ impl Painter {
             .collect()
     }
 
+    /// The step the cels' edges are cleaned in: their last one.
+    fn edge_step(&self) -> Step {
+        if self.opts.style == Style::Manga { Step::Flat } else { Step::Shade }
+    }
+
     /// A new centre of interest (canvas pixels): the passes from now on put their detail there.
     pub fn set_focus(&mut self, x: f32, y: f32) {
         self.opts.focus_point = Some((x, y));
-        if self.opts.style == Style::Anime {
+        if matches!(self.opts.style, Style::Anime | Style::Manga) {
             return;
         }
         let strength = self.opts.focus.clamp(0.0, 1.0).max(0.5);
@@ -889,12 +887,13 @@ impl Painter {
                 self.cels();
                 let (strokes, size) = match (self.cels.as_deref(), stage) {
                     (Some(c), Stage::Touch(k)) => c.0.touches(k, &small, &self.opts),
+                    (Some(c), Stage::Ink) if self.opts.style == Style::Manga => c.0.outline(&self.opts),
                     (Some(c), Stage::Ink) => c.0.ink(&small, &self.opts),
                     (Some(c), _) => c.0.edges(&small),
                     _ => (Vec::new(), 1.0),
                 };
                 let step = match stage {
-                    Stage::Edges => Step::Shade,
+                    Stage::Edges => self.edge_step(),
                     Stage::Ink => Step::Lines,
                     _ => Step::Accents,
                 };
@@ -912,7 +911,8 @@ impl Painter {
             .cels
             .get_or_insert_with(|| {
                 let (w, h, _) = cel::small(reference.w, reference.h);
-                Box::new((cel::Cels::new(reference.shrink(w, h), opts), Vec::new()))
+                let small = reference.shrink(w, h);
+                Box::new((if opts.style == Style::Manga { cel::Cels::manga(small, opts) } else { cel::Cels::new(small, opts) }, Vec::new()))
             })
             .0
     }
@@ -1213,37 +1213,20 @@ impl Painter {
     /// Manga screentone: a grid of dots at 45°, each as big as the grey under it is dark; none
     /// where it is white or already black.
     fn tones(&mut self) -> Pass {
-        let (w, h) = (self.reference.w as f32, self.reference.h as f32);
+        let (w, h, _) = cel::small(self.reference.w, self.reference.h);
         let detail = self.opts.detail.clamp(0.0, 1.0);
-        let s = (w.max(h) / (110.0 + 90.0 * detail) * self.opts.brush_scale.clamp(0.3, 3.0)).max(3.0);
-        let seen = self.reference.blur((s * 0.5).round() as usize);
-        let rmax = s * 0.62;
-        let (lo, hi) = (BLACK, 0.86);
-        let mut strokes = Vec::new();
-        // the grid turned 45°: along u and v, each step s
-        let (c, sn) = (std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
-        let reach = (w + h) / s;
-        let mut v = -reach;
-        while v <= reach {
-            let mut u = -reach;
-            while u <= reach {
-                let x = (u * c - v * sn) * s + w * 0.5;
-                let y = (u * sn + v * c) * s + h * 0.5;
-                if x >= 0.0 && y >= 0.0 && x < w && y < h {
-                    let l = luma(seen.at(x, y));
-                    if l > lo && l < hi {
-                        // dot area = how dark, of the cell
-                        let cover = ((hi - l) / (hi - lo)).clamp(0.0, 1.0);
-                        let r = s * (cover / std::f32::consts::PI).sqrt();
-                        let pressure = (r / rmax).clamp(0.05, 1.0);
-                        strokes.push(PlannedStroke { points: vec![InputPoint { x, y, pressure }, InputPoint { x: x + 0.05, y, pressure }], rgb: [12, 12, 14] });
-                    }
-                }
-                u += 1.0;
-            }
-            v += 1.0;
-        }
-        Pass { fine: false, blend: 1.0, step: Step::Tones, kind: ToolKind::Pencil, size: rmax * 2.0, density: 1.0, strokes }
+        let step = (w.max(h) as f32 / (150.0 + 80.0 * detail) * self.opts.brush_scale.clamp(0.3, 3.0)).max(3.0);
+        let size = step * 0.9;
+        let strokes = self
+            .cels()
+            .dots(step)
+            .into_iter()
+            .map(|(x, y, r)| {
+                let pressure = (r * 2.0 / size).clamp(0.05, 1.0);
+                PlannedStroke { points: vec![InputPoint { x, y, pressure }, InputPoint { x: x + 0.05, y, pressure }], rgb: to_rgb(cel::INK) }
+            })
+            .collect();
+        self.full_size(Pass { fine: false, blend: 1.0, step: Step::Tones, kind: ToolKind::Pencil, size, density: 1.0, strokes })
     }
 
     /// The toned ground: broad soft strokes of a mid tone over everything. Watercolour and pencil
@@ -1655,8 +1638,7 @@ impl Painter {
     /// Anime: the line art. Lines run along the borders between the flat tones (where they differ
     /// enough), dark, tapering at both ends as an inked line does.
     fn lines(&mut self) -> Pass {
-        let shapes = if self.opts.style == Style::Manga { self.poster_fine.clone() } else { self.poster.clone() };
-        let Some(poster) = shapes else { return Pass { fine: false, blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
+        let Some(poster) = self.poster.clone() else { return Pass { fine: false, blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
         let (w, h) = (poster.w, poster.h);
         let detail = self.opts.detail.clamp(0.0, 1.0);
         let width = (w.max(h) as f32 / 650.0).clamp(1.4, 5.0) * (1.15 - 0.3 * detail) * self.opts.line_width.clamp(0.1, 5.0);
@@ -1767,7 +1749,7 @@ impl Painter {
             } else if self.opts.style == Style::Pencil {
                 // graphite, or for coloured pencils the colour, deep
                 if self.opts.colors == ColorMode::Full { [base[0] * 0.45, base[1] * 0.42, base[2] * 0.45] } else { [0.22, 0.22, 0.24] }
-            } else if matches!(self.opts.style, Style::Oekaki | Style::Manga | Style::LineArt) {
+            } else if matches!(self.opts.style, Style::Oekaki | Style::LineArt) {
                 // a plain black pen
                 [0.06, 0.05, 0.07]
             } else {
@@ -2327,7 +2309,9 @@ impl Pass {
                 b.params.spacing = 0.1;
             }
             (Style::Manga, _) if self.step == Step::Tones => {
-                // screentone: a round dot whose size is the pen's pressure
+                // screentone: a round dot whose size is the pen's pressure, black at one touch
+                b.params.sharpness = 1.0;
+                b.params.amplify = 1.0;
                 b.params.size_by_pressure = true;
                 b.params.density_by_pressure = false;
                 b.params.hardness = 1.0;
@@ -2376,7 +2360,7 @@ impl Pass {
             }
             (Style::Anime | Style::Manga, _) => {
                 // cels: hard edge, even colour, no taper
-                if matches!(self.step, Step::Flat | Step::Shade) && style == Style::Anime {
+                if matches!(self.step, Step::Flat | Step::Shade) {
                     // covering at once, as cel paint does: a short dab leaves nothing bare
                     b.params.sharpness = 1.0;
                     b.params.amplify = 1.0;
@@ -2938,18 +2922,6 @@ fn retro_dither() -> std::sync::Arc<paint_core::paper::PaperTexture> {
             std::sync::Arc::new(paint_core::paper::PaperTexture { width: N, height: N, gray })
         })
         .clone()
-}
-
-/// Below this lightness, manga fills solid black.
-const BLACK: f32 = 0.2;
-
-/// Manga's solid blacks: black where the picture is darkest, white paper elsewhere (the greys
-/// come later as screentone).
-fn manga_blacks(reference: &Img, detail: f32) -> Img {
-    let (w, h) = (reference.w, reference.h);
-    let smooth = reference.blur(((w.max(h) as f32) / (300.0 + 300.0 * detail)).round().max(1.0) as usize);
-    let px = smooth.px.iter().map(|c| if luma(*c) < BLACK { [0.05, 0.05, 0.06] } else { [1.0, 1.0, 1.0] }).collect();
-    Img { w, h, px }
 }
 
 /// Where the picture has fine drawing (eyes, a mouth, strands of hair, fingers), 0..1, and

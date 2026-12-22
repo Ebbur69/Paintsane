@@ -7,6 +7,11 @@ This page lists everything Paintsane adds or changes. Everything GrazySAI alread
 brushes, layers, selections, rulers, 3D reference, plugins and so on) is still there. See the
 [GrazySAI README](README.grazysai.md) for that.
 
+## After 1.2 (already in the browser version)
+
+- **Manga** in *Paint from a reference* is made anew: whole ink lines that follow the forms, solid
+  blacks, and black screentone dots that fade out softly. Photos work much better.
+
 ## New in 1.2
 
 ![The same pictures painted in different styles](docs/whats-new-styles.jpg)

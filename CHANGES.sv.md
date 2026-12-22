@@ -7,6 +7,11 @@ Här står allt som Paintsane lägger till eller ändrar. Allt som GrazySAI reda
 penslarna som känns som SAI, lager, markeringar, linjaler, 3D-referens, insticksprogram och mer.
 Det står i [GrazySAI:s README](README.grazysai.md).
 
+## Efter 1.2 (finns redan i webbversionen)
+
+- **Manga** i *Måla av referens* är omgjord: hela tuschlinjer som följer formerna, solida svarta
+  ytor och svarta rasterprickar som tonar ut mjukt. Foton fungerar mycket bättre.
+
 ## Nytt i 1.2
 
 ![Samma bilder målade i olika stilar](docs/whats-new-styles.jpg)

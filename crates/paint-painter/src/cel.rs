@@ -3,6 +3,10 @@
 //! soft airbrush where the picture has soft shading (cheeks, skies, glow), and the lines, in
 //! their own dark colours, drawn over it all.
 
+mod manga;
+
+pub(crate) use manga::INK;
+
 use crate::{dist, kmeans, luma, nearest, to_rgb, Img, InputPoint, Options, PlannedStroke};
 
 /// The picture taken apart into cels.
@@ -29,6 +33,8 @@ pub(crate) struct Cels {
     pub radii: Vec<f32>,
     /// A thousandth of the picture's longer side.
     s: f32,
+    /// Manga: how much of the paper the screentone covers at each pixel (anime: empty).
+    cover: Vec<f32>,
 }
 
 /// The size a picture is taken apart at, and how many times bigger the canvas is: the strokes are
@@ -169,7 +175,7 @@ impl Cels {
         }
         let shape: Vec<u32> = ids.iter().enumerate().map(|(i, &id)| if own(i) { place[id as usize] } else { 0 }).collect();
         let room = room(&area, w, h);
-        Cels { w, h, reference, clean, line, area, flat, size, shape, shade, shade_size, room, radii: radii(w, h, opts.brush_scale), s }
+        Cels { w, h, reference, clean, line, area, flat, size, shape, shade, shade_size, room, radii: radii(w, h, opts.brush_scale), s, cover: Vec::new() }
     }
 
     /// Whether a pixel lies in a soft gradient, not in a flat colour.
