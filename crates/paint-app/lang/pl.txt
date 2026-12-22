@@ -2104,3 +2104,6 @@ seed = ziarno
 Цветной карандаш = Kredka
 Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок. = Olej, akryl, gwasz, akwarela, pastel, węgiel, ołówek i tusz: farba kończy się pod koniec pociągnięcia, każdy włos ma swój odcień, płótno i papier chwytają farbę. Wszystko zrobione tutaj, bez cudzych obrazów.
 {0} (стиль) = {0} (styl)
+Тени и блики = Cienie i blaski
+Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме. = Cienie i blaski: osobne kształty o ostrej krawędzi na płaskim kolorze, jak w anime.
+Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими. = Miękkie światło: trochę aerografu tam, gdzie wzór zmienia się łagodnie – policzki, włosy, niebo. Krawędzie pozostają ostre.

@@ -2104,3 +2104,6 @@ seed = seme
 Цветной карандаш = Matita colorata
 Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок. = Olio, acrilico, gouache, acquerello, pastello, carboncino, matita e inchiostro: il colore finisce a fine tratto, ogni setola ha la sua tinta, tela e carta trattengono il colore. Tutto fatto qui, senza immagini altrui.
 {0} (стиль) = {0} (stile)
+Тени и блики = Ombre e luci
+Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме. = Ombre e luci: forme proprie dal bordo netto sopra il colore piatto, come negli anime.
+Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими. = Luce morbida: un po’ di aerografo dove il riferimento sfuma dolcemente: guance, capelli, cielo. I bordi restano netti.

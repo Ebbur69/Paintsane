@@ -2103,3 +2103,6 @@ seed = Startwert
 Цветной карандаш = Buntstift
 Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок. = Öl, Acryl, Gouache, Aquarell, Pastell, Kohle, Bleistift und Tusche: Die Farbe geht zum Strichende aus, jedes Haar hat seinen eigenen Ton, Leinwand und Papier nehmen die Farbe auf. Alles hier gemacht, ohne fremde Bilder.
 {0} (стиль) = {0} (Stil)
+Тени и блики = Schatten und Lichter
+Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме. = Schatten und Lichter: eigene Formen mit harter Kante über der flachen Farbe, wie im Anime.
+Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими. = Weiches Licht: etwas Airbrush, wo die Vorlage weich verläuft – Wangen, Haare, Himmel. Die Kanten bleiben scharf.

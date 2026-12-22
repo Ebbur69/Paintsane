@@ -2103,3 +2103,6 @@ seed = semilla
 Цветной карандаш = Lápiz de color
 Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок. = Óleo, acrílico, gouache, acuarela, pastel, carboncillo, lápiz y tinta: la pintura se agota al final del trazo, cada pelo tiene su tono, el lienzo y el papel atrapan la pintura. Todo hecho aquí, sin imágenes ajenas.
 {0} (стиль) = {0} (estilo)
+Тени и блики = Sombras y brillos
+Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме. = Sombras y brillos: formas propias de borde nítido sobre el color plano, como en el anime.
+Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими. = Luz suave: un poco de aerógrafo donde la referencia cambia con suavidad: mejillas, pelo, cielo. Los bordes siguen nítidos.

@@ -108,6 +108,8 @@ enum Sheet {
     Flat,
     Lines,
     Tones,
+    Shade,
+    Glow,
 }
 
 fn sheet_of(s: Step) -> Sheet {
@@ -121,6 +123,8 @@ fn sheet_of(s: Step) -> Sheet {
         Step::Flat => Sheet::Flat,
         Step::Lines => Sheet::Lines,
         Step::Tones => Sheet::Tones,
+        Step::Shade => Sheet::Shade,
+        Step::Glow => Sheet::Glow,
         Step::Sketch => Sheet::Sketch,
         Step::Values => Sheet::Values,
     }
@@ -137,6 +141,8 @@ fn explain(s: Step) -> &'static str {
         Step::Flat => tr("Заливка: ровные пятна немногих цветов, от больших к маленьким, как в аниме."),
         Step::Lines => tr("Контуры: линии по рисунку образца и по настоящим краям, тонкие на концах, как тушью."),
         Step::Pixels => tr("Пиксели: картина по сетке, немногими цветами, с тёмными краями, чтобы читалась."),
+        Step::Shade => tr("Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме."),
+        Step::Glow => tr("Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими."),
         Step::Tones => tr("Растр: серые тона точками разного размера, как скринтон в манге."),
         Step::Sketch => tr("Набросок: сначала крупные формы и контуры фигур, тонкими светлыми линиями. Краска потом ложится по нему, и местами он просвечивает."),
         Step::Values => tr("Тональный этюд: картина четырьмя тонами одной коричневой краски, чтобы свет и тень встали на место до цвета. В тенях он потом просвечивает."),
@@ -155,6 +161,8 @@ fn sheet_name(s: Sheet) -> &'static str {
         Sheet::Flat => tr("Заливка цветом"),
         Sheet::Lines => tr("Контуры"),
         Sheet::Tones => tr("Растр"),
+        Sheet::Shade => tr("Тени и блики"),
+        Sheet::Glow => tr("Мягкий свет"),
     }
 }
 
@@ -176,10 +184,10 @@ fn find_uid(layers: &[paint_core::Layer], uid: u64, path: &mut Vec<usize>) -> bo
 }
 
 /// The steps whose brush can be chosen (for `Step::Pixels` the brush's pattern is the dithering).
-const STEPS: usize = 11;
+const STEPS: usize = 13;
 
 const SLOT_STEPS: [Step; STEPS] =
-    [Step::Ground, Step::Sketch, Step::Values, Step::BlockIn, Step::Refine, Step::Soften, Step::Flat, Step::Tones, Step::Lines, Step::Accents, Step::Pixels];
+    [Step::Ground, Step::Sketch, Step::Values, Step::BlockIn, Step::Refine, Step::Soften, Step::Flat, Step::Tones, Step::Lines, Step::Accents, Step::Pixels, Step::Shade, Step::Glow];
 
 fn step_slot(s: Step) -> Option<usize> {
     SLOT_STEPS.iter().position(|k| *k == s)
@@ -193,7 +201,8 @@ fn steps_with(o: &Options) -> Vec<Step> {
         Style::LineArt => return vec![Step::Lines],
         Style::Pencil => vec![Step::BlockIn, Step::Refine],
         Style::Manga => vec![Step::Flat, Step::Tones],
-        Style::Anime | Style::Oekaki | Style::Retro => vec![Step::Flat, Step::Refine],
+        Style::Anime => vec![Step::Flat, Step::Shade, Step::Glow],
+        Style::Oekaki | Style::Retro => vec![Step::Flat, Step::Refine],
         _ => {
             let mut v = Vec::new();
             if o.ground != Ground::None {
@@ -219,6 +228,10 @@ fn steps_with(o: &Options) -> Vec<Step> {
         Style::Pencil | Style::Manga | Style::Anime | Style::Oekaki | Style::Retro if o.edges => v.push(Step::Lines),
         Style::Oil | Style::Impressionism | Style::Charcoal if o.edges => v.push(Step::Accents),
         _ => {}
+    }
+    if o.style == Style::Anime {
+        // eyes, strands and folds: always, and last of all
+        v.push(Step::Accents);
     }
     v
 }
@@ -272,7 +285,7 @@ fn style_brush(style: Style, step: Step, real: bool) -> &'static str {
     }
     let kind = match (style, step) {
         (_, Step::Pixels) => return "Дизеринг",
-        (_, Step::Ground | Step::Values) => AirBrush,
+        (_, Step::Ground | Step::Values | Step::Glow) => AirBrush,
         (_, Step::Soften) => Smudge,
         (Style::Oekaki, _) => Binary,
         (Style::Retro, Step::Refine | Step::Lines) => return "Перо оэкаки",
@@ -489,7 +502,8 @@ fn more_settings(ui: &mut egui::Ui, d: &mut Dialog) {
         ui.label(if o.style == Style::Pixel { tr("Размер пикселя") } else { tr("Размер кисти") });
         ui.add(egui::Slider::new(&mut o.brush_scale, 0.3..=3.0).logarithmic(true).fixed_decimals(1).suffix("×"));
         ui.end_row();
-        if painterly || matches!(o.style, Style::Anime | Style::Oekaki | Style::Manga | Style::Retro) {
+        // (anime's areas are filled right to their edges: no stroke length to choose)
+        if painterly || matches!(o.style, Style::Oekaki | Style::Manga | Style::Retro) {
             ui.label(tr("Длина мазков"));
             ui.add(egui::Slider::new(&mut o.stroke_length, 0.2..=3.0).fixed_decimals(1).suffix("×"));
             ui.end_row();
@@ -617,6 +631,8 @@ fn step_name(s: Step) -> &'static str {
         Step::Lines => tr("Контуры"),
         Step::Soften => tr("Смешивание"),
         Step::Tones => tr("Растр"),
+        Step::Shade => tr("Тени и блики"),
+        Step::Glow => tr("Мягкий свет"),
         Step::Sketch => tr("Набросок"),
         Step::Values => tr("Тональный этюд"),
     }
@@ -785,8 +801,9 @@ impl PaintApp {
                 egui::CollapsingHeader::new(tr("Ещё настройки")).id_salt("autopaint_more_h").show(ui, |ui| more_settings(ui, &mut self.autopaint_ui));
             });
             ui.add_space(4.0);
-            // the centre of interest: chosen by a tap, also while it paints
-            ui.horizontal_wrapped(|ui| {
+            // the centre of interest: chosen by a tap, also while it paints (a cel is even all over)
+            let even = self.autopaint_ui.opts.style == Style::Anime;
+            ui.add_enabled_ui(!even, |ui| ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Центр внимания"));
                 let d = &mut self.autopaint_ui;
                 let now = if d.picking_focus { tr("Нажмите на холст…").to_string() } else if d.focus_pick.is_some() { tr("Выбран").to_string() } else { tr("Авто").to_string() };
@@ -797,7 +814,7 @@ impl PaintApp {
                 if d.focus_pick.is_some() && ui.button(tr("Авто")).clicked() {
                     d.focus_pick = None;
                 }
-            });
+            }));
             if !self.doc.selection.is_empty() {
                 ui.label(egui::RichText::new(tr("Есть выделение: картина пишется только внутри него.")).small());
             }
@@ -996,7 +1013,9 @@ impl PaintApp {
     fn preview_start(&mut self) {
         let Some((rgba, rw, rh)) = self.autopaint_reference() else { return };
         let (w, h) = (self.doc.width as usize, self.doc.height as usize);
-        let pw = PREVIEW_W.min(w).max(8);
+        // (thin line art would vanish in the smallest one)
+        let wide = if self.autopaint_ui.opts.style == Style::Anime { PREVIEW_W * 2 } else { PREVIEW_W };
+        let pw = wide.min(w).max(8);
         let ph = (pw * h / w.max(1)).max(8);
         let scale = pw as f32 / w.max(1) as f32;
         let key = self.preview_key();
@@ -1550,6 +1569,50 @@ mod tests {
                 sc.spawn(move || {
                     for real in [false, true] {
                         paint_core::io::save_png(&out.join(format!("look-{style:?}-{real}.png")), n as u32, n as u32, &paint(style, real)).unwrap();
+                    }
+                });
+            }
+        });
+    }
+
+    /// Paints pictures of one's own, with the picture after every step:
+    /// `AP_PICS=<a.png;b.png> AP_STYLE=Anime AP_OUT=<folder> cargo test --release look_picture -- --ignored`
+    #[test]
+    #[ignore = "pictures to look at"]
+    fn look_picture() {
+        let out = std::path::PathBuf::from(std::env::var("AP_OUT").unwrap_or_else(|_| ".".into()));
+        let name = std::env::var("AP_STYLE").unwrap_or_else(|_| "Anime".into());
+        let style = STYLES.into_iter().find(|s| format!("{s:?}") == name).expect("AP_STYLE");
+        let Ok(pics) = std::env::var("AP_PICS") else { return };
+        std::thread::scope(|sc| {
+            for file in pics.split(';').map(std::path::PathBuf::from) {
+                let out = &out;
+                sc.spawn(move || {
+                    let (w, h, pic) = paint_core::io::load_image(&file).unwrap();
+                    let stem = file.file_stem().unwrap().to_string_lossy().into_owned();
+                    // AP_W: the canvas width, else the picture's (160 is the preview)
+                    let (rw, rh) = (w as usize, h as usize);
+                    let w = std::env::var("AP_W").ok().and_then(|v| v.parse().ok()).unwrap_or(w);
+                    let h = (rh * w as usize / rw).max(1) as u32;
+                    let mut painter = Painter::new(&pic, rw, rh, w as usize, h as usize, Options { style, ..default_opts() });
+                    let mut doc = paint_core::Document::new(w, h);
+                    let none: [Option<paint_brush::Brush>; STEPS] = Default::default();
+                    let steps = painter.steps();
+                    let mut at = Instant::now();
+                    while let Some(pass) = painter.next_pass(&doc.flatten()) {
+                        let thought = at.elapsed().as_millis();
+                        for s in &pass.strokes {
+                            let mut st = stroke_of(&pass, s, style, false, &none);
+                            s.points.iter().for_each(|p| st.add_point(*p));
+                            doc.live_finish(paint_core::LiveStroke::new(vec![0], st, s.rgb));
+                        }
+                        doc.clear_history();
+                        let k = painter.done();
+                        println!("{stem} {k} {:?}: {} strokes, planned in {thought} ms, painted in {} ms", pass.step, pass.strokes.len(), at.elapsed().as_millis() - thought);
+                        at = Instant::now();
+                        if steps.get(k) != Some(&pass.step) {
+                            paint_core::io::save_png(&out.join(format!("{stem}-{k:02}-{:?}.png", pass.step)), w, h, &doc.flatten()).unwrap();
+                        }
                     }
                 });
             }

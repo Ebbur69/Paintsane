@@ -2132,3 +2132,6 @@ seed = frö
 Тушь: перо = Tusch: penna
 Цветной карандаш = Färgpenna
 {0} (стиль) = {0} (stilens)
+Тени и блики = Skuggor och dagrar
+Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме. = Skuggor och dagrar: egna former med skarp kant ovanpå den platta färgen, som i anime.
+Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими. = Mjukt ljus: lite airbrush där referensen skiftar mjukt – kinder, hår, himmel. Kanterna förblir skarpa.

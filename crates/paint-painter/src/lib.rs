@@ -18,6 +18,8 @@
 //! with the brush it names (the app with its own brushes, live, so it can be watched and recorded),
 //! then hands back the canvas, from which the next pass is planned.
 
+mod cel;
+
 use paint_brush::ToolKind;
 use paint_core::InputPoint;
 
@@ -216,6 +218,18 @@ enum Stage {
     /// Pencil: one layer of hatching (0: the lightest tones, at 45°; each next layer at another
     /// angle, only where it is darker still).
     Hatch(usize),
+    /// Anime: the areas' flat colours, with the k-th brush of `cel::radii`.
+    Cel(usize),
+    /// Anime: the shadows and shines, with the k-th brush.
+    Shade(usize),
+    /// Anime: soft airbrush where the picture shades softly (0: the big brush).
+    Glow(usize),
+    /// Anime: the edges between areas made clean with a fine pen.
+    Edges,
+    /// Anime: the last fine touches, with the k-th pen (0: the widest).
+    Touch(usize),
+    /// Anime: the picture's own lines, inked.
+    Ink,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -337,11 +351,17 @@ pub enum Step {
     /// A value study before colour: the picture in four tones of one brown (a brunaille), so
     /// that light and dark sit right before the colours go on.
     Values,
+    /// Anime: the shadows and shines, as hard shapes over the flat colours.
+    Shade,
+    /// Anime: a little airbrush where the picture shades softly: cheeks, skies, a glow.
+    Glow,
 }
 
 /// One pass: strokes of one brush at one size.
 #[derive(Clone, Debug)]
 pub struct Pass {
+    /// A fine pen whose pressure is its width, not the step's usual brush.
+    pub fine: bool,
     pub step: Step,
     /// The kind of brush: the caller paints with its own brush of this kind.
     pub kind: ToolKind,
@@ -395,6 +415,28 @@ impl Img {
                     }
                 }
                 px.push(sum.map(|v| v / cnt));
+            }
+        }
+        Img { w, h, px }
+    }
+
+    /// The picture made smaller, each pixel the mean of those it covers.
+    fn shrink(&self, w: usize, h: usize) -> Img {
+        if (w, h) == (self.w, self.h) {
+            return self.clone();
+        }
+        let span = |i: usize, n: usize, of: usize| (i * of / n)..((i + 1) * of / n).max(i * of / n + 1).min(of);
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let (mut sum, mut n) = ([0.0f32; 3], 0.0f32);
+                for yy in span(y, h, self.h) {
+                    for c in &self.px[yy * self.w..][span(x, w, self.w)] {
+                        (0..3).for_each(|k| sum[k] += c[k]);
+                        n += 1.0;
+                    }
+                }
+                px.push(sum.map(|v| v / n.max(1.0)));
             }
         }
         Img { w, h, px }
@@ -551,6 +593,8 @@ pub struct Painter {
     coarse: Vec<[f32; 2]>,
     /// Pixel art: the pattern two colours are dithered with (`set_dither`).
     dither: Dither,
+    /// Anime: the picture taken apart, and the strokes planned for the step's smaller brushes.
+    cels: Option<Box<(cel::Cels, Vec<Vec<PlannedStroke>>)>>,
     /// The colours the palette can mix (empty: any colour).
     mixes: Vec<[f32; 3]>,
     rng: Rng,
@@ -568,8 +612,9 @@ impl Painter {
         }
         adjust(&mut reference, &opts);
         // faces and fine drawing, seen before the picture is simplified
-        let fine = fine_map(&reference);
-        let focus = focus_map(&reference, opts.focus.clamp(0.0, 1.0), opts.focus_point);
+        // (anime is taken apart into cels instead, and needs none of what follows)
+        let cels = opts.style == Style::Anime;
+        let (fine, focus) = if cels { (Vec::new(), Vec::new()) } else { (fine_map(&reference), focus_map(&reference, opts.focus.clamp(0.0, 1.0), opts.focus_point)) };
         if opts.style.painterly() && opts.style != Style::Pencil {
             simplify(&mut reference, opts.simplify.clamp(0.0, 1.0));
         }
@@ -630,7 +675,19 @@ impl Painter {
                 }
                 p
             }
-            Style::Anime | Style::Oekaki => {
+            Style::Anime => {
+                // as a cel is painted: flat colour, shadow shapes, a little soft light, the lines
+                let (sw, sh, _) = cel::small(cw.max(1), ch.max(1));
+                let n = cel::radii(sw, sh, opts.brush_scale).len();
+                let mut p: Vec<Stage> = (0..n).map(Stage::Cel).chain((0..n).map(Stage::Shade)).chain([Stage::Edges]).collect();
+                p.extend((0..4).map(Stage::Glow));
+                if opts.edges {
+                    p.push(Stage::Ink);
+                }
+                p.extend((0..4).map(Stage::Touch));
+                p
+            }
+            Style::Oekaki => {
                 // cels fill from big to a few pixels; no ground, no painterly refinement
                 let mut p: Vec<Stage> = (0..radii.len()).filter(|&k| radii[k] >= 2.5).map(Stage::Flat).collect();
                 if p.is_empty() {
@@ -707,21 +764,25 @@ impl Painter {
                 p
             }
         };
-        let (poster, poster_fine) = match matches!(opts.style, Style::Anime | Style::Oekaki | Style::Manga | Style::Retro).then(|| {
+        let (poster, poster_fine) = match matches!(opts.style, Style::Oekaki | Style::Manga | Style::Retro).then(|| {
             if opts.style == Style::Manga {
                 // the lines follow the colours' borders, though only black and white are painted
-                let colour = posterize(&reference, detail, 0, false).0;
+                let colour = posterize(&reference, detail, 0).0;
                 return (manga_blacks(&reference, detail), colour);
             }
             // oekaki: the few colours of a drawing board's palette
             let colours = if matches!(opts.style, Style::Oekaki | Style::Retro) && opts.palette == 0 { (9.0 + detail * 9.0) as usize } else { opts.palette };
-            posterize(&reference, detail, colours, opts.style == Style::Anime)
+            posterize(&reference, detail, colours)
         }) {
             Some((a, b)) => (Some(a), Some(b)),
             // watercolour, pencil, line art, charcoal: the washes' shapes, for the rims/lines
-            None if matches!(opts.style, Style::Watercolor | Style::Pencil | Style::LineArt | Style::Charcoal) => (Some(posterize(&reference, detail, 0, false).0), None),
+            None if matches!(opts.style, Style::Watercolor | Style::Pencil | Style::LineArt | Style::Charcoal) => (Some(posterize(&reference, detail, 0).0), None),
             None => (None, None),
         };
+        if cels {
+            let none = Vec::new;
+            return Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region: Vec::new(), region_turn: none(), region_fine: none(), region_tones: Vec::new(), room: none(), focus, coarse: Vec::new(), dither: Dither::Bayer, cels: None, mixes: Vec::new(), rng, slant };
+        }
         let mixes = if opts.style.painterly() { palette_mixes(opts.palette_paints.paints()) } else { Vec::new() };
         let (region, region_turn, region_size) = regions(&reference, &focus);
         let edge_soft = reference.blur((reference.w.max(reference.h) / 160).max(1));
@@ -735,7 +796,7 @@ impl Painter {
         }
         let region_tones = region_tones(&reference, &region, region_size.len());
         let coarse = flow_field(&reference, &region, region_size.len(), slant);
-        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, region_tones, room, focus, coarse, dither: Dither::Bayer, mixes, rng, slant }
+        Painter { reference, opts, radii, plan, next: 0, poster, poster_fine, fine, region, region_turn, region_fine, region_tones, room, focus, coarse, dither: Dither::Bayer, cels: None, mixes, rng, slant }
     }
 
     /// Pixel art: how colours are dithered (set before the first pass).
@@ -762,6 +823,12 @@ impl Painter {
                 Stage::Blend => Step::Soften,
                 Stage::Sketch => Step::Sketch,
                 Stage::Values => Step::Values,
+                Stage::Cel(_) => Step::Flat,
+                Stage::Shade(_) => Step::Shade,
+                Stage::Glow(_) => Step::Glow,
+                Stage::Edges => Step::Shade,
+                Stage::Touch(_) => Step::Accents,
+                Stage::Ink => Step::Lines,
                 Stage::Hatch(0) => Step::BlockIn,
                 Stage::Hatch(_) => Step::Refine,
             })
@@ -771,6 +838,9 @@ impl Painter {
     /// A new centre of interest (canvas pixels): the passes from now on put their detail there.
     pub fn set_focus(&mut self, x: f32, y: f32) {
         self.opts.focus_point = Some((x, y));
+        if self.opts.style == Style::Anime {
+            return;
+        }
         let strength = self.opts.focus.clamp(0.0, 1.0).max(0.5);
         self.focus = focus_map(&self.reference, strength, self.opts.focus_point);
     }
@@ -810,9 +880,98 @@ impl Painter {
             Stage::Hatch(k) => self.hatch(k),
             Stage::Detail => self.detail_pass(&canvas),
             Stage::Tones => self.tones(),
+            Stage::Cel(k) => self.cel_pass(k, Step::Flat),
+            Stage::Shade(k) => self.cel_pass(k, Step::Shade),
+            Stage::Glow(k) => self.glow(k, &canvas),
+            Stage::Edges | Stage::Touch(_) | Stage::Ink => {
+                let (w, h, _) = cel::small(self.reference.w, self.reference.h);
+                let small = canvas.shrink(w, h);
+                self.cels();
+                let (strokes, size) = match (self.cels.as_deref(), stage) {
+                    (Some(c), Stage::Touch(k)) => c.0.touches(k, &small, &self.opts),
+                    (Some(c), Stage::Ink) => c.0.ink(&small, &self.opts),
+                    (Some(c), _) => c.0.edges(&small),
+                    _ => (Vec::new(), 1.0),
+                };
+                let step = match stage {
+                    Stage::Edges => Step::Shade,
+                    Stage::Ink => Step::Lines,
+                    _ => Step::Accents,
+                };
+                self.full_size(Pass { fine: true, blend: 1.0, step, kind: ToolKind::Pencil, size, density: 1.0, strokes })
+            }
         };
         pass.blend = self.opts.blend.clamp(0.0, 4.0);
         Some(pass)
+    }
+
+    /// The picture taken apart into cels, when first asked for.
+    fn cels(&mut self) -> &cel::Cels {
+        let (reference, opts) = (&self.reference, &self.opts);
+        &self
+            .cels
+            .get_or_insert_with(|| {
+                let (w, h, _) = cel::small(reference.w, reference.h);
+                Box::new((cel::Cels::new(reference.shrink(w, h), opts), Vec::new()))
+            })
+            .0
+    }
+
+    /// Anime: one brush size of the flat colours or of the shadows.
+    fn cel_pass(&mut self, k: usize, step: Step) -> Pass {
+        self.cels();
+        let mut pass = Pass { fine: false, blend: 1.0, step, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() };
+        if let Some(c) = self.cels.as_deref_mut() {
+            if k == 0 {
+                c.1 = if step == Step::Flat { c.0.flats() } else { c.0.shades() };
+            }
+            pass.size = c.0.radii[k] * 2.0;
+            pass.strokes = std::mem::take(&mut c.1[k]);
+        }
+        self.full_size(pass)
+    }
+
+    /// A pass planned on the smaller picture (`cel::small`), as big as the canvas.
+    fn full_size(&self, mut pass: Pass) -> Pass {
+        let f = cel::small(self.reference.w, self.reference.h).2;
+        if f > 1.0 {
+            pass.size *= f;
+            for p in pass.strokes.iter_mut().flat_map(|s| &mut s.points) {
+                p.x *= f;
+                p.y *= f;
+            }
+        }
+        pass
+    }
+
+    /// Anime: airbrush where the picture, seen softly, is not yet the flat colours: a blush, the
+    /// light in hair, a sky's gradient. Only inside an area, clear of its edges, so they stay hard.
+    fn glow(&mut self, k: usize, canvas: &Img) -> Pass {
+        let (w, h, _) = cel::small(self.reference.w, self.reference.h);
+        let r = (w.max(h) as f32 / [14.0, 28.0, 60.0, 130.0][k]).max(3.0);
+        let mut pass = Pass { fine: false, blend: 1.0, step: Step::Glow, kind: ToolKind::AirBrush, size: r * 2.0, density: 0.3, strokes: Vec::new() };
+        let gap = r * 0.4;
+        let places = self.scatter(w as f32, h as f32, gap);
+        let c = self.cels();
+        let near = (r * 0.35).round().max(1.0) as usize;
+        let (want, have) = (c.clean.blur(near), canvas.shrink(w, h).blur(near));
+        let grad = want.gradient();
+        for (x, y) in places {
+            let i = (y as usize).min(h - 1) * w + (x as usize).min(w - 1);
+            let off = dist(want.px[i], have.px[i]);
+            // a flat colour stays flat but for what is plainly soft in it, as a blush
+            let least = if c.soft(i) { 0.008 } else if k < 3 { 0.03 } else { 1.0 };
+            if c.room[i] < r * 0.8 || !(least..0.3).contains(&off) {
+                continue;
+            }
+            // a short stroke along the shading, not across it
+            let [gx, gy] = grad[i];
+            let g = gx.hypot(gy);
+            let (dx, dy) = if g > 1e-5 { (-gy / g, gx / g) } else { (1.0, 0.0) };
+            let points = [-1.0f32, 0.0, 1.0].iter().map(|t| InputPoint { x: x + dx * t * r * 0.5, y: y + dy * t * r * 0.5, pressure: 1.0 }).collect();
+            pass.strokes.push(PlannedStroke { points, rgb: to_rgb(want.px[i]) });
+        }
+        self.full_size(pass)
     }
 
     /// Soften: a smudging brush drawn along the forms where the eye does not go, so edges
@@ -840,7 +999,7 @@ impl Painter {
             }
             y += r * 1.3;
         }
-        Pass { blend: 1.0, step: Step::Refine, kind: ToolKind::Pencil, size: r * 2.4, density: 0.45, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Refine, kind: ToolKind::Pencil, size: r * 2.4, density: 0.45, strokes }
     }
 
     /// Pencil hatching, layer `k`: parallel lines at the layer's angle, drawn only where the
@@ -928,7 +1087,7 @@ impl Painter {
             off += gap * (1.0 + self.rng.s() * 0.12);
         }
         let step = if k == 0 { Step::BlockIn } else { Step::Refine };
-        Pass { blend: 1.0, step, kind: ToolKind::Pencil, size: gap * 0.5, density: 0.7, strokes }
+        Pass { fine: false, blend: 1.0, step, kind: ToolKind::Pencil, size: gap * 0.5, density: 0.7, strokes }
     }
 
     /// Blending the block-in (after the stroke reconstruction work that models paint laid flat,
@@ -966,7 +1125,7 @@ impl Painter {
             }
             y += grid;
         }
-        Pass { blend: 1.0, step: Step::Soften, kind: ToolKind::Smudge, size: r * 1.8, density: 0.5, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Soften, kind: ToolKind::Smudge, size: r * 1.8, density: 0.5, strokes }
     }
 
     fn soften(&mut self, canvas: &Img) -> Pass {
@@ -991,7 +1150,7 @@ impl Painter {
             }
             y += r * 1.5;
         }
-        Pass { blend: 1.0, step: Step::Soften, kind: ToolKind::Smudge, size: r * 2.0, density: 0.55, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Soften, kind: ToolKind::Smudge, size: r * 2.0, density: 0.55, strokes }
     }
 
     /// The finest brush, only at the centre of interest and where the picture has fine drawing:
@@ -1048,7 +1207,7 @@ impl Painter {
             Style::Watercolor => ToolKind::Water,
             _ => ToolKind::Brush,
         };
-        Pass { blend: 1.0, step: Step::Refine, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Refine, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes }
     }
 
     /// Manga screentone: a grid of dots at 45°, each as big as the grey under it is dark; none
@@ -1084,7 +1243,7 @@ impl Painter {
             }
             v += 1.0;
         }
-        Pass { blend: 1.0, step: Step::Tones, kind: ToolKind::Pencil, size: rmax * 2.0, density: 1.0, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Tones, kind: ToolKind::Pencil, size: rmax * 2.0, density: 1.0, strokes }
     }
 
     /// The toned ground: broad soft strokes of a mid tone over everything. Watercolour and pencil
@@ -1111,7 +1270,7 @@ impl Painter {
                 row += 1;
             }
         }
-        Pass { blend: 1.0, step: Step::Ground, kind: ToolKind::AirBrush, size, density, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Ground, kind: ToolKind::AirBrush, size, density, strokes }
     }
 
     /// One paint pass with brush radius `radii[k]`.
@@ -1250,7 +1409,7 @@ impl Painter {
             Style::Pencil | Style::Pixel | Style::Anime | Style::Oekaki | Style::Manga | Style::LineArt => (if first { ToolKind::AirBrush } else { ToolKind::Pencil }, if first { 0.5 } else { 0.85 }),
         };
         let size = if self.opts.style == Style::Pointillism { (r * 1.7).max(1.0) } else { (r * 2.2).max(1.0) };
-        Pass { blend: 1.0, step: if first { Step::BlockIn } else { Step::Refine }, kind, size, density, strokes }
+        Pass { fine: false, blend: 1.0, step: if first { Step::BlockIn } else { Step::Refine }, kind, size, density, strokes }
     }
 
     /// A stroke from (x, y), as Hertzmann's: across the light change, bending with the form,
@@ -1453,7 +1612,7 @@ impl Painter {
     /// only where the cels are not yet right.
     fn flat_pass(&mut self, k: usize, canvas: &Img) -> Pass {
         let r = self.radii[k];
-        let Some(poster) = self.poster.clone() else { return Pass { blend: 1.0, step: Step::Flat, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
+        let Some(poster) = self.poster.clone() else { return Pass { fine: false, blend: 1.0, step: Step::Flat, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
         let grad = poster.blur((r * 0.25).round() as usize).gradient();
         let (w, h) = (poster.w, poster.h);
         let grid = r.max(1.0);
@@ -1490,14 +1649,14 @@ impl Painter {
         self.order_by_region(&mut keyed);
         keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
         let kind = if self.opts.style == Style::Oekaki { ToolKind::Binary } else { ToolKind::Pencil };
-        Pass { blend: 1.0, step: Step::Flat, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
+        Pass { fine: false, blend: 1.0, step: Step::Flat, kind, size: (r * 2.0).max(1.0), density: 1.0, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
     }
 
     /// Anime: the line art. Lines run along the borders between the flat tones (where they differ
     /// enough), dark, tapering at both ends as an inked line does.
     fn lines(&mut self) -> Pass {
         let shapes = if self.opts.style == Style::Manga { self.poster_fine.clone() } else { self.poster.clone() };
-        let Some(poster) = shapes else { return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
+        let Some(poster) = shapes else { return Pass { fine: false, blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: 1.0, density: 1.0, strokes: Vec::new() } };
         let (w, h) = (poster.w, poster.h);
         let detail = self.opts.detail.clamp(0.0, 1.0);
         let width = (w.max(h) as f32 / 650.0).clamp(1.4, 5.0) * (1.15 - 0.3 * detail) * self.opts.line_width.clamp(0.1, 5.0);
@@ -1641,19 +1800,19 @@ impl Painter {
         // line art: clean, smooth ink lines
         if line_art {
             let lw = (w.max(h) as f32 / 500.0).clamp(1.0, 4.0) * self.opts.line_width.clamp(0.1, 5.0);
-            return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: lw, density: 1.0, strokes };
+            return Pass { fine: false, blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: lw, density: 1.0, strokes };
         }
         // oekaki: an even pen of a few pixels, aliased
         let (kind, width) = if self.opts.style == Style::Oekaki { (ToolKind::Binary, (w.max(h) as f32 / 450.0).clamp(2.0, 6.0).round() * self.opts.line_width.clamp(0.3, 4.0)) } else { (ToolKind::Pencil, width) };
         if self.opts.style == Style::Pencil {
             // a pencil line: thin, a little grey, pressing harder along its middle
-            return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width * 0.85, density: 0.8, strokes };
+            return Pass { fine: false, blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width * 0.85, density: 0.8, strokes };
         }
         if self.opts.style == Style::Watercolor {
             // a soft, thin, see-through rim, not a drawn line
-            return Pass { blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width * 1.6, density: 0.4, strokes };
+            return Pass { fine: false, blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: width * 1.6, density: 0.4, strokes };
         }
-        Pass { blend: 1.0, step: Step::Lines, kind, size: width, density: 1.0, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Lines, kind, size: width, density: 1.0, strokes }
     }
 
     /// Pixel art: the picture on a coarse grid in a small palette; edges get a darker pixel, as
@@ -1766,7 +1925,7 @@ impl Painter {
                 gx = end + 1;
             }
         }
-        Pass { blend: 1.0, step: Step::Pixels, kind: ToolKind::Pencil, size: cell + 1.0, density: 1.0, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Pixels, kind: ToolKind::Pencil, size: cell + 1.0, density: 1.0, strokes }
     }
 
     /// Half the form's width at a point (`room_map`).
@@ -1987,7 +2146,7 @@ impl Painter {
         }
         keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
         // a broad soft brush, scrubbed in: masses, not strands
-        Pass { blend: 1.0, step: Step::Values, kind: ToolKind::AirBrush, size: r * 2.0, density: 0.7, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
+        Pass { fine: false, blend: 1.0, step: Step::Values, kind: ToolKind::AirBrush, size: r * 2.0, density: 0.7, strokes: keyed.into_iter().map(|(_, s)| s).collect() }
     }
 
     /// The underdrawing: the outlines of the big shapes (the picture posterized coarsely) and
@@ -1995,7 +2154,7 @@ impl Painter {
     /// shape is clear; drawn on the toned ground, under all the paint.
     fn sketch(&mut self) -> Pass {
         let detail = self.opts.detail.clamp(0.0, 1.0);
-        let coarse = posterize(&self.reference, (detail * 0.35).min(0.3), 0, false).0;
+        let coarse = posterize(&self.reference, (detail * 0.35).min(0.3), 0).0;
         // the line tracer, as for anime contours, on the coarse shapes
         let saved_style = self.opts.style;
         let saved_poster = self.poster.replace(coarse);
@@ -2088,7 +2247,7 @@ impl Painter {
             Style::Oil | Style::Impressionism => (ToolKind::Brush, (r * 2.0).max(self.radii.last().copied().unwrap_or(3.0) * 1.6)),
             _ => (ToolKind::Pencil, r * 2.0),
         };
-        Pass { blend: 1.0, step: Step::Accents, kind, size, density: 0.9, strokes }
+        Pass { fine: false, blend: 1.0, step: Step::Accents, kind, size, density: 0.9, strokes }
     }
 }
 
@@ -2149,6 +2308,12 @@ impl Pass {
                 b.params.density_by_pressure = true;
                 b.params.min_density = 0.3;
             }
+            (Style::Anime, ToolKind::AirBrush) => {
+                b.params.size_by_pressure = false;
+                b.params.density_by_pressure = false;
+                b.params.hardness = 0.0;
+                b.params.min_size = 1.0;
+            }
             (_, ToolKind::AirBrush) => {
                 b.params.hardness = 0.0;
                 b.params.min_size = 0.8;
@@ -2168,7 +2333,7 @@ impl Pass {
                 b.params.hardness = 1.0;
                 b.params.min_size = 0.0;
             }
-            (Style::Anime | Style::Manga, _) if self.step == Step::Lines => {
+            (Style::Anime | Style::Manga, _) if self.step == Step::Lines || self.fine => {
                 // an inking pen: thin at both ends, full in the middle
                 b.params.min_size = 0.15;
                 b.params.hardness = 1.0;
@@ -2211,6 +2376,11 @@ impl Pass {
             }
             (Style::Anime | Style::Manga, _) => {
                 // cels: hard edge, even colour, no taper
+                if matches!(self.step, Step::Flat | Step::Shade) && style == Style::Anime {
+                    // covering at once, as cel paint does: a short dab leaves nothing bare
+                    b.params.sharpness = 1.0;
+                    b.params.amplify = 1.0;
+                }
                 b.params.size_by_pressure = false;
                 b.params.density_by_pressure = false;
                 b.params.hardness = 1.0;
@@ -2587,125 +2757,7 @@ fn kmeans(px: &[[f32; 3]], k: usize) -> Vec<[f32; 3]> {
     centers
 }
 
-/// Anime's flat tones: the reference a little smoothed, in a small palette, with the specks
-/// (areas of a few pixels) taken by the tone around them.
-/// The most common id around each pixel ((2r+1)², ids below 64).
-fn mode_filter(idx: &[u8], w: usize, h: usize, r: i32) -> Vec<u8> {
-    let mut out = idx.to_vec();
-    for y in 0..h as i32 {
-        for x in 0..w as i32 {
-            let mut count = [0u8; 64];
-            for dy in -r..=r {
-                for dx in -r..=r {
-                    let (nx, ny) = ((x + dx).clamp(0, w as i32 - 1), (y + dy).clamp(0, h as i32 - 1));
-                    let v = idx[ny as usize * w + nx as usize] as usize;
-                    count[v.min(63)] = count[v.min(63)].saturating_add(1);
-                }
-            }
-            let best = count.iter().enumerate().max_by_key(|(_, c)| **c).map_or(0, |(i, _)| i);
-            out[y as usize * w + x as usize] = best as u8;
-        }
-    }
-    out
-}
-
-/// Anime cel shading: a few base colours (found by hue more than by lightness), and on each
-/// one shadow and one highlight, as an animator paints a character: lit colour, one shade, one
-/// shine. Where the picture is smooth shading (a sky) it stays smooth, as anime backgrounds.
-/// Returns the tidied cels and the untidied ones (every small shape kept).
-fn cel_shade(reference: &Img, detail: f32, colours: usize) -> (Img, Img) {
-    let (w, h) = (reference.w, reference.h);
-    let smooth = reference.blur(((w.max(h) as f32) / 500.0).round().max(1.0) as usize);
-    // base colours: hue and saturation count, lightness only a little
-    let feature = |c: [f32; 3]| {
-        let l = luma(c);
-        c.map(|v| (v - l) * 2.4 + l * 0.45)
-    };
-    let feats: Vec<[f32; 3]> = smooth.px.iter().map(|c| feature(*c)).collect();
-    let k = if colours > 0 { colours.min(16) } else { (4.0 + detail * 8.0) as usize };
-    let centres = kmeans(&feats, k);
-    let base = mode_filter(&feats.iter().map(|c| nearest(&centres, *c) as u8).collect::<Vec<_>>(), w, h, 2);
-    // the light: the picture's lightness, seen broadly (the shapes of shadow, not texture)
-    let light: Vec<f32> = reference.blur(((w.max(h) as f32) / 250.0).round().max(1.0) as usize).px.iter().map(|c| luma(*c)).collect();
-    let mut sum = vec![0.0f32; k];
-    let mut cnt = vec![0.0f32; k];
-    for (i, &b) in base.iter().enumerate() {
-        sum[b as usize] += light[i];
-        cnt[b as usize] += 1.0;
-    }
-    let mid: Vec<f32> = (0..k).map(|j| sum[j] / cnt[j].max(1.0)).collect();
-    // each pixel: shadow (0), lit (1) or shine (2) of its base colour
-    let tone: Vec<u8> = base
-        .iter()
-        .enumerate()
-        .map(|(i, &b)| {
-            let m = mid[b as usize];
-            let t = if light[i] < m - 0.06 { 0 } else if light[i] > m + 0.13 && light[i] > 0.55 { 2 } else { 1 };
-            b * 3 + t
-        })
-        .collect();
-    let tidy = mode_filter(&tone, w, h, 2);
-    // the colours: each cel the average of the picture under it; shadows cooler and a little
-    // deeper, shines lighter, so the three read as one colour lit
-    let mut acc = vec![([0.0f32; 3], 0.0f32); k * 3];
-    for (i, &t) in tidy.iter().enumerate() {
-        let a = &mut acc[t as usize];
-        for j in 0..3 {
-            a.0[j] += smooth.px[i][j];
-        }
-        a.1 += 1.0;
-    }
-    let lit: Vec<[f32; 3]> = (0..k)
-        .map(|j| {
-            let a = acc[j * 3 + 1];
-            if a.1 > 0.0 { a.0.map(|v| v / a.1) } else { drop_feature(centres[j]) }
-        })
-        .collect();
-    let cel: Vec<[f32; 3]> = (0..k * 3)
-        .map(|t| {
-            let (j, tn) = (t / 3, t % 3);
-            let a = acc[t];
-            let own = if a.1 > 0.0 { a.0.map(|v| v / a.1) } else { lit[j] };
-            match tn {
-                0 => {
-                    let l = lit[j];
-                    let deep = [l[0] * 0.74, l[1] * 0.72, l[2] * 0.84];
-                    [0, 1, 2].map(|c| (own[c] + deep[c]) * 0.5)
-                }
-                2 => own.map(|v| v + (1.0 - v) * 0.3),
-                _ => own,
-            }
-        })
-        .collect();
-    let grad = smooth.gradient();
-    let mag = Img { w, h, px: grad.iter().map(|g| { let m = g[0].hypot(g[1]); [m, m, m] }).collect() };
-    let busy = mag.blur(((w.max(h) as f32) / 60.0).round().max(2.0) as usize);
-    let paint = |ids: &[u8]| -> Img {
-        let px = ids
-            .iter()
-            .enumerate()
-            .map(|(i, &t)| {
-                let c = cel[t as usize];
-                let s = ((busy.px[i][0] - 0.006) / 0.012).clamp(0.0, 1.0);
-                let o = smooth.px[i];
-                [0, 1, 2].map(|j| o[j] + (c[j] - o[j]) * s)
-            })
-            .collect();
-        Img { w, h, px }
-    };
-    (paint(&tidy), paint(&tone))
-}
-
-/// Back from cel_shade's feature space to a colour, roughly.
-fn drop_feature(f: [f32; 3]) -> [f32; 3] {
-    let l = luma(f) / 0.45;
-    f.map(|v| (l + (v - luma(f)) / 2.4).clamp(0.0, 1.0))
-}
-
-fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> (Img, Img) {
-    if soft {
-        return cel_shade(reference, detail, colours);
-    }
+fn posterize(reference: &Img, detail: f32, colours: usize) -> (Img, Img) {
     let (w, h) = (reference.w, reference.h);
     let smooth = reference.blur(((w.max(h) as f32) / 500.0).round().max(1.0) as usize);
     // colour counts more than lightness: a yellow and a white of the same lightness stay apart
@@ -2739,24 +2791,7 @@ fn posterize(reference: &Img, detail: f32, colours: usize, soft: bool) -> (Img, 
             out[y as usize * w + x as usize] = best as u8;
         }
     }
-    // where the picture is smooth shading (a sky, a soft background) it stays smooth, as anime's
-    // painted backgrounds: only the busy parts (figures, drawn forms) become flat cels
-    let grad = smooth.gradient();
-    let mag = Img { w, h, px: grad.iter().map(|g| { let m = g[0].hypot(g[1]); [m, m, m] }).collect() };
-    let busy = mag.blur(((w.max(h) as f32) / 60.0).round().max(2.0) as usize);
-    let shade = |tones: &[u8]| -> Img {
-        let px = tones
-            .iter()
-            .enumerate()
-            .map(|(i, &k)| {
-                let cel = palette[k as usize];
-                let t = if soft { ((busy.px[i][0] - 0.006) / 0.012).clamp(0.0, 1.0) } else { 1.0 };
-                let c = smooth.px[i];
-                [0, 1, 2].map(|j| c[j] + (cel[j] - c[j]) * t)
-            })
-            .collect();
-        Img { w, h, px }
-    };
+    let shade = |tones: &[u8]| Img { w, h, px: tones.iter().map(|&k| palette[k as usize]).collect() };
     (shade(&out), shade(&idx))
 }
 

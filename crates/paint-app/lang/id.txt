@@ -2104,3 +2104,6 @@ seed = benih
 Цветной карандаш = Pensil warna
 Масло, акрил, гуашь, акварель, пастель, уголь, карандаш и тушь: краска кончается к концу мазка, у каждого волоска свой оттенок, холст и бумага ловят краску. Всё сделано здесь, без чужих картинок. = Minyak, akrilik, guas, cat air, pastel, arang, pensil, dan tinta: cat habis di akhir sapuan, tiap helai bulu punya rona sendiri, kanvas dan kertas menangkap cat. Semua dibuat di sini, tanpa gambar orang lain.
 {0} (стиль) = {0} (gaya)
+Тени и блики = Bayangan dan kilau
+Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме. = Bayangan dan kilau: bentuk tersendiri bertepi tajam di atas warna datar, seperti di anime.
+Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими. = Cahaya lembut: sedikit airbrush di tempat referensi berubah halus – pipi, rambut, langit. Tepinya tetap tajam.

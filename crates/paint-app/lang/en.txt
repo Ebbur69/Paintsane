@@ -2132,3 +2132,6 @@ seed = seed
 Тушь: перо = Ink: pen
 Цветной карандаш = Colored pencil
 {0} (стиль) = {0} (style)
+Тени и блики = Shadows and highlights
+Тени и блики: свои фигуры с резким краем поверх ровного цвета, как в аниме. = Shadows and highlights: shapes of their own with a hard edge over the flat colour, as in anime.
+Мягкий свет: немного аэрографа там, где образец меняется плавно — щёки, волосы, небо. Края остаются чёткими. = Soft light: a little airbrush where the reference shades softly – cheeks, hair, sky. The edges stay crisp.
