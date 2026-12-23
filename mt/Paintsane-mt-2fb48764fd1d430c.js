@@ -1560,7 +1560,7 @@ function __wbg_get_imports(memory) {
         },
         __wbindgen_generic_0000000000000008: function(arg0, arg1) {
             // Cast intrinsic for `Closure(Closure { owned: true, function: Function { arguments: [], shim_idx: 79, ret: Unit, inner_ret: Some(Unit) }, mutable: true }) -> Externref`.
-            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_7579);
+            const ret = makeMutClosure(arg0, arg1, __wasm_bindgen_func_elem_7578);
             return addHeapObject(ret);
         },
         __wbindgen_generic_0000000000000009: function(arg0) {
@@ -1607,8 +1607,8 @@ function __wbg_get_imports(memory) {
     };
 }
 
-function __wasm_bindgen_func_elem_7579(arg0, arg1) {
-    wasm.__wasm_bindgen_func_elem_7579(arg0, arg1);
+function __wasm_bindgen_func_elem_7578(arg0, arg1) {
+    wasm.__wasm_bindgen_func_elem_7578(arg0, arg1);
 }
 
 function __wasm_bindgen_func_elem_1153(arg0, arg1, arg2) {
@@ -1996,7 +1996,7 @@ async function __wbg_init(module_or_path, memory) {
     }
 
     if (module_or_path === undefined) {
-        module_or_path = new URL('Paintsane-mt-60d68f0648206b9d_bg.wasm', import.meta.url);
+        module_or_path = new URL('Paintsane-mt-2fb48764fd1d430c_bg.wasm', import.meta.url);
     }
     const imports = __wbg_get_imports(memory);
 
