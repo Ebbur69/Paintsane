@@ -802,7 +802,7 @@ impl PaintApp {
             });
             ui.add_space(4.0);
             // the centre of interest: chosen by a tap, also while it paints (a cel is even all over)
-            let even = matches!(self.autopaint_ui.opts.style, Style::Anime | Style::Manga);
+            let even = matches!(self.autopaint_ui.opts.style, Style::Anime | Style::Manga | Style::LineArt);
             ui.add_enabled_ui(!even, |ui| ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Центр внимания"));
                 let d = &mut self.autopaint_ui;
@@ -1014,7 +1014,7 @@ impl PaintApp {
         let Some((rgba, rw, rh)) = self.autopaint_reference() else { return };
         let (w, h) = (self.doc.width as usize, self.doc.height as usize);
         // (thin line art would vanish in the smallest one)
-        let wide = if matches!(self.autopaint_ui.opts.style, Style::Anime | Style::Manga) { PREVIEW_W * 2 } else { PREVIEW_W };
+        let wide = if matches!(self.autopaint_ui.opts.style, Style::Anime | Style::Manga | Style::LineArt) { PREVIEW_W * 2 } else { PREVIEW_W };
         let pw = wide.min(w).max(8);
         let ph = (pw * h / w.max(1)).max(8);
         let scale = pw as f32 / w.max(1) as f32;

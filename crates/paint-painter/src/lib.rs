@@ -612,8 +612,8 @@ impl Painter {
         }
         adjust(&mut reference, &opts);
         // faces and fine drawing, seen before the picture is simplified
-        // (anime and manga are taken apart into cels instead, and need none of what follows)
-        let cels = matches!(opts.style, Style::Anime | Style::Manga);
+        // (anime, manga and line art are taken apart into cels instead, and need none of what follows)
+        let cels = matches!(opts.style, Style::Anime | Style::Manga | Style::LineArt);
         let (fine, focus) = if cels { (Vec::new(), Vec::new()) } else { (fine_map(&reference), focus_map(&reference, opts.focus.clamp(0.0, 1.0), opts.focus_point)) };
         if opts.style.painterly() && opts.style != Style::Pencil {
             simplify(&mut reference, opts.simplify.clamp(0.0, 1.0));
@@ -698,8 +698,8 @@ impl Painter {
                 p
             }
             Style::LineArt => {
-                // only lines: contours first at a few weights, no fill at all
-                vec![Stage::Lines]
+                // only lines, found as manga's are; no fill at all
+                vec![Stage::Ink]
             }
             Style::Charcoal => {
                 // tonal shading with hatching on tinted paper, then soft accents
@@ -768,8 +768,8 @@ impl Painter {
             posterize(&reference, detail, colours)
         }) {
             Some((a, b)) => (Some(a), Some(b)),
-            // watercolour, pencil, line art, charcoal: the washes' shapes, for the rims/lines
-            None if matches!(opts.style, Style::Watercolor | Style::Pencil | Style::LineArt | Style::Charcoal) => (Some(posterize(&reference, detail, 0).0), None),
+            // watercolour, pencil, charcoal: the washes' shapes, for the rims/lines
+            None if matches!(opts.style, Style::Watercolor | Style::Pencil | Style::Charcoal) => (Some(posterize(&reference, detail, 0).0), None),
             None => (None, None),
         };
         if cels {
@@ -836,7 +836,7 @@ impl Painter {
     /// A new centre of interest (canvas pixels): the passes from now on put their detail there.
     pub fn set_focus(&mut self, x: f32, y: f32) {
         self.opts.focus_point = Some((x, y));
-        if matches!(self.opts.style, Style::Anime | Style::Manga) {
+        if matches!(self.opts.style, Style::Anime | Style::Manga | Style::LineArt) {
             return;
         }
         let strength = self.opts.focus.clamp(0.0, 1.0).max(0.5);
@@ -887,7 +887,7 @@ impl Painter {
                 self.cels();
                 let (strokes, size) = match (self.cels.as_deref(), stage) {
                     (Some(c), Stage::Touch(k)) => c.0.touches(k, &small, &self.opts),
-                    (Some(c), Stage::Ink) if self.opts.style == Style::Manga => c.0.outline(&self.opts),
+                    (Some(c), Stage::Ink) if matches!(self.opts.style, Style::Manga | Style::LineArt) => c.0.outline(&self.opts),
                     (Some(c), Stage::Ink) => c.0.ink(&small, &self.opts),
                     (Some(c), _) => c.0.edges(&small),
                     _ => (Vec::new(), 1.0),
@@ -912,7 +912,7 @@ impl Painter {
             .get_or_insert_with(|| {
                 let (w, h, _) = cel::small(reference.w, reference.h);
                 let small = reference.shrink(w, h);
-                Box::new((if opts.style == Style::Manga { cel::Cels::manga(small, opts) } else { cel::Cels::new(small, opts) }, Vec::new()))
+                Box::new((if matches!(opts.style, Style::Manga | Style::LineArt) { cel::Cels::manga(small, opts) } else { cel::Cels::new(small, opts) }, Vec::new()))
             })
             .0
     }
@@ -1749,7 +1749,7 @@ impl Painter {
             } else if self.opts.style == Style::Pencil {
                 // graphite, or for coloured pencils the colour, deep
                 if self.opts.colors == ColorMode::Full { [base[0] * 0.45, base[1] * 0.42, base[2] * 0.45] } else { [0.22, 0.22, 0.24] }
-            } else if matches!(self.opts.style, Style::Oekaki | Style::LineArt) {
+            } else if self.opts.style == Style::Oekaki {
                 // a plain black pen
                 [0.06, 0.05, 0.07]
             } else {
@@ -1759,30 +1759,14 @@ impl Painter {
         }
         // the traced bits joined into whole lines, as one pen stroke would draw them
         let paths = join_lines(paths, (w.max(h) as f32 / 250.0).clamp(3.0, 8.0));
-        let line_art = self.opts.style == Style::LineArt;
-        let min_len = if line_art { min_len.max(10) } else { min_len };
         let mut strokes = Vec::new();
         for (path, ink) in paths {
             if path.len() < min_len {
                 continue;
             }
             let pts = smooth_line(&path);
-            let pts = if line_art {
-                smooth_bezier(&pts, 1.5)
-            } else {
-                pts
-            };
-            let points = if line_art {
-                pressure_curvature(&pts, width)
-            } else {
-                pressure_along(&pts, width)
-            };
+            let points = pressure_along(&pts, width);
             strokes.push(PlannedStroke { points, rgb: to_rgb(ink) });
-        }
-        // line art: clean, smooth ink lines
-        if line_art {
-            let lw = (w.max(h) as f32 / 500.0).clamp(1.0, 4.0) * self.opts.line_width.clamp(0.1, 5.0);
-            return Pass { fine: false, blend: 1.0, step: Step::Lines, kind: ToolKind::Pencil, size: lw, density: 1.0, strokes };
         }
         // oekaki: an even pen of a few pixels, aliased
         let (kind, width) = if self.opts.style == Style::Oekaki { (ToolKind::Binary, (w.max(h) as f32 / 450.0).clamp(2.0, 6.0).round() * self.opts.line_width.clamp(0.3, 4.0)) } else { (ToolKind::Pencil, width) };
@@ -2317,7 +2301,7 @@ impl Pass {
                 b.params.hardness = 1.0;
                 b.params.min_size = 0.0;
             }
-            (Style::Anime | Style::Manga, _) if self.step == Step::Lines || self.fine => {
+            (Style::Anime | Style::Manga | Style::LineArt, _) if self.step == Step::Lines || self.fine => {
                 // an inking pen: thin at both ends, full in the middle
                 b.params.min_size = 0.15;
                 b.params.hardness = 1.0;
@@ -3020,80 +3004,6 @@ fn smooth_line(path: &[(f32, f32)]) -> Vec<(f32, f32)> {
     out
 }
 
-fn smooth_bezier(path: &[(f32, f32)], spacing: f32) -> Vec<(f32, f32)> {
-    if path.len() < 3 {
-        return path.to_vec();
-    }
-    let avg = smooth_line(path);
-    if avg.len() < 3 {
-        return avg;
-    }
-    let n = avg.len();
-    let mut out = vec![avg[0]];
-    for i in 0..n - 1 {
-        let p0 = avg[i];
-        let p3 = avg[(i + 1).min(n - 1)];
-        let t0 = if i == 0 {
-            (avg[1].0 - avg[0].0, avg[1].1 - avg[0].1)
-        } else {
-            ((avg[i + 1].0 - avg[i - 1].0) * 0.5, (avg[i + 1].1 - avg[i - 1].1) * 0.5)
-        };
-        let j = i + 1;
-        let t1 = if j >= n - 1 {
-            (avg[n - 1].0 - avg[n - 2].0, avg[n - 1].1 - avg[n - 2].1)
-        } else {
-            ((avg[j + 1].0 - avg[j - 1].0) * 0.5, (avg[j + 1].1 - avg[j - 1].1) * 0.5)
-        };
-        let seg_len = ((p3.0 - p0.0).powi(2) + (p3.1 - p0.1).powi(2)).sqrt();
-        let steps = (seg_len / spacing).ceil().max(2.0) as usize;
-        for s in 1..=steps {
-            let t = s as f32 / steps as f32;
-            let t2 = t * t;
-            let t3 = t2 * t;
-            let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
-            let h10 = t3 - 2.0 * t2 + t;
-            let h01 = -2.0 * t3 + 3.0 * t2;
-            let h11 = t3 - t2;
-            let x = h00 * p0.0 + h10 * t0.0 + h01 * p3.0 + h11 * t1.0;
-            let y = h00 * p0.1 + h10 * t0.1 + h01 * p3.1 + h11 * t1.1;
-            out.push((x, y));
-        }
-    }
-    out
-}
-
-fn pressure_curvature(pts: &[(f32, f32)], _r: f32) -> Vec<InputPoint> {
-    if pts.len() < 2 {
-        return pts.iter().map(|&(x, y)| InputPoint { x, y, pressure: 0.7 }).collect();
-    }
-    let n = pts.len();
-    let mut curvatures = vec![0.0f32; n];
-    for i in 1..n - 1 {
-        let (ax, ay) = (pts[i].0 - pts[i - 1].0, pts[i].1 - pts[i - 1].1);
-        let (bx, by) = (pts[i + 1].0 - pts[i].0, pts[i + 1].1 - pts[i].1);
-        let cross = (ax * by - ay * bx).abs();
-        let la = (ax * ax + ay * ay).sqrt().max(0.001);
-        let lb = (bx * bx + by * by).sqrt().max(0.001);
-        curvatures[i] = cross / (la * lb);
-    }
-    // smooth curvatures
-    let mut smooth = curvatures.clone();
-    for i in 2..n.saturating_sub(2) {
-        smooth[i] = (curvatures[i - 2] + curvatures[i - 1] + curvatures[i] + curvatures[i + 1] + curvatures[i + 2]) / 5.0;
-    }
-    let total = n.max(2) as f32 - 1.0;
-    pts.iter()
-        .enumerate()
-        .map(|(i, &(x, y))| {
-            let t = i as f32 / total;
-            let taper = (t * std::f32::consts::PI).sin();
-            let curv_boost = (smooth[i] * 3.0).min(0.3);
-            let pressure = (0.45 + 0.35 * taper + curv_boost).clamp(0.15, 1.0);
-            InputPoint { x, y, pressure }
-        })
-        .collect()
-}
-
 /// The picture's areas, as a painter sees them: colours found by k-means on the softened
 /// picture, each connected patch of one colour an area. Each area's turn (0..1): big areas
 /// first, and those far from the centre of interest before those near it (background before
@@ -3440,6 +3350,31 @@ mod tests {
             }
         }
         assert_eq!(n, p.passes());
+    }
+
+    /// Line Art is one pass of lines along a shape's edge, with nothing painted inside it, and a
+    /// black shape gets its outline too.
+    #[test]
+    fn line_art_is_only_outlines() {
+        let (w, h) = (400usize, 300usize);
+        for shape in [[30u8, 160, 60, 255], [0, 0, 0, 255]] {
+            let img: Vec<u8> = (0..w * h).flat_map(|i| if ((i % w) as f32 - 200.0).hypot((i / w) as f32 - 150.0) < 80.0 { shape } else { [240, 240, 240, 255] }).collect();
+            let mut p = Painter::new(&img, w, h, w, h, Options { style: Style::LineArt, ..Options::default() });
+            let canvas = vec![255u8; w * h * 4];
+            let pass = p.next_pass(&canvas).unwrap();
+            assert!(p.next_pass(&canvas).is_none());
+            let points: Vec<_> = pass.strokes.iter().flat_map(|s| s.points.iter()).collect();
+            assert!(!points.is_empty());
+            for q in &points {
+                let r = (q.x - 200.0).hypot(q.y - 150.0);
+                assert!((r - 80.0).abs() < 6.0, "a line {r} px from the middle");
+            }
+            for k in 0..36 {
+                let (s, c) = (k as f32 * 10.0).to_radians().sin_cos();
+                let (x, y) = (200.0 + c * 80.0, 150.0 + s * 80.0);
+                assert!(points.iter().any(|q| (q.x - x).hypot(q.y - y) < 15.0), "no line at {}°", k * 10);
+            }
+        }
     }
 }
 

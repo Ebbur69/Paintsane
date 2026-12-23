@@ -11,6 +11,8 @@ Det står i [GrazySAI:s README](README.grazysai.md).
 
 - **Manga** i *Måla av referens* är omgjord: hela tuschlinjer som följer formerna, solida svarta
   ytor och svarta rasterprickar som tonar ut mjukt. Foton fungerar mycket bättre.
+- **Linjegrafik** i *Måla av referens* ritar med samma nya linjer: hela och rena, inte uppdelade
+  i korta streck.
 
 ## Nytt i 1.2
 

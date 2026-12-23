@@ -11,6 +11,8 @@ brushes, layers, selections, rulers, 3D reference, plugins and so on) is still t
 
 - **Manga** in *Paint from a reference* is made anew: whole ink lines that follow the forms, solid
   blacks, and black screentone dots that fade out softly. Photos work much better.
+- **Line Art** in *Paint from a reference* draws with the same new lines: whole and clean, not
+  broken into short dashes.
 
 ## New in 1.2
 
