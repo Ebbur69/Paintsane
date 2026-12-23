@@ -3426,7 +3426,6 @@ pub struct StyleHints {
     pub detail: f32,
     pub stroke_length: f32,
     pub color_jitter: f32,
-    pub freedom: f32,
 }
 
 /// Reads `StyleHints` from a picture (RGBA, `w`×`h`), at about 256 px across.
@@ -3461,7 +3460,6 @@ pub fn style_hints(rgba: &[u8], w: usize, h: usize) -> StyleHints {
         detail: ((mean_grad - 0.012) / 0.025).clamp(0.2, 1.0),
         stroke_length: (0.7 + (coherence - 0.65) / 0.25 * 0.9).clamp(0.6, 1.7),
         color_jitter: (noise / 0.025).clamp(0.5, 1.6),
-        freedom: ((0.85 - coherence) * 2.0).clamp(0.0, 0.5),
     }
 }
 

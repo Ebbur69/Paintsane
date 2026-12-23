@@ -199,8 +199,8 @@ mod tests {
         let t = paint_core::paper::texture_of("brushtex", &n).unwrap();
         assert_eq!((t.gray[0], t.gray[1]), (0, 255));
         assert_eq!(create(Kind::Texture, "проба/1", 4, 4, &rgba, ImageType::Alpha).unwrap(), "проба_1 2");
-        // the folder is shared by the whole process: a test beside this one may add its tones
-        let items = || Kind::Texture.items().into_iter().filter(|n| !n.starts_with("Tone ")).collect::<Vec<_>>();
+        // the folder is shared by the whole process: a test beside this one may add its screens
+        let items = || Kind::Texture.items().into_iter().filter(|n| n.starts_with("проба") || n.starts_with("друг")).collect::<Vec<_>>();
         let r = rename(Kind::Texture, "проба_1 2", "другое").unwrap();
         assert_eq!(items(), vec!["другое".to_string(), "проба_1".to_string()]);
         delete(Kind::Texture, &r).unwrap();

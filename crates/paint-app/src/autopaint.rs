@@ -920,7 +920,8 @@ impl PaintApp {
                 o.detail = h.detail;
                 o.stroke_length = h.stroke_length;
                 o.color_jitter = h.color_jitter;
-                o.freedom = h.freedom;
+                // a style is borrowed, the motif is not: freedom would bend its shapes, faces too
+                o.freedom = 0.0;
             }
         }
         if let Some((rw, rh)) = fit_canvas {

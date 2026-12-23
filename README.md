@@ -28,17 +28,15 @@ made by or connected to the GrazySAI author or to SYSTEMAX (PaintTool SAI).
 
 [![Paintsane in the browser: an anime portrait painted from a reference, with each step on its own layer](docs/paintsane-screenshot.jpg)](https://ebbur69.github.io/Paintsane/)
 
-## After 1.2 (already in the browser version)
+## New in 1.3
 
 **Manga and Line Art, made anew:** whole, clean ink lines that follow the forms. Manga adds solid
 blacks and screentone dots that fade out softly.
 
 ![Two pictures and the same two in the new Manga and Line Art styles](docs/whats-new-manga.jpg)
 
-**A style picture that keeps the eyes:** when you borrow the colours of another picture, whites now
-stay white, lines stay black, and flat areas stay clean.
-
-*The Windows and Android downloads are still version 1.2 and do not have these changes yet.*
+**A style picture that keeps the eyes:** when you borrow the style of another picture, your shapes
+are no longer bent, whites stay white, lines stay black, and flat areas stay clean.
 
 ## New in 1.2
 

@@ -221,7 +221,6 @@ fn paint(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         opts.detail = hints.detail;
         opts.stroke_length = hints.stroke_length;
         opts.color_jitter = hints.color_jitter;
-        opts.freedom = hints.freedom;
     }
     for kv in std::env::var("PAINT_OPTS").unwrap_or_default().split(',') {
         let Some((k, v)) = kv.split_once('=') else { continue };

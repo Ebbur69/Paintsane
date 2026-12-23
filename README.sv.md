@@ -16,15 +16,13 @@ Paintsane är en **ändrad version av [GrazySAI](https://github.com/grazyping/Gr
 - **Windows:** ladda ner `Paintsane-windows.zip` under [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), packa upp den och starta `Paintsane.exe`. Med följer två extra program: **Paintsane-Studio** (penselverkstad: redigera en pensel, prova den på en testremsa och skicka den direkt till Paintsane) och **Paintsane-Convert** (konverterar många bilder eller 3D-modeller på en gång).
 - **Android:** ladda ner `Paintsane-android.apk` från samma sida och installera den.
 
-## Efter 1.2 (finns redan i webbversionen)
+## Nytt i 1.3
 
 **Manga och Linjegrafik är omgjorda:** hela, rena tuschlinjer som följer formerna. Manga har dessutom solida svarta ytor och rasterprickar som tonar ut mjukt.
 
 ![Två bilder och samma två i de nya stilarna Manga och Linjegrafik](docs/whats-new-manga.jpg)
 
-**Stilbilden bevarar ögonen:** när du lånar färger från en annan bild förblir vitt vitt, linjer svarta och jämna ytor rena.
-
-*Nedladdningarna för Windows och Android är fortfarande version 1.2 och har inte de här ändringarna än.*
+**Stilbilden bevarar ögonen:** när du lånar stilen från en annan bild böjs formerna inte längre, vitt förblir vitt, linjer svarta och jämna ytor rena.
 
 ## Nytt i 1.2
 

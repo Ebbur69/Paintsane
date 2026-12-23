@@ -18221,7 +18221,7 @@ fn menu_item(label: &'static str, shortcut: &str) -> egui::Button<'static> {
 pub(crate) const REAL_BRUSHES: bool = true;
 
 /// Paintsane's own version, as its releases are named (Cargo's is that of the GrazySAI it follows).
-const PAINTSANE_VERSION: &str = "1.2";
+const PAINTSANE_VERSION: &str = "1.3";
 
 fn default_history_mb() -> u32 {
     match total_ram_mb() {

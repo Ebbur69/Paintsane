@@ -29,6 +29,10 @@ Added in this version:
 - Real brushes: oil, painting knives, gouache, watercolour, pastel,
   charcoal and wax crayon, with wet paint and impasto from pen pressure
 
+New in 1.3:
+- Manga and Line Art in Paint from a reference: whole, clean ink lines
+- Style picture: shapes are no longer bent, whites and black lines stay
+
 New in 1.2:
 - Paint from a reference in 12 styles, among them anime, oil and pixel art
 - Content-Aware Fill, healing brushes, CMYK print preview, curves, colour

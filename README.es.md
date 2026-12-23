@@ -15,9 +15,9 @@ Paintsane es una **versión modificada de [GrazySAI](https://github.com/grazypin
 - **Navegador / iPad:** abre https://ebbur69.github.io/Paintsane/. En el iPad, toca *Compartir → Añadir a pantalla de inicio* y se abrirá a pantalla completa como una app, también sin conexión.
 - **Windows:** descarga `Paintsane-windows.zip` en [Releases](https://github.com/Ebbur69/Paintsane/releases/latest), descomprímelo y abre `Paintsane.exe`.
 
-## Después de la 1.2 (ya en la versión del navegador)
+## Novedades de la versión 1.3
 
-**Manga** y **Line Art** se han rehecho: líneas de tinta enteras y limpias que siguen las formas. Al tomar los colores de una imagen de estilo, el blanco sigue blanco y las líneas, negras. Las descargas para Windows y Android siguen en la versión 1.2.
+**Manga** y **Line Art** se han rehecho: líneas de tinta enteras y limpias que siguen las formas. Al tomar los colores de una imagen de estilo, el blanco sigue blanco y las líneas, negras.
 
 ![Manga, Line Art](docs/whats-new-manga.jpg)
 

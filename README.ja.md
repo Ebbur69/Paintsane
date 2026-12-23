@@ -15,9 +15,9 @@ Paintsane は [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MITラ�
 - **ブラウザ / iPad：** https://ebbur69.github.io/Paintsane/ を開きます。iPad では「共有 → ホーム画面に追加」で、アプリのように全画面で起動し、オフラインでも使えます。
 - **Windows：** [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) から `Paintsane-windows.zip` をダウンロードして展開し、`Paintsane.exe` を起動します。
 
-## 1.2 以降（ブラウザ版では利用可能）
+## 1.3 の新機能
 
-**Manga** と **Line Art** を作り直しました。形に沿った、途切れないきれいな線になります。スタイル画像の色を使っても、白は白のまま、線は黒のままです。Windows 版と Android 版のダウンロードはまだ 1.2 です。
+**Manga** と **Line Art** を作り直しました。形に沿った、途切れないきれいな線になります。スタイル画像の色を使っても、白は白のまま、線は黒のままです。
 
 ![Manga, Line Art](docs/whats-new-manga.jpg)
 

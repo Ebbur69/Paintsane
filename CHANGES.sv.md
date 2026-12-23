@@ -7,13 +7,14 @@ Här står allt som Paintsane lägger till eller ändrar. Allt som GrazySAI reda
 penslarna som känns som SAI, lager, markeringar, linjaler, 3D-referens, insticksprogram och mer.
 Det står i [GrazySAI:s README](README.grazysai.md).
 
-## Efter 1.2 (finns redan i webbversionen)
+## Nytt i 1.3
 
 - **Manga** i *Måla av referens* är omgjord: hela tuschlinjer som följer formerna, solida svarta
   ytor och svarta rasterprickar som tonar ut mjukt. Foton fungerar mycket bättre.
 - **Linjegrafik** i *Måla av referens* ritar med samma nya linjer: hela och rena, inte uppdelade
   i korta streck.
-- **Stilbild** i *Måla av referens*: vitt (till exempel ögonvitor) förblir vitt, svarta linjer
+- **Stilbild** i *Måla av referens*: formerna i din bild böjs inte längre (ett öga kunde växa och
+  ett ansikte luta). Vitt (till exempel ögonvitor) förblir vitt, svarta linjer
   förblir svarta och jämna ytor blir inte längre fläckiga när färgerna tas från en annan bild.
 
 ![Två bilder och samma två i de nya stilarna Manga och Linjegrafik](docs/whats-new-manga.jpg)

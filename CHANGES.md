@@ -7,13 +7,14 @@ This page lists everything Paintsane adds or changes. Everything GrazySAI alread
 brushes, layers, selections, rulers, 3D reference, plugins and so on) is still there. See the
 [GrazySAI README](README.grazysai.md) for that.
 
-## After 1.2 (already in the browser version)
+## New in 1.3
 
 - **Manga** in *Paint from a reference* is made anew: whole ink lines that follow the forms, solid
   blacks, and black screentone dots that fade out softly. Photos work much better.
 - **Line Art** in *Paint from a reference* draws with the same new lines: whole and clean, not
   broken into short dashes.
-- **Style picture** in *Paint from a reference*: whites (such as the whites of eyes) stay white,
+- **Style picture** in *Paint from a reference*: the shapes of your picture are no longer bent
+  (an eye could grow, a face lean). Whites (such as the whites of eyes) stay white,
   black lines stay black and flat areas no longer turn speckled when the colours come from another
   picture.
 
