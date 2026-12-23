@@ -13,6 +13,10 @@ Det står i [GrazySAI:s README](README.grazysai.md).
   ytor och svarta rasterprickar som tonar ut mjukt. Foton fungerar mycket bättre.
 - **Linjegrafik** i *Måla av referens* ritar med samma nya linjer: hela och rena, inte uppdelade
   i korta streck.
+- **Stilbild** i *Måla av referens*: vitt (till exempel ögonvitor) förblir vitt, svarta linjer
+  förblir svarta och jämna ytor blir inte längre fläckiga när färgerna tas från en annan bild.
+
+![Två bilder och samma två i de nya stilarna Manga och Linjegrafik](docs/whats-new-manga.jpg)
 
 ## Nytt i 1.2
 

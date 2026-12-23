@@ -13,6 +13,11 @@ brushes, layers, selections, rulers, 3D reference, plugins and so on) is still t
   blacks, and black screentone dots that fade out softly. Photos work much better.
 - **Line Art** in *Paint from a reference* draws with the same new lines: whole and clean, not
   broken into short dashes.
+- **Style picture** in *Paint from a reference*: whites (such as the whites of eyes) stay white,
+  black lines stay black and flat areas no longer turn speckled when the colours come from another
+  picture.
+
+![Two pictures and the same two in the new Manga and Line Art styles](docs/whats-new-manga.jpg)
 
 ## New in 1.2
 

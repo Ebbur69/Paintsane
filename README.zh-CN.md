@@ -15,6 +15,12 @@ Paintsane 是 [GrazySAI](https://github.com/grazyping/GrazySAI) 1.4.10（MIT 许
 - **浏览器 / iPad：** 打开 https://ebbur69.github.io/Paintsane/。在 iPad 上点击「分享 → 添加到主屏幕」，即可像应用一样全屏启动，并可离线使用。
 - **Windows：** 从 [Releases](https://github.com/Ebbur69/Paintsane/releases/latest) 下载 `Paintsane-windows.zip`，解压后运行 `Paintsane.exe`。
 
+## 1.2 之后（浏览器版已可使用）
+
+**Manga** 和 **Line Art** 已重新制作：线条完整、干净，并贴合形体。使用风格图片的颜色时，白色保持白色，线条保持黑色。Windows 和 Android 的下载版本仍为 1.2。
+
+![Manga, Line Art](docs/whats-new-manga.jpg)
+
 ## 1.2 版新功能
 
 **照参考图绘画**（滤镜菜单）：Paintsane 用自己的笔刷一笔一笔地画出图片，共 12 种风格，包括动漫、油画、水彩、漫画和像素画。每个步骤都可以放在单独的图层上。
