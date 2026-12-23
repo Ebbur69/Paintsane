@@ -3376,6 +3376,47 @@ mod tests {
             }
         }
     }
+
+    /// Colours borrowed from a style picture leave the whites white, the lines black and flat
+    /// areas flat, or an eye would melt into the skin around it.
+    #[test]
+    fn borrowed_colours_keep_eyes() {
+        let (w, h) = (120usize, 90usize);
+        let mut pic = vec![255u8; w * h * 4];
+        let mut style = pic.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * w + x) * 4;
+                // skin; an eye of near-white with a black pupil; a shirt
+                let eye = (30..50).contains(&x) && (20..32).contains(&y);
+                let c = if eye && (38..42).contains(&x) {
+                    [12, 10, 14]
+                } else if eye {
+                    [246 + (x % 3) as u8, 245, 247 + (y % 2) as u8]
+                } else if y < 55 {
+                    [236, 188, 160]
+                } else {
+                    [70, 110, 180]
+                };
+                pic[o..o + 3].copy_from_slice(&c);
+                let c = if x < 50 { [190, 150, 40] } else if x < 90 { [30, 110, 90] } else { [90, 60, 30] };
+                style[o..o + 3].copy_from_slice(&c);
+            }
+        }
+        let out = borrow_colours(&pic, w, h, &style, w, h, 1.0);
+        let at = |x: usize, y: usize| std::array::from_fn::<f32, 3, _>(|j| out[(y * w + x) * 4 + j] as f32 / 255.0);
+        let (white, pupil, skin) = (at(33, 25), at(40, 25), at(80, 10));
+        assert!(white.iter().all(|&v| v > 0.9), "white of the eye {white:?}");
+        assert!(luma(pupil) < 0.12, "pupil {pupil:?}");
+        assert!(luma(white) - luma(skin) > 0.15, "skin {skin:?} against white {white:?}");
+        for y in 20..32 {
+            for x in 30..38 {
+                assert!(dist(at(x, y), white) < 0.04, "speckle at {x},{y}");
+            }
+        }
+        // the style does show: the skin leaves its pink for the style's yellows and greens
+        assert!(dist(skin, [236.0 / 255.0, 188.0 / 255.0, 160.0 / 255.0]) > 0.1, "skin {skin:?}");
+    }
 }
 
 /// The look of a style picture, read as a painter would: how much fine drawing it has, how far
@@ -3424,20 +3465,42 @@ pub fn style_hints(rgba: &[u8], w: usize, h: usize) -> StyleHints {
     }
 }
 
+/// How much of a style's colour a colour may take, 0..1: white paper, the whites of eyes and
+/// highlights stay white, and black lines stay black, whatever the style picture is made of.
+fn takes_colour(c: [f32; 3]) -> f32 {
+    let ramp = |t: f32, a: f32, b: f32| {
+        let u = ((t - a) / (b - a)).clamp(0.0, 1.0);
+        u * u * (3.0 - 2.0 * u)
+    };
+    let (lo, hi) = (c[0].min(c[1]).min(c[2]), c[0].max(c[1]).max(c[2]));
+    let white = ramp(lo, 0.68, 0.84) * (1.0 - ramp(hi - lo, 0.05, 0.12));
+    (1.0 - white) * ramp(hi, 0.10, 0.28)
+}
+
 /// The reference recoloured with a style picture's colours, after Pitié, Kokaram & Dahyot's
 /// iterative distribution transfer (2005, the sliced optimal transport of colour): the colours
 /// are seen along a few random directions in turn, and along each one the reference's spread
 /// is matched to the style's, quantile for quantile, until the whole colour distribution is
-/// the style's. `strength` blends back toward the original. RGBA in, RGBA out.
+/// the style's.
+///
+/// Only the hue and saturation come from that. Matched as well, the lightness would turn the
+/// whites of eyes as dark as the skin around them and break flat areas into speckle, so it
+/// follows one gentle curve instead, and whites and blacks are left out (`takes_colour`). The
+/// moves are worked out on small samples and read from a smooth table, so neighbouring colours
+/// stay neighbours. `strength` blends back toward the original. RGBA in, RGBA out.
 pub fn borrow_colours(reference: &[u8], rw: usize, rh: usize, style: &[u8], sw: usize, sh: usize, strength: f32) -> Vec<u8> {
-    let small = |rgba: &[u8], w: usize, h: usize| Img::fit(rgba, w, h, 240.min(w).max(1), (240 * h / w.max(1)).min(h).max(1)).px;
-    let mut src = small(reference, rw, rh);
+    let small = |rgba: &[u8], w: usize, h: usize| {
+        let all = Img::fit(rgba, w, h, 240.min(w).max(1), (240 * h / w.max(1)).min(h).max(1)).px;
+        let coloured: Vec<[f32; 3]> = all.iter().copied().filter(|&c| takes_colour(c) > 0.5).collect();
+        // an almost purely black and white picture: all of it counts
+        if coloured.len() * 50 >= all.len() { coloured } else { all }
+    };
+    let from = small(reference, rw, rh);
     let dst = small(style, sw, sh);
-    if src.is_empty() || dst.is_empty() {
+    if from.is_empty() || dst.is_empty() {
         return reference.to_vec();
     }
-    let mut all: Vec<[f32; 3]> = reference.chunks(4).take(rw * rh).map(|p| [p[0] as f32 / 255.0, p[1] as f32 / 255.0, p[2] as f32 / 255.0]).collect();
-    let original = all.clone();
+    let mut src = from.clone();
     let mut rng = Rng(0xC0105_7AA5);
     const Q: usize = 64;
     let quantiles = |mut v: Vec<f32>| {
@@ -3470,7 +3533,7 @@ pub fn borrow_colours(reference: &[u8], rw: usize, rh: usize, style: &[u8], sw: 
                 let f = if a1 > a0 { ((t - a0) / (a1 - a0)).clamp(0.0, 1.0) } else { 0.5 };
                 qd[i - 1] + (qd[i] - qd[i - 1]) * f - t
             };
-            for c in src.iter_mut().chain(all.iter_mut()) {
+            for c in src.iter_mut() {
                 let d = shift(proj(c));
                 for j in 0..3 {
                     c[j] += d * a[j];
@@ -3478,11 +3541,82 @@ pub fn borrow_colours(reference: &[u8], rw: usize, rh: usize, style: &[u8], sw: 
             }
         }
     }
+
+    // the moves as a table over the colour cube: [move r, g, b, weight] in every node
+    const N: usize = 17;
+    let corners = |c: [f32; 3]| {
+        let g = c.map(|v| v.clamp(0.0, 1.0) * (N - 1) as f32);
+        let i = g.map(|v| (v as usize).min(N - 2));
+        std::array::from_fn::<(usize, f32), 8, _>(|k| {
+            let (mut at, mut w) = (0, 1.0);
+            for j in 0..3 {
+                let up = (k >> j) & 1;
+                let f = g[j] - i[j] as f32;
+                at = at * N + i[j] + up;
+                w *= if up == 1 { f } else { 1.0 - f };
+            }
+            (at, w)
+        })
+    };
+    let mut layer = vec![[0f64; 4]; N * N * N];
+    for (c0, c) in from.iter().zip(&src) {
+        for (at, w) in corners(*c0) {
+            for j in 0..3 {
+                layer[at][j] += (w * (c[j] - c0[j])) as f64;
+            }
+            layer[at][3] += w as f64;
+        }
+    }
+    // Spread over the neighbours again and again, each time counting for less: a node the
+    // reference has colours at keeps a local mean, an empty one takes after the nearest.
+    let mut sum = vec![[0f64; 4]; N * N * N];
+    let mut weight = 1.0;
+    for _ in 0..2 * N {
+        for step in [1, N, N * N] {
+            let old = layer.clone();
+            for (at, v) in layer.iter_mut().enumerate() {
+                let p = at / step % N;
+                let (lo, hi) = (if p > 0 { at - step } else { at }, if p + 1 < N { at + step } else { at });
+                for j in 0..4 {
+                    v[j] = 0.5 * old[at][j] + 0.25 * (old[lo][j] + old[hi][j]);
+                }
+            }
+        }
+        for (s, v) in sum.iter_mut().zip(&layer) {
+            for j in 0..4 {
+                s[j] += weight * v[j];
+            }
+        }
+        weight *= 0.1;
+    }
+    let table: Vec<[f32; 3]> = sum.iter().map(|s| std::array::from_fn(|j| (s[j] / s[3].max(1e-300)) as f32)).collect();
+
+    // the lightness curve: the middle tone goes toward the style's, black and white stay
+    let middle = |px: &[[f32; 3]]| {
+        let mut v: Vec<f32> = px.iter().map(|&c| luma(c)).collect();
+        v.sort_by(f32::total_cmp);
+        v[v.len() / 2].clamp(0.05, 0.95)
+    };
+    let gamma = (middle(&dst).ln() / middle(&from).ln()).clamp(0.6, 1.6);
+
     let s = strength.clamp(0.0, 1.0);
     let mut out = reference.to_vec();
-    for ((o, c), c0) in out.chunks_mut(4).zip(&all).zip(&original) {
+    for o in out.chunks_exact_mut(4).take(rw * rh) {
+        let c0 = [o[0] as f32 / 255.0, o[1] as f32 / 255.0, o[2] as f32 / 255.0];
+        let mut c = c0;
+        for (at, w) in corners(c0) {
+            for j in 0..3 {
+                c[j] += w * table[at][j];
+            }
+        }
+        let (l0, l1, k) = (luma(c0), luma(c), takes_colour(c0));
+        let l = l0.powf(gamma);
+        let tint: [f32; 3] = std::array::from_fn(|j| (c0[j] - l0) * (1.0 - k) + (c[j] - l1) * k);
+        // a colour too strong for its lightness gives up saturation, not lightness
+        let fit = tint.iter().fold(1f32, |m, &d| if d > 1e-6 { m.min((1.0 - l) / d) } else if d < -1e-6 { m.min(l / -d) } else { m });
         for j in 0..3 {
-            o[j] = ((c0[j] + (c[j] - c0[j]) * s).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            let v = l + tint[j] * fit;
+            o[j] = ((c0[j] + (v - c0[j]) * s).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         }
     }
     out

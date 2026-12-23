@@ -199,8 +199,10 @@ mod tests {
         let t = paint_core::paper::texture_of("brushtex", &n).unwrap();
         assert_eq!((t.gray[0], t.gray[1]), (0, 255));
         assert_eq!(create(Kind::Texture, "проба/1", 4, 4, &rgba, ImageType::Alpha).unwrap(), "проба_1 2");
+        // the folder is shared by the whole process: a test beside this one may add its tones
+        let items = || Kind::Texture.items().into_iter().filter(|n| !n.starts_with("Tone ")).collect::<Vec<_>>();
         let r = rename(Kind::Texture, "проба_1 2", "другое").unwrap();
-        assert_eq!(Kind::Texture.items(), vec!["другое".to_string(), "проба_1".to_string()]);
+        assert_eq!(items(), vec!["другое".to_string(), "проба_1".to_string()]);
         delete(Kind::Texture, &r).unwrap();
         // отпечаток в цвете сохраняет цвет и становится цветным
         let col: Vec<u8> = (0..16).flat_map(|i| if i % 2 == 0 { [200, 30, 10, 255] } else { [9, 9, 9, 0] }).collect();
@@ -212,7 +214,7 @@ mod tests {
         assert!(paint_core::paper::user_dir("tips").unwrap().join("цвет2.argb").exists());
         delete(Kind::Tip, &tn2).unwrap();
         assert!(!paint_core::paper::user_dir("tips").unwrap().join("цвет2.argb").exists());
-        assert_eq!(Kind::Texture.items(), vec!["проба_1".to_string()]);
+        assert_eq!(items(), vec!["проба_1".to_string()]);
         paint_core::fs::remove_dir_all(dir).ok();
         paint_core::paper::set_user_dir(None);
     }
